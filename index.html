@@ -28,7 +28,17 @@
         var isAdmin = ['laxmicredit.in', 'www.laxmicredit.in', 'admin.laxmicredit.in'].indexOf(host) !== -1 ||
                       ((host === 'localhost' || host === '127.0.0.1') && (/[?&]mode=admin/.test(location.search) || location.pathname.toLowerCase().indexOf('/admin') === 0));
         var html = document.documentElement;
-        if (!isAdmin) { html.classList.add('lx-site'); return; }
+        if (!isAdmin) {
+          html.classList.add('lx-site');
+          // The pre-rendered page is in the HTML for search engines. Visitors see the page once the app has drawn it
+          // (with fonts, bank logos and icons in place), so it never shows half-loaded for a moment.
+          // If the app fails to start, the pre-rendered page is shown after 4 s instead of a blank screen.
+          html.classList.add('lx-boot');
+          var boot = document.createElement('style'); boot.textContent = 'html.lx-boot [data-prerender]{visibility:hidden}';
+          document.head.appendChild(boot);
+          setTimeout(function () { html.classList.remove('lx-boot'); }, 4000);
+          return;
+        }
         // Admin: keep it out of search results and hide the pre-rendered customer page until the console loads.
         var robots = document.createElement('meta'); robots.name = 'robots'; robots.content = 'noindex, nofollow';
         var hide = document.createElement('style'); hide.textContent = '[data-prerender]{display:none!important}';
