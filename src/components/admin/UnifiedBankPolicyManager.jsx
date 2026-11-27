@@ -390,13 +390,14 @@ const UnifiedBankPolicyManager = () => {
   };
 
   // Save All Policy Changes
-  const handleSavePolicy = () => {
+  // Saves this bank's policy to Firestore. The success message appears only after Firestore confirms the write,
+  // so a failed save (for example not logged in as admin) is never reported as saved.
+  const handleSavePolicy = async () => {
     if (!activeConfigBank) return;
-    const locationKey = `${selectedState}-${selectedCity}`;
+    setSaveAlert(`Saving ${activeConfigBank.name}…`);
     try {
-      // Publish to Firebase Firestore — the customer site reads this exact policy
-      saveBankPolicy(activeConfigBank.id, policyData, { state: selectedState, city: selectedCity })
-        .catch(err => alert('Failed to save policy changes to the cloud: ' + err.message));
+      await saveBankPolicy(activeConfigBank.id, policyData, { state: selectedState, city: selectedCity });
+      await loadBankPolicies(true);
 
       // Update quick highlights on the bank card
       const updatedBanks = banks.map(b => {
@@ -410,10 +411,14 @@ const UnifiedBankPolicyManager = () => {
       });
       persistBanks(updatedBanks);
 
-      setSaveAlert(`All policy tables for ${activeConfigBank.name} committed successfully & synced to Firebase Firestore Cloud ☁️!`);
-      setTimeout(() => setSaveAlert(''), 4500);
+      setSaveAlert(`✅ ${activeConfigBank.name} policy saved to Firebase. The customer site now uses this saved copy.`);
+      setTimeout(() => setSaveAlert(''), 6000);
     } catch (e) {
-      alert('Failed to save policy changes: ' + e.message);
+      setSaveAlert('');
+      const denied = /permission|insufficient/i.test(String(e?.code || e?.message));
+      alert(denied
+        ? `NOT saved: Firebase refused the save for ${activeConfigBank.name}. Log in on laxmicredit.in with an admin account (role ceo/admin) and try again.`
+        : `NOT saved: ${e?.message || e}`);
     }
   };
 
