@@ -1,24 +1,26 @@
-import React from 'react'
+import React, { Suspense, lazy } from 'react'
 import ReactDOM from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
-import { HelmetProvider } from 'react-helmet-async'
 import CustomerFacingApp from './CustomerFacingApp.jsx'
-import AdminPortalApp from './AdminPortalApp.jsx'
 import './index.css'
 
+// Admin dashboard is code-split so customers never download it
+const AdminPortalApp = lazy(() => import('./AdminPortalApp.jsx'))
+
 // Domain Detection:
-// 1. Production Admin Domain: laxmicredit.in (or admin.laxmicredit.in)
-// 2. Query param for local testing: ?mode=admin
+// 1. Production admin hosts (exact match): laxmicredit.in, www.laxmicredit.in, admin.laxmicredit.in
+// 2. Local development only: ?mode=admin or a path starting with /admin
 // 3. Environment override: VITE_APP_MODE === 'admin'
 const hostname = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
 const pathname = typeof window !== 'undefined' ? window.location.pathname.toLowerCase() : '';
 const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
 
-const isAdminDomain = 
-  hostname.includes('laxmicredit.in') || 
-  urlParams?.get('mode') === 'admin' ||
-  pathname.startsWith('/admin') ||
-  pathname.startsWith('/dashboard') ||
+const ADMIN_HOSTS = ['laxmicredit.in', 'www.laxmicredit.in', 'admin.laxmicredit.in'];
+const LOCAL_HOSTS = ['localhost', '127.0.0.1'];
+
+const isAdminDomain =
+  ADMIN_HOSTS.includes(hostname) ||
+  (LOCAL_HOSTS.includes(hostname) && (urlParams?.get('mode') === 'admin' || pathname.startsWith('/admin'))) ||
   import.meta.env.VITE_APP_MODE === 'admin';
 
 // Enforce website icon (favicon) dynamically across both .in and .com
@@ -31,6 +33,9 @@ if (typeof document !== 'undefined') {
   }
   link.type = 'image/png';
   link.href = '/favicon.png';
+
+  // The customer site is responsive; the admin dashboard keeps its fixed desktop canvas (see siteShell.css).
+  if (!isAdminDomain) document.documentElement.classList.add('lx-site');
 
   // Set appropriate page title for .in (admin) vs .com (consumer)
   if (isAdminDomain) {
@@ -74,9 +79,9 @@ class GlobalErrorBoundary extends React.Component {
           padding: '24px',
           textAlign: 'center'
         }}>
-          <h2 style={{ color: '#F58220', fontSize: '1.8rem', marginBottom: '8px' }}>Laxmi Credit Console</h2>
+          <h2 style={{ color: '#F58220', fontSize: '1.8rem', marginBottom: '8px' }}>Laxmi Credit</h2>
           <p style={{ color: '#94a3b8', maxWidth: '480px', marginBottom: '24px', lineHeight: '1.5' }}>
-            System detected a temporary display discrepancy. Click below to refresh the console smoothly.
+            Something went wrong while loading this page. Please reload to continue.
           </p>
           <button
             onClick={this.handleReset}
@@ -91,7 +96,7 @@ class GlobalErrorBoundary extends React.Component {
               fontSize: '0.95rem'
             }}
           >
-            Reload Console
+            Reload Page
           </button>
         </div>
       );
@@ -103,11 +108,15 @@ class GlobalErrorBoundary extends React.Component {
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <GlobalErrorBoundary>
-      <HelmetProvider>
-        <BrowserRouter>
-          {isAdminDomain ? <AdminPortalApp /> : <CustomerFacingApp />}
-        </BrowserRouter>
-      </HelmetProvider>
+      <BrowserRouter>
+        {isAdminDomain ? (
+          <Suspense fallback={<div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#64748b', fontFamily: 'system-ui, sans-serif' }}>Loading…</div>}>
+            <AdminPortalApp />
+          </Suspense>
+        ) : (
+          <CustomerFacingApp />
+        )}
+      </BrowserRouter>
     </GlobalErrorBoundary>
   </React.StrictMode>,
-)
+)

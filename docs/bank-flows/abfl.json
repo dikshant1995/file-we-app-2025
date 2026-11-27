@@ -1,0 +1,879 @@
+{
+  "id": "abfl",
+  "name": "Aditya Birla Finance",
+  "codeFile": "src/banks/abfl/calculator.js",
+  "policyFile": "src/config/abflBankPolicy.js",
+  "overview": "ABFL has no company list: the category is the one the customer selects on the form. It is a FOIR-only lender: FOIR depends on the income band and whether the customer ever had a home loan. The cap comes from a category × risk matrix (code always uses the 'LR' column), with ₹65L for qualifying Cat A customers. ROI = base rate (city tier × category × income band × loan amount) + a CIBIL risk premium (+1% for BT). Tenure goes through an unusual 'minus 12 months' rule. Same-bank rule (owner 2026-11-26): if the customer already has a running personal loan with this lender, this lender's card shows a TOP-UP (capacity minus that loan's outstanding; needs 6-12 EMIs paid) instead of a fresh or BT offer - in fresh-loan and BT requests alike. OD limits are a separate product and are not affected. BT type not allowed (owner 2026-11-27): when the customer selects a BT type this lender does not take (count 0 on the dashboard, e.g. credit-card BT), the lender is still shown in the results, marked not allowed with the reason - it is no longer hidden. Card dues that are NOT transferred always count as an obligation (card obligation % of outstanding), whether or not the lender allows card BT.",
+  "flowchart": [
+    {
+      "type": "start",
+      "text": "Customer details received"
+    },
+    {
+      "type": "process",
+      "text": "Category = category chosen on form (no ABFL list); none → B (code); Govt → Govt. Super A / Govt use A rows · company listed twice: negative wins, else the lower category"
+    },
+    {
+      "type": "decision",
+      "text": "If BT list has a ABFL loan: this card becomes a Top-up from ABFL (EMIs paid 6–12+?)",
+      "no": "Yes but EMIs < 6–12 → Top-up card: not eligible. Top-up cards are shown last",
+      "yes": "No ABFL loan in BT → continue"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has credit cards: cards ≤ 5 (dashboard CC BT 5)?",
+      "no": "Reject: max 5 card BT"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has personal loans: PL ≤ 4 (dashboard PL BT 4)?",
+      "no": "Reject: max 4 PL BT"
+    },
+    {
+      "type": "decision",
+      "text": "If BT: total outstanding of all loans + cards selected for BT ≤ 6 × salary? (Excel: 6 times allowed)",
+      "no": "Reject: BT above 6× salary"
+    },
+    {
+      "type": "decision",
+      "text": "Age ≥ 21 and ≤ 60 (all)?",
+      "no": "Reject: age"
+    },
+    {
+      "type": "process",
+      "text": "No CIBIL minimum (0): NTC allowed, priced higher"
+    },
+    {
+      "type": "decision",
+      "text": "Salary ≥ city min: Metro / Tier 1 40K, Tier 2 35K, other cities 20K?",
+      "no": "Reject: min salary"
+    },
+    {
+      "type": "decision",
+      "text": "Total exp ≥ 12 months? (total experience not checked)",
+      "no": "Reject: experience"
+    },
+    {
+      "type": "decision",
+      "text": "Wanted amount blank or ≥ ₹1,00,000?",
+      "no": "Reject: below min loan"
+    },
+    {
+      "type": "process",
+      "text": "Income = net salary + incentive × 100%"
+    },
+    {
+      "type": "process",
+      "text": "FOIR = income band × ever home loan (code table): 50 / 60 / 65–70 / 65–70 / 70–75%; no multiplier (FOIR only)"
+    },
+    {
+      "type": "process",
+      "text": "Obligations = loan EMIs without KCC / Kisan (code) + 5% of card outstanding"
+    },
+    {
+      "type": "decision",
+      "text": "EMI room = income × FOIR − obligations > 0?",
+      "no": "Reject: EMIs use up FOIR"
+    },
+    {
+      "type": "process",
+      "text": "Tenure: term loan 84 / OD limit 96 (maxTenureOD), C 72, D 60 (code) → capped by retirement 60 (Govt 62) FIRST → range rule on that tenure (≤60: minus 12; 73–84: 72)"
+    },
+    {
+      "type": "decision",
+      "text": "At least 12 months to retirement?",
+      "no": "Reject: too close to retirement"
+    },
+    {
+      "type": "process",
+      "text": "Cap = LR column (risk segment assumed): A 50L, B/C 40L, D 25L, NC 8L; Cat A + CIBIL ≥ 755 + ever home loan + income ≥ ₹2.5L → ₹65L; marital status Single (bachelor) → max ₹20L"
+    },
+    {
+      "type": "process",
+      "text": "ROI = Salary Multiplier grid[city tier × category × income band × amount ≤5L / 5–25L / >25L] + CIBIL premium (810+ 0 · 786–810 0.60 · 746–785 1.60 · 701–745 2.25 · <700/NTC 3.30); no BT premium"
+    },
+    {
+      "type": "process",
+      "text": "Eligible = min(FOIR capacity at ROI, cap); re-pick ROI for amount, up to 6 rounds"
+    },
+    {
+      "type": "decision",
+      "text": "Eligible ≥ ₹1,00,000?",
+      "no": "Reject: below min loan"
+    },
+    {
+      "type": "process",
+      "text": "Offer = max amount at max tenure, EMI at ROI & tenure"
+    },
+    {
+      "type": "decision",
+      "text": "BT case: eligible ≥ total BT outstanding?",
+      "no": "Reject: cannot clear BT"
+    },
+    {
+      "type": "end",
+      "text": "Offer: amount, ROI, tenure, EMI"
+    }
+  ],
+  "steps": [
+    {
+      "no": 1,
+      "title": "Company category",
+      "dependsOn": [
+        "Category selected on the form",
+        "Employment type"
+      ],
+      "source": "No company list for ABFL",
+      "how": "ABFL has NO company list (lookup for 'abfl' finds nothing). Category = the one selected on the form; Govt employee → 'Govt'; nothing selected → 'B'. ABFL tables are then matched like this (abflRows): Super A, A and Govt use the 'A' rows; B uses B; C (and the labels 'Others' and 'Silver', which the shared helper treats as C) uses C; D (and 'Unlisted') uses D; any other label uses the 'Others' ROI rows and the 'NC' cap row. Note: a customer category 'Others' is treated as C, not as the 'Others' ROI row.",
+      "table": {
+        "headers": [
+          "Customer category",
+          "ROI rows used",
+          "Max-loan row used",
+          "Tenure cap (code)"
+        ],
+        "rows": [
+          [
+            "Super A, A, Govt",
+            "A / B",
+            "A",
+            "none (table max)"
+          ],
+          [
+            "B",
+            "A / B",
+            "B",
+            "none (table max)"
+          ],
+          [
+            "C, Others, Silver",
+            "C",
+            "C",
+            "72 months"
+          ],
+          [
+            "D, Unlisted",
+            "D",
+            "D",
+            "60 months"
+          ],
+          [
+            "Any other label",
+            "Others",
+            "NC",
+            "none (table max)"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "realLoanService.js:445; abflRows abfl/calculator.js:59-65; isCatA :52; sameCategory groups policyHelpers.js:27-37"
+    },
+    {
+      "no": 2,
+      "title": "Basic eligibility checks",
+      "dependsOn": [
+        "Age",
+        "City (tier)",
+        "Net salary",
+        "Total work experience",
+        "Wanted amount"
+      ],
+      "source": "policy.abflDemographics (built-in defaults, the ABFL file has none) + policy.demographics",
+      "how": "In order: (1) age < 21 or age > 60 → reject (abflDemographics.minAge / maxAge; same for Govt). (2) CIBIL: demographics.minCibilScore is 0 → no CIBIL minimum; NTC allowed (priced higher in step 10). (3) Net salary below the city-tier minimum → reject: city tier METRO or TIER 1 → ₹40,000; TIER 2 → ₹35,000; TIER 3 → ₹25,000; anything else → ₹20,000. The city-tier function never returns TIER 3, so the ₹25,000 value is never used; small towns get ₹20,000. TIER 1 cities include Jaipur, Lucknow, Kanpur, Surat, Indore, Thane etc. (4) Total experience < 12 months → reject (abflDemographics.minWorkExperienceMonths). Current-company experience is NOT checked. (5) If the customer typed a wanted amount below ₹1,00,000 → reject.",
+      "table": {
+        "headers": [
+          "Check",
+          "Rule in code",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Min age",
+            "age < value",
+            "21"
+          ],
+          [
+            "Max age (all)",
+            "age > value",
+            "60"
+          ],
+          [
+            "Min CIBIL",
+            "none",
+            "no check"
+          ],
+          [
+            "Min salary METRO / TIER 1",
+            "salary < value",
+            "₹40,000"
+          ],
+          [
+            "Min salary TIER 2",
+            "salary < value",
+            "₹35,000"
+          ],
+          [
+            "Min salary TIER 3",
+            "never reached",
+            "₹25,000"
+          ],
+          [
+            "Min salary other cities",
+            "salary < value",
+            "₹20,000"
+          ],
+          [
+            "Total experience",
+            "months < value",
+            "12"
+          ],
+          [
+            "Wanted amount",
+            "below value → reject",
+            "₹1,00,000"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "evaluateLender realLoanService.js:274-289; rules.ageLimits abfl/calculator.js:101; minSalary :92-99; checkEligibility :116-127; getCityTier src/utils/policyUtils.js:5"
+    },
+    {
+      "no": 3,
+      "title": "Balance-transfer checks",
+      "dependsOn": [
+        "Loans/cards selected for BT",
+        "Their lender",
+        "Outstanding",
+        "Net salary"
+      ],
+      "source": "policy.demographics plBtAllowedCount / totalBtCaseCap; policy.abflDemographics ccBtAllowedCount / maxCcBtSalaryMultiplier; constant",
+      "how": "Only in BT mode, before the age checks. In order: (1) BT loan whose lender text contains 'aditya' or 'abfl' → reject. (2) More than 5 card BTs → reject. (3) More than 4 PL BTs → reject. (4) No app-loan limit. (5) More than 6 in total → reject. (6) Card BT outstanding > 6 × net salary → reject. (7) Total BT outstanding (all loans and cards) > 6 × net salary → reject (code constant). Example: salary ₹80,000, BT ₹5,00,000 > ₹4,80,000 → rejected. BT EMIs are removed from obligations, BT adds +1% ROI (step 10), and at the end eligible < BT outstanding → not eligible.",
+      "table": {
+        "headers": [
+          "Limit",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Max PL BT",
+            "4"
+          ],
+          [
+            "Max card BT",
+            "5"
+          ],
+          [
+            "Max in one BT",
+            "6"
+          ],
+          [
+            "Card BT outstanding",
+            "≤ 6 × salary"
+          ],
+          [
+            "Total BT outstanding",
+            "≤ 6 × salary (code)"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "evaluateLender realLoanService.js:244-271 and 405; rules.btLimits abfl/calculator.js:110-114; checkBalanceTransfer :129-134"
+    },
+    {
+      "no": 4,
+      "title": "Income counted",
+      "dependsOn": [
+        "Net salary",
+        "Average incentive"
+      ],
+      "source": "policy.demographics.incentivePercent",
+      "how": "Income = net salary + incentive × 0% = net salary. Used for the FOIR band, ROI income band and the ₹2.5L enhanced-cap test. (Min salary in step 2 uses net salary.)",
+      "table": {
+        "headers": [
+          "Field",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Incentive counted",
+            "0%"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "evaluateLender realLoanService.js:292-295"
+    },
+    {
+      "no": 5,
+      "title": "FOIR",
+      "dependsOn": [
+        "Income",
+        "Ever had a home loan / LAP"
+      ],
+      "source": "policy.abflFoirMatrix — not in the policy, so the code's built-in table DASHBOARD_SHOWN_FOIR_MATRIX is used",
+      "how": "The policy has no abflFoirMatrix, so the code uses its own built-in table (the policy file's foirPolicyMatrix is NOT read; numbers are the same). First band whose label contains the income. 'Ever HL' = the customer flagged hasEverHomeLoan / hasHomeLoan / everHL / hlStatus, or any existing / BT loan type contains 'home', 'property', or is 'hl' / 'lap'. Ever HL → foirEverHl, else foirNoHl.",
+      "table": {
+        "headers": [
+          "Income band",
+          "Range",
+          "FOIR no home loan",
+          "FOIR ever home loan"
+        ],
+        "rows": [
+          [
+            "Up to ₹25,000",
+            "≤ ₹25,000",
+            "50%",
+            "50%"
+          ],
+          [
+            "₹25,001 to ₹50,000",
+            "₹25,001 – ₹50,000",
+            "60%",
+            "60%"
+          ],
+          [
+            "₹50,001 to ₹75,000",
+            "₹50,001 – ₹75,000",
+            "65%",
+            "70%"
+          ],
+          [
+            "₹75,001 to ₹1,00,000",
+            "₹75,001 – ₹1,00,000",
+            "65%",
+            "70%"
+          ],
+          [
+            "Above ₹1,00,000",
+            "> ₹1,00,000",
+            "70%",
+            "75%"
+          ]
+        ]
+      },
+      "notOnDashboard": true,
+      "code": "rules.foirAndMultiplier abfl/calculator.js:136-141; DASHBOARD_SHOWN_FOIR_MATRIX :31-37; everHl :51; hasHomeLoan policyHelpers.js"
+    },
+    {
+      "no": 6,
+      "title": "Multiplier",
+      "dependsOn": [],
+      "source": "-",
+      "how": "FOIR-only lender: multiplier is always none. Only FOIR and the cap limit the loan.",
+      "table": null,
+      "notOnDashboard": false,
+      "code": "rules.foirAndMultiplier abfl/calculator.js:140"
+    },
+    {
+      "no": 7,
+      "title": "Existing obligations",
+      "dependsOn": [
+        "Existing loans (type, EMI)",
+        "Form EMI",
+        "Credit-card outstanding"
+      ],
+      "source": "policy.abflDemographics.ccObligationPercent + constant",
+      "how": "If the customer listed loans: sum of EMIs of non-BT loans, leaving out any loan whose type contains 'kcc' or 'kisan' (code constant KCC_NOT_OBLIGATED). If no list was given: form EMI minus BT EMI (KCC cannot be left out then). Card obligation = 5% of non-BT card outstanding. Gold loans count their full EMI.",
+      "table": {
+        "headers": [
+          "Item",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Credit card",
+            "5% of outstanding"
+          ],
+          [
+            "KCC / Kisan",
+            "not counted (code)"
+          ],
+          [
+            "Other loans incl. gold",
+            "full EMI"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "rules.loanObligations abfl/calculator.js:143-148; ccObligationPercent :106"
+    },
+    {
+      "no": 8,
+      "title": "Tenure",
+      "dependsOn": [
+        "Category",
+        "Requested tenure",
+        "Age",
+        "Employment type"
+      ],
+      "source": "policy.abflTenureRules (built-in defaults) + constant CATEGORY_MAX_TENURE_MONTHS",
+      "how": "(1) Table max = highest maxTenureTL = 84 months for a term loan; for an OD limit (productMode od) the highest maxTenureOD = 96 months (owner 2026-11-26), and no range row covers 85–96 so 96 is used as is. (2) Category cap (code): C → 72, D → 60, others none. (3) 'Asked' = requested tenure if given (capped), else the cap. (4) Find the first tenure row whose range top ≥ asked: ≤60, 61–72, 73–84. (5) Apply that row's formula text: '… eligible for 72' → 72; 'minus 12' → asked − 12 (not below minTenure 12); other text → asked. (6) Months to retirement are applied as one more cap BEFORE step 3, so the range rule runs on the retirement-capped tenure (age 55 → 60 months → eligibility on 48, Excel ABFL L28). The engine then also caps by months to retirement (60 private; 62 Govt — the Govt value is the general default, the ABFL file has no Govt retirement) and by the requested tenure. Less than 12 months to retirement → reject. Result: a customer asking for 3 years gets 2 years, 5 years gets 4 years.",
+      "table": {
+        "headers": [
+          "Case",
+          "Tenure used"
+        ],
+        "rows": [
+          [
+            "Super A / A / B / Govt / other, no tenure asked",
+            "72 months"
+          ],
+          [
+            "C, no tenure asked",
+            "72 months"
+          ],
+          [
+            "D, no tenure asked",
+            "48 months (60 − 12)"
+          ],
+          [
+            "Asked 1 or 2 years",
+            "12 months"
+          ],
+          [
+            "Asked 3 years",
+            "24 months"
+          ],
+          [
+            "Asked 4 years",
+            "36 months"
+          ],
+          [
+            "Asked 5 years",
+            "48 months"
+          ],
+          [
+            "Asked 6 or 7 years (not D)",
+            "72 months"
+          ],
+          [
+            "Private age 60",
+            "rejected (retirement 60)"
+          ],
+          [
+            "Govt age 60",
+            "24 months (retirement 62)"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "rules.maxTenureMonths abfl/calculator.js:186-203; CATEGORY_MAX_TENURE_MONTHS :42; realLoanService.js:313-321"
+    },
+    {
+      "no": 9,
+      "title": "Loan limits",
+      "dependsOn": [
+        "Category",
+        "CIBIL",
+        "Ever home loan",
+        "Income"
+      ],
+      "source": "policy.abflMaxLoanMatrix — not in the policy, so the code's built-in table (in Lakhs) is used; policy.enhancedMaxLoanRule; abflDemographics.minLoanAmount",
+      "how": "The policy has no abflMaxLoanMatrix, so the code's built-in table is used (the policy file's maxLoanMatrix in rupees is NOT read; same numbers). Column is always 'LR' (code constant; no customer field gives the risk segment). Enhanced cap ₹65,00,000 if ALL: category Super A / A / Govt, CIBIL ≥ 755, ever home loan, income ≥ ₹2,50,000. The 'no DPD' condition is not checked. Min loan ₹1,00,000 (eligible below → reject). The minLoan values in the policy matrix are not read.",
+      "table": {
+        "headers": [
+          "Row",
+          "VLR",
+          "LR (used)",
+          "MR",
+          "HR"
+        ],
+        "rows": [
+          [
+            "A (Super A, A, Govt)",
+            "₹50L",
+            "₹50L",
+            "₹40L",
+            "₹40L"
+          ],
+          [
+            "B",
+            "₹40L",
+            "₹40L",
+            "₹40L",
+            "₹40L"
+          ],
+          [
+            "C",
+            "₹40L",
+            "₹40L",
+            "₹35L",
+            "₹30L"
+          ],
+          [
+            "D",
+            "₹30L",
+            "₹25L",
+            "₹15L",
+            "₹10L"
+          ],
+          [
+            "NC (other labels)",
+            "₹8L",
+            "₹8L",
+            "₹5L",
+            "₹5L"
+          ],
+          [
+            "Enhanced (Cat A, CIBIL ≥ 755, ever HL, income ≥ ₹2.5L)",
+            "-",
+            "₹65L",
+            "-",
+            "-"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "rules.maxLoan abfl/calculator.js:169-180; DASHBOARD_SHOWN_MAX_LOAN_LAKHS :24-30; DEFAULT_RISK_SEGMENT :40; minLoan :182"
+    },
+    {
+      "no": 10,
+      "title": "Interest rate (ROI)",
+      "dependsOn": [
+        "City tier",
+        "Category",
+        "Income",
+        "Loan amount",
+        "CIBIL",
+        "BT"
+      ],
+      "source": "policy.salaryMultiplierRoiMatrix (tier1or2 / tier3or4) + policy.additionalRoiRiskAddons",
+      "how": "(1) Grid: city tier METRO / TIER 1 / TIER 2 → tier1or2, else tier3or4. (2) Row: category group (step 1) and income band by label: '<= 50k' (≤ ₹50,000), '50k - 75k' (₹50,001 – ₹75,000), '> 75k' (> ₹75,000). (3) Amount: > ₹25,00,000 → roiAbove25L; ≥ ₹5,00,000 → roi5Lto25L; else roiBelow5L (exactly ₹25L is in 5L–25L). (4) Add CIBIL premium from the 'Risk Premium Bureau Band' rows: 810+ → 0; 786–810 → +0.30; 746–785 → +1.12; 701–745 → +2.30; below 700, blank, -1 or 0 → +3.20. Exactly 700 matches no band and also gets +3.20. (5) BT case → add 'Paperless BT' +1.00. The 'Hybrid DL OD' add-on and the 'range' column are not used. (6) Round to 2 decimals. The PL Progressive matrix is not used.",
+      "table": {
+        "headers": [
+          "Grid",
+          "Category row",
+          "Income band",
+          "< ₹5L",
+          "₹5L–₹25L",
+          "> ₹25L"
+        ],
+        "rows": [
+          [
+            "Tier 1/2",
+            "A / B",
+            "≤ 50k",
+            "14.70%",
+            "14.45%",
+            "13.45%"
+          ],
+          [
+            "Tier 1/2",
+            "A / B",
+            "50k–75k",
+            "14.20%",
+            "13.95%",
+            "12.95%"
+          ],
+          [
+            "Tier 1/2",
+            "A / B",
+            "> 75k",
+            "13.85%",
+            "13.60%",
+            "12.60%"
+          ],
+          [
+            "Tier 1/2",
+            "C",
+            "≤ 50k",
+            "15.65%",
+            "15.40%",
+            "14.40%"
+          ],
+          [
+            "Tier 1/2",
+            "C",
+            "50k–75k",
+            "15.15%",
+            "14.90%",
+            "13.90%"
+          ],
+          [
+            "Tier 1/2",
+            "C",
+            "> 75k",
+            "14.80%",
+            "14.55%",
+            "13.55%"
+          ],
+          [
+            "Tier 1/2",
+            "D",
+            "≤ 50k",
+            "15.80%",
+            "15.55%",
+            "14.55%"
+          ],
+          [
+            "Tier 1/2",
+            "D",
+            "50k–75k",
+            "15.30%",
+            "15.05%",
+            "14.05%"
+          ],
+          [
+            "Tier 1/2",
+            "D",
+            "> 75k",
+            "14.95%",
+            "14.70%",
+            "13.70%"
+          ],
+          [
+            "Tier 1/2",
+            "Others",
+            "≤ 50k",
+            "16.20%",
+            "15.95%",
+            "14.95%"
+          ],
+          [
+            "Tier 1/2",
+            "Others",
+            "50k–75k",
+            "15.70%",
+            "15.45%",
+            "14.45%"
+          ],
+          [
+            "Tier 1/2",
+            "Others",
+            "> 75k",
+            "15.35%",
+            "15.10%",
+            "14.10%"
+          ],
+          [
+            "Tier 3/4",
+            "A / B",
+            "≤ 50k",
+            "15.45%",
+            "15.20%",
+            "14.20%"
+          ],
+          [
+            "Tier 3/4",
+            "A / B",
+            "50k–75k",
+            "14.95%",
+            "14.70%",
+            "13.70%"
+          ],
+          [
+            "Tier 3/4",
+            "A / B",
+            "> 75k",
+            "14.60%",
+            "14.35%",
+            "13.35%"
+          ],
+          [
+            "Tier 3/4",
+            "C",
+            "≤ 50k",
+            "16.40%",
+            "16.15%",
+            "15.15%"
+          ],
+          [
+            "Tier 3/4",
+            "C",
+            "50k–75k",
+            "15.90%",
+            "15.65%",
+            "14.65%"
+          ],
+          [
+            "Tier 3/4",
+            "C",
+            "> 75k",
+            "15.55%",
+            "15.30%",
+            "14.30%"
+          ],
+          [
+            "Tier 3/4",
+            "D",
+            "≤ 50k",
+            "16.55%",
+            "16.30%",
+            "15.30%"
+          ],
+          [
+            "Tier 3/4",
+            "D",
+            "50k–75k",
+            "16.05%",
+            "16.00%",
+            "14.80%"
+          ],
+          [
+            "Tier 3/4",
+            "D",
+            "> 75k",
+            "15.70%",
+            "15.45%",
+            "14.45%"
+          ],
+          [
+            "Tier 3/4",
+            "Others",
+            "≤ 50k",
+            "16.95%",
+            "16.70%",
+            "15.70%"
+          ],
+          [
+            "Tier 3/4",
+            "Others",
+            "50k–75k",
+            "16.45%",
+            "16.20%",
+            "15.20%"
+          ],
+          [
+            "Tier 3/4",
+            "Others",
+            "> 75k",
+            "16.10%",
+            "15.85%",
+            "14.85%"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "rules.interestRate abfl/calculator.js:150-167; bureauPremium :77-83; parseScore :68-75; isTier1or2 :50"
+    },
+    {
+      "no": 11,
+      "title": "Final eligible amount and EMI",
+      "dependsOn": [
+        "EMI room",
+        "Cap",
+        "ROI",
+        "Tenure",
+        "Requested amount"
+      ],
+      "source": "Engine (same for every lender)",
+      "how": "(a) First ROI for the cap (no multiplier), e.g. ₹50L → '> ₹25L' rate. (b) FOIR capacity = largest loan whose EMI at that ROI over the tenure fits the EMI room. (c) Eligible = smaller of FOIR capacity and cap. (d) ROI re-picked for that amount; repeat if changed (max 6 rounds); rounded down. (e) Below ₹1,00,000 → reject. (f) Smaller wanted amount → loan = that amount, ROI re-picked (below ₹5L usually costs 0.25% more). (g) EMI = normal reducing-balance EMI. (h) BT: eligible < BT outstanding → not eligible.",
+      "table": null,
+      "notOnDashboard": true,
+      "code": "evaluateLender realLoanService.js:323-355 and 400-414"
+    }
+  ],
+  "example": {
+    "profile": "Category A (form), net salary ₹60,000, age 30, CIBIL 760, Mumbai (METRO), experience above 24 months, no loans, no home loan, no BT, no tenure asked.",
+    "walkthrough": [
+      "Step 1: A → ROI row 'A / B', cap row A.",
+      "Step 2: Age 30 (21–60). Mumbai is METRO → min ₹40,000 → pass. Experience 25 ≥ 12. Pass.",
+      "Step 4: Income ₹60,000.",
+      "Step 5: Band ₹50,001–₹75,000, no home loan → 65% → EMI room ₹39,000.",
+      "Step 8: Asked = 84 → row 73–84 → 'eligible for 72' → 72 months.",
+      "Step 9: Cap LR ₹50,00,000 (no enhanced: income below ₹2.5L).",
+      "Step 10: First ROI for ₹50L: Tier 1/2, A / B, 50k–75k, > ₹25L = 12.95% + CIBIL 746–785 premium 1.12% = 14.07%.",
+      "Step 11: FOIR capacity at 14.07% is below ₹25L → ROI re-picked: 13.95% + 1.12% = 15.07% → FOIR capacity at 15.07%/72 months = ₹18,41,095 → same ROI → stop."
+    ],
+    "result": "Max eligible ₹18,41,095 at 15.07% for 72 months, EMI ₹39,000 (limited by FOIR 65%)."
+  },
+  "example2": {
+    "profile": "Same customer, but different choices (all real runs).",
+    "walkthrough": [
+      "Asks for 3 years: tenure 36 → row ≤60 → 36 − 12 = 24 months → ₹8,03,794 at 15.07%.",
+      "Asks for 5 years: 60 − 12 = 48 months → ₹13,99,543.",
+      "Category D: tenure cap 60 → 48 months; ROI D 50k–75k 15.05% + 1.12% = 16.17% → ₹13,71,915.",
+      "CIBIL 820: no premium → 13.95% → ₹18,95,138. CIBIL 700 or -1: +3.20% → 17.15% → ₹17,46,536.",
+      "Super A, salary ₹3,00,000, CIBIL 780, home loan EMI ₹40,000: FOIR 75%, enhanced cap ₹65,00,000 → ₹65,00,000 at 13.72% (12.60 + 1.12), EMI ₹1,32,965.",
+      "Jaipur (TIER 1) needs ₹40,000 like Mumbai; a ₹35,000 earner in Kanpur is rejected."
+    ],
+    "result": "Tenure asked and category D cut the tenure by 12 months; CIBIL moves ROI by up to 3.2%."
+  },
+  "codeOnlyRules": [
+    {
+      "rule": "Risk segment column of the max-loan matrix",
+      "value": "always LR",
+      "where": "calculator.js constant DEFAULT_RISK_SEGMENT",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Max tenure by category",
+      "value": "C = 72, D = 60 months",
+      "where": "calculator.js constant CATEGORY_MAX_TENURE_MONTHS",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Total BT outstanding limit",
+      "value": "≤ 6 × net salary",
+      "where": "calculator.js constant MAX_TOTAL_BT_SALARY_MULTIPLIER",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "KCC / Kisan loans not counted",
+      "value": "excluded",
+      "where": "calculator.js constant KCC_NOT_OBLIGATED (policy kccNotObligated not read)",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Built-in FOIR table used (policy has none under abflFoirMatrix)",
+      "value": "50/50, 60/60, 65/70, 65/70, 70/75",
+      "where": "calculator.js constant DASHBOARD_SHOWN_FOIR_MATRIX",
+      "dashboardStatus": "not on dashboard (policy file's foirPolicyMatrix is not read)"
+    },
+    {
+      "rule": "Built-in max-loan table used (policy has none under abflMaxLoanMatrix)",
+      "value": "A 50, B 40, C 40, D 25, NC 8 Lakhs (LR)",
+      "where": "calculator.js constant DASHBOARD_SHOWN_MAX_LOAN_LAKHS",
+      "dashboardStatus": "not on dashboard (policy file's maxLoanMatrix is not read)"
+    },
+    {
+      "rule": "abflDemographics values",
+      "value": "age 21–60, min salary 40k/35k/25k/20k, 12 months experience, CC 5%, card BT 5, card BT 6× salary, min loan ₹1L",
+      "where": "dashboardPolicyShape.js sanitizePolicyData built-in default (ABFL file has no abflDemographics)",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Govt retirement age",
+      "value": "62",
+      "where": "dashboardPolicyShape.js DEFAULT_DEMOGRAPHIC_RULES.retirementGovt (ABFL file has none)",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Ever home loan detection",
+      "value": "flags or loan type contains home / property / hl / lap",
+      "where": "calculator.js everHl(); policyHelpers.js hasHomeLoan",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "City tier lists",
+      "value": "METRO / TIER 1 / TIER 2 / OTHERS (never TIER 3)",
+      "where": "src/utils/policyUtils.js getCityTier",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "ROI amount boundaries",
+      "value": "> ₹25,00,000 and ≥ ₹5,00,000",
+      "where": "calculator.js interestRate()",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "BT ROI add-on",
+      "value": "+1% ('Paperless BT' row) for every BT case",
+      "where": "calculator.js interestRate()",
+      "dashboardStatus": "not on dashboard"
+    }
+  ],
+  "toVerify": [
+    "Tenure: asking 3 years gives 2 years, 5 years gives 4 years, and every Cat D loan is 48 months, because of the 'minus 12 months' formula. Is that how ABFL really works?",
+    "The max-loan column is always LR. VLR / MR / HR are never used.",
+    "The enhanced ₹65L cap does not check the 'no DPD' condition.",
+    "CIBIL exactly 700 gets the +3.20% NTC premium, because no band covers 700.",
+    "Every BT case gets +1% (Paperless BT), even if it is not paperless.",
+    "The FOIR and max-loan tables come from code constants, and so do the abflDemographics values (built-in defaults). The policy file's foirPolicyMatrix, maxLoanMatrix and demographics min-salary fields are not what the code reads.",
+    "Min salary TIER 3 (₹25,000) is never used: the city-tier function has no TIER 3, so small towns need only ₹20,000. TIER 1 cities like Jaipur need ₹40,000, the same as Mumbai.",
+    "Govt retirement is 62 (general default) while max age is 60 for everyone. A Govt customer aged 60 gets 24 months.",
+    "A customer category 'Others' is priced as C, not with the 'Others' ROI rows.",
+    "Not read by the code: plProgressiveRoiMatrix, the Hybrid OD add-on, add-on 'range' values, maxTenureOD, enhancedMaxLoanRule.conditions text, demographics minExperienceCurrent (no current-company check)."
+  ]
+}

@@ -1,57 +1,69 @@
 import React, { useState, useEffect } from 'react';
 import AdminDashboard from './components/AdminDashboard.jsx';
-import AdminLogin from './components/admin/AdminLogin.jsx';
-import { auth, db } from './config/firebase.js';
+import AdminLogin, { fetchAdminProfile } from './components/admin/AdminLogin.jsx';
+import { auth } from './config/firebase.js';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
 import { ShieldCheck, LogOut, ExternalLink, Lock } from 'lucide-react';
 import laxmiLogo from './assets/laxmi-logo.png';
 import './AdminPortalApp.css';
 
+// Legacy keys from older builds. They held the admin profile (which used to grant
+// access) and a plaintext admin password. Always purge them; never read them.
+const LEGACY_ADMIN_KEYS = ['laxmi_admin_user', 'laxmi_admin_custom_password', 'laxmi_leads', 'laxmi_customer_database'];
+const purgeLegacyAdminStorage = () => {
+  try {
+    LEGACY_ADMIN_KEYS.forEach((k) => localStorage.removeItem(k));
+  } catch (e) {}
+};
+
 /**
  * Dedicated Admin Portal Application
  * Exclusively served on laxmicredit.in (and ?mode=admin)
+ *
+ * Access is derived ONLY from Firebase Auth (onAuthStateChanged) plus the
+ * users/{uid} Firestore doc having an admin role (see fetchAdminProfile).
  */
+// LOCAL TESTING ONLY: skip login when running `npm run dev` on localhost.
+// `import.meta.env.DEV` is false in production builds, so this code is removed from the live site.
+const LOCAL_DEV_BYPASS = import.meta.env.DEV &&
+  ['localhost', '127.0.0.1'].includes(typeof window !== 'undefined' ? window.location.hostname : '');
+const LOCAL_DEV_PROFILE = { uid: 'local-dev', email: 'local-dev@localhost', displayName: 'Local Dev (no login)', role: 'ceo' };
+
 export default function AdminPortalApp() {
-  const [user, setUser] = useState(() => {
-    try {
-      const stored = localStorage.getItem('laxmi_admin_user');
-      return stored ? JSON.parse(stored) : null;
-    } catch {
-      return null;
-    }
-  });
-  const [loading, setLoading] = useState(true);
+  const [user, setUser] = useState(LOCAL_DEV_BYPASS ? LOCAL_DEV_PROFILE : null);
+  const [loading, setLoading] = useState(!LOCAL_DEV_BYPASS);
 
   useEffect(() => {
+    if (LOCAL_DEV_BYPASS) return undefined;
+    purgeLegacyAdminStorage();
+
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       try {
-        if (firebaseUser) {
-          const userDoc = await getDoc(doc(db, 'users', firebaseUser.uid));
-          if (userDoc.exists()) {
-            const data = userDoc.data();
-            setUser(data);
-            localStorage.setItem('laxmi_admin_user', JSON.stringify(data));
-          } else {
-            const basicUser = {
-              uid: firebaseUser.uid,
-              email: firebaseUser.email,
-              displayName: firebaseUser.displayName || 'Administrator',
-              role: 'admin'
-            };
-            setUser(basicUser);
-            localStorage.setItem('laxmi_admin_user', JSON.stringify(basicUser));
-          }
+        if (!firebaseUser || firebaseUser.isAnonymous) {
+          // Anonymous sessions belong to the customer lead flow; they never get admin access.
+          setUser(null);
+          purgeLegacyAdminStorage();
+          return;
+        }
+        const profile = await fetchAdminProfile(firebaseUser);
+        // Ignore stale results if the signed-in user changed meanwhile
+        if (auth.currentUser?.uid !== firebaseUser.uid) return;
+        if (profile) {
+          setUser(profile);
+        } else {
+          setUser(null);
+          await signOut(auth);
         }
       } catch (err) {
         console.error('Admin Auth Listener Error:', err);
+        setUser(null);
       } finally {
         setLoading(false);
       }
     });
 
-    // Fallback if auth takes more than 1s to resolve
-    const timer = setTimeout(() => setLoading(false), 1200);
+    // Fallback: if auth / Firestore is unreachable, stop the spinner and show the login form
+    const timer = setTimeout(() => setLoading(false), 8000);
 
     return () => {
       unsubscribe();
@@ -59,24 +71,24 @@ export default function AdminPortalApp() {
     };
   }, []);
 
-  const handleLoginSuccess = (authenticatedUser) => {
-    setUser(authenticatedUser);
-    try {
-      localStorage.setItem('laxmi_admin_user', JSON.stringify(authenticatedUser));
-    } catch (e) {}
+  // Called by AdminLogin only after it verified the users/{uid} role itself.
+  const handleLoginSuccess = (verifiedProfile) => {
+    if (auth.currentUser && verifiedProfile?.uid === auth.currentUser.uid) {
+      setUser(verifiedProfile);
+    }
   };
 
   const handleLogout = async () => {
+    purgeLegacyAdminStorage();
+    setUser(null);
     try {
-      localStorage.removeItem('laxmi_admin_user');
       await signOut(auth);
-      setUser(null);
     } catch (err) {
       console.error('Logout error:', err);
     }
   };
 
-  if (loading && !user) {
+  if (loading) {
     return (
       <div className="admin-portal-loader-screen">
         <div className="admin-portal-spinner"></div>

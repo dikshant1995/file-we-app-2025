@@ -9,12 +9,12 @@ export const KOTAK_BANK_EXCEL_POLICY = {
     { category: 'Govt', roiAbove15L: 9.95, roi10Lto15L: 10.50, roiBelow10L: 10.99, minRoi: 9.95, maxRoi: 10.99, defaultRoi: 9.95 }
   ],
   loanCapping: [
-    { tier: 'Super A', minLoan: 100000, maxLoan: 10000000, bachelorCap: null, minSalary: 25000 },
-    { tier: 'A', minLoan: 100000, maxLoan: 10000000, bachelorCap: null, minSalary: 25000 },
-    { tier: 'B', minLoan: 100000, maxLoan: 10000000, bachelorCap: null, minSalary: 25000 },
-    { tier: 'C', minLoan: 100000, maxLoan: 3500000, bachelorCap: null, minSalary: 35000 },
-    { tier: 'D', minLoan: 100000, maxLoan: 2000000, bachelorCap: null, minSalary: 35000 },
-    { tier: 'Govt', minLoan: 100000, maxLoan: 10000000, bachelorCap: null, minSalary: 25000 }
+    { tier: 'Super A', minLoan: 100000, maxLoan: 10000000, minSalary: 25000 },
+    { tier: 'A', minLoan: 100000, maxLoan: 10000000, minSalary: 25000 },
+    { tier: 'B', minLoan: 100000, maxLoan: 10000000, minSalary: 25000 },
+    { tier: 'C', minLoan: 100000, maxLoan: 3500000, minSalary: 35000 },
+    { tier: 'D', minLoan: 100000, maxLoan: 2000000, minSalary: 35000 },
+    { tier: 'Govt', minLoan: 100000, maxLoan: 10000000, minSalary: 25000 }
   ],
   tenureRules: [
     { category: 'Super A', minMonths: 24, maxMonths: 72, description: '2 to 6 Years (24 to 72 Months)' },
@@ -33,6 +33,9 @@ export const KOTAK_BANK_EXCEL_POLICY = {
     { category: 'Govt', slab1Foir: 70, slab2Foir: 70, maxFoir: 70, hlFoir: 75, multiplier: 27, ccObligation: 5 }
   ],
   demographics: {
+    incentivePercent: 100, // % of average monthly incentive counted as income (dashboard: Demographic Rules)
+    // Unlisted company (not in this bank's company list) — AKSHAY BOHRA sheet, owner 2026-11-26.
+    unlistedAllowed: false,
     minAge: 21,
     maxAge: 60,
     retirementSalaried: 60,

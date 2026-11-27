@@ -199,33 +199,24 @@ const LeadManager = ({ userRole }) => {
                 const leadsSnap = await getDocs(collection(db, 'leads'));
                 firestoreLeads = leadsSnap.docs.map(d => ({
                     ...d.data(),
-                    id: d.data().id || d.id
+                    id: d.data().id || d.id,
+                    _docId: d.id
                 }));
                 console.log(`🔥 Loaded ${firestoreLeads.length} leads from Firestore`);
             } catch (fsErr) {
                 console.warn('⚠️ Firestore fetch error, relying on local fallback:', fsErr);
             }
 
-            let leadsToUse = [];
-            if (firestoreLeads !== null) {
-                // Firestore is the centralized authoritative database for all users and devices.
-                // Overwrite stale local storage cache so old mock/historical leads don't persist on any user's machine.
-                leadsToUse = firestoreLeads;
-                localStorage.setItem('laxmi_leads', JSON.stringify(firestoreLeads));
-            } else {
-                // Fallback only if Firestore is completely unreachable
-                const stored = localStorage.getItem('laxmi_leads');
-                leadsToUse = stored ? JSON.parse(stored) : [];
-            }
+            // Firestore is the only source of truth. Leads (customer PII) are kept in
+            // memory only and are never persisted to this browser's storage.
+            const leadsToUse = firestoreLeads || [];
 
             // Strictly filter to genuine leads (rejects fake numbers, dummy names, salary < 25k)
             const genuineLeads = (Array.isArray(leadsToUse) ? leadsToUse : []).filter(isGenuineCustomerLead);
             setLeads(genuineLeads);
         } catch (err) {
             console.error('Error loading leads:', err);
-            const stored = localStorage.getItem('laxmi_leads');
-            const localLeads = stored ? JSON.parse(stored) : [];
-            setLeads((Array.isArray(localLeads) ? localLeads : []).filter(isGenuineCustomerLead));
+            setLeads([]);
         } finally {
             setLoading(false);
         }
@@ -233,20 +224,25 @@ const LeadManager = ({ userRole }) => {
 
     // Real-time Firestore Cloud Listener
     useEffect(() => {
+        // Purge any customer PII cached by older versions of this dashboard.
+        try {
+            localStorage.removeItem('laxmi_leads');
+            localStorage.removeItem('laxmi_customer_database');
+        } catch (e) {}
+
         setLoading(true);
         let unsubscribe = () => {};
         try {
             unsubscribe = onSnapshot(collection(db, 'leads'), (snapshot) => {
                 const firestoreLeads = snapshot.docs.map(d => ({
                     ...d.data(),
-                    id: d.data().id || d.id
+                    id: d.data().id || d.id,
+                    _docId: d.id
                 }));
                 console.log(`🔥 Real-time leads sync: ${firestoreLeads.length} leads in Firestore`);
 
-                // Authoritative Cloud Sync:
-                // Filter genuine leads only and keep local storage in sync with cloud truth
+                // Filter genuine leads only (kept in memory, never persisted locally)
                 const genuineLeads = firestoreLeads.filter(isGenuineCustomerLead);
-                localStorage.setItem('laxmi_leads', JSON.stringify(genuineLeads));
                 setLeads(genuineLeads);
                 setLoading(false);
             }, (fsErr) => {
@@ -257,12 +253,8 @@ const LeadManager = ({ userRole }) => {
             fetchLeads();
         }
 
-        const handleStorageChange = () => fetchLeads();
-        window.addEventListener('storage', handleStorageChange);
-
         return () => {
             unsubscribe();
-            window.removeEventListener('storage', handleStorageChange);
         };
     }, []);
 
@@ -379,10 +371,10 @@ const LeadManager = ({ userRole }) => {
     const handleUpdateStatus = async (leadId, newStatus) => {
         const updated = leads.map(l => l.id === leadId ? { ...l, status: newStatus } : l);
         setLeads(updated);
-        localStorage.setItem('laxmi_leads', JSON.stringify(updated));
 
         try {
-            const leadDocId = typeof leadId === 'string' && leadId.startsWith('lead_') ? leadId : `lead_${leadId}`;
+            const target = leads.find(l => l.id === leadId);
+            const leadDocId = target?._docId || (typeof leadId === 'string' && leadId.startsWith('lead_') ? leadId : `lead_${leadId}`);
             await updateDoc(doc(db, 'leads', leadDocId), { status: newStatus });
         } catch (e) {
             console.warn('Could not update status in Firestore:', e);
@@ -394,10 +386,10 @@ const LeadManager = ({ userRole }) => {
         if (window.confirm('Are you sure you want to permanently delete this lead record?')) {
             const updated = leads.filter(l => l.id !== id);
             setLeads(updated);
-            localStorage.setItem('laxmi_leads', JSON.stringify(updated));
 
             try {
-                const leadDocId = typeof id === 'string' && id.startsWith('lead_') ? id : `lead_${id}`;
+                const target = leads.find(l => l.id === id);
+                const leadDocId = target?._docId || (typeof id === 'string' && id.startsWith('lead_') ? id : `lead_${id}`);
                 await deleteDoc(doc(db, 'leads', leadDocId));
             } catch (e) {
                 console.warn('Could not delete from Firestore:', e);
@@ -429,18 +421,12 @@ const LeadManager = ({ userRole }) => {
                 await batch.commit();
             }
 
-            localStorage.removeItem('laxmi_leads');
-            localStorage.removeItem('laxmi_customer_database');
             setLeads([]);
             setSelectedLeadIds(new Set());
             alert(`✅ All leads (${count} records) have been permanently deleted from database and storage.`);
         } catch (err) {
             console.error('Error clearing leads:', err);
-            localStorage.removeItem('laxmi_leads');
-            localStorage.removeItem('laxmi_customer_database');
-            setLeads([]);
-            setSelectedLeadIds(new Set());
-            alert('✅ Local lead records cleared.');
+            alert('Could not delete all leads from the database. Please try again.');
         } finally {
             setLoading(false);
         }
@@ -466,6 +452,7 @@ const LeadManager = ({ userRole }) => {
             { 'Dossier Field': 'Employment Type', 'Customer Information': lead.employment || 'Salaried' },
             { 'Dossier Field': 'Net Monthly In-Hand (₹)', 'Customer Information': Number(lead.totalIncome || lead.monthlyIncome || 0) },
             { 'Dossier Field': 'Basic Salary (₹)', 'Customer Information': Number(lead.basicSalary || 0) },
+            { 'Dossier Field': 'Loan Amount Required (₹)', 'Customer Information': Number(lead.askedLoanAmount || 0) || 'N/A' },
             { 'Dossier Field': 'Monthly Incentives (₹)', 'Customer Information': (Number(lead.incentive1 || 0) + Number(lead.incentive2 || 0) + Number(lead.incentive3 || 0)) },
             { 'Dossier Field': 'Existing Monthly EMIs (₹)', 'Customer Information': Number(lead.existingEMI || 0) },
             { 'Dossier Field': 'Balance Transfer (BT) Requested', 'Customer Information': lead.wantsBT || 'No' },
@@ -475,7 +462,7 @@ const LeadManager = ({ userRole }) => {
             { 'Dossier Field': 'Applicant Age', 'Customer Information': lead.age ? `${lead.age} years` : 'N/A' },
             { 'Dossier Field': 'Salary Mode', 'Customer Information': lead.salaryMode || 'Bank Transfer' },
             { 'Dossier Field': 'Marital Status', 'Customer Information': lead.maritalStatus || 'N/A' },
-            { 'Dossier Field': 'Living Status', 'Customer Information': lead.livingStatus || 'N/A' },
+            { 'Dossier Field': 'House (Owned / Rented)', 'Customer Information': lead.livingStatus || 'N/A' },
             { 'Dossier Field': 'Eligible / Pre-approved Banks', 'Customer Information': formattedBanks },
             { 'Dossier Field': 'Application Status', 'Customer Information': lead.status || 'New' }
         ];
@@ -536,6 +523,7 @@ const LeadManager = ({ userRole }) => {
             'Employment Type': l.employment || 'Salaried',
             'Net Monthly Income (₹)': Number(l.totalIncome || l.monthlyIncome || 0),
             'Basic Salary (₹)': Number(l.basicSalary || 0),
+            'Loan Amount Required (₹)': Number(l.askedLoanAmount || 0) || '',
             'Monthly Incentives (₹)': (Number(l.incentive1 || 0) + Number(l.incentive2 || 0) + Number(l.incentive3 || 0)),
             'Existing Total EMI (₹)': Number(l.existingEMI || 0),
             'Balance Transfer (BT)': l.wantsBT || 'No',
@@ -546,7 +534,7 @@ const LeadManager = ({ userRole }) => {
             'Age': l.age || 'N/A',
             'Salary Mode': l.salaryMode || 'N/A',
             'Marital Status': l.maritalStatus || 'N/A',
-            'Residence Status': l.livingStatus || 'N/A',
+            'House (Owned / Rented)': l.livingStatus || 'N/A',
             'Pre-approved / Selected Banks': formatBanksShortList(l.selectedBanks || l.eligibleBanks),
             'Lead Status': l.status || 'New'
         }));
@@ -566,6 +554,7 @@ const LeadManager = ({ userRole }) => {
             { wch: 16 }, // Employment Type
             { wch: 22 }, // Net Monthly Income
             { wch: 16 }, // Basic Salary
+            { wch: 22 }, // Loan Amount Required
             { wch: 20 }, // Incentives
             { wch: 20 }, // Existing EMI
             { wch: 20 }, // BT
@@ -918,6 +907,11 @@ const LeadManager = ({ userRole }) => {
                                     <div className="lead-income">
                                         ₹{(Number(lead?.totalIncome || lead?.monthlyIncome || 0)).toLocaleString('en-IN')} <span className="p-m">p.m.</span>
                                     </div>
+                                    {Number(lead?.askedLoanAmount) > 0 && (
+                                        <div className="lead-income" style={{ fontSize: '0.75rem' }}>
+                                            Needs: ₹{Number(lead.askedLoanAmount).toLocaleString('en-IN')}
+                                        </div>
+                                    )}
                                 </td>
                                 <td>
                                     <div className="lead-banks">
@@ -1256,16 +1250,16 @@ const LeadManager = ({ userRole }) => {
                                         <span className="detail-val">{activeDetailLead?.maritalStatus || 'N/A'}</span>
                                     </div>
                                     <div className="detail-field">
+                                        <span className="detail-label">House:</span>
+                                        <span className="detail-val">{activeDetailLead?.livingStatus || 'N/A'}</span>
+                                    </div>
+                                    <div className="detail-field">
                                         <span className="detail-label">City:</span>
                                         <span className="detail-val">{activeDetailLead?.city || 'N/A'}</span>
                                     </div>
                                     <div className="detail-field">
                                         <span className="detail-label">State:</span>
                                         <span className="detail-val">{activeDetailLead?.state || 'N/A'}</span>
-                                    </div>
-                                    <div className="detail-field">
-                                        <span className="detail-label">Living Status:</span>
-                                        <span className="detail-val">{activeDetailLead?.livingStatus || 'N/A'}</span>
                                     </div>
                                     <div className="detail-field">
                                         <span className="detail-label">Salary Mode:</span>
@@ -1293,6 +1287,12 @@ const LeadManager = ({ userRole }) => {
                                         <span className="detail-label">Basic Salary:</span>
                                         <span className="detail-val">₹{Number(activeDetailLead?.basicSalary || 0).toLocaleString('en-IN')}</span>
                                     </div>
+                                    {Number(activeDetailLead?.askedLoanAmount) > 0 && (
+                                        <div className="detail-field">
+                                            <span className="detail-label">Loan Amount Required:</span>
+                                            <span className="detail-val">₹{Number(activeDetailLead.askedLoanAmount).toLocaleString('en-IN')}</span>
+                                        </div>
+                                    )}
                                     <div className="detail-field">
                                         <span className="detail-label">Total Existing EMI:</span>
                                         <span className="detail-val text-warning">₹{Number(activeDetailLead?.existingEMI || 0).toLocaleString('en-IN')}</span>

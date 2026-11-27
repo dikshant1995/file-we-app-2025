@@ -1,79 +1,25 @@
 // Exact Bank Policy Configuration for L&T FINANCE from Bank Policy Excel: BANKS POLICYS.xlsx (Sheet: LNT)
 export const LNT_BANK_EXCEL_POLICY = {
   institutionName: 'L&T Finance',
+  // ROI (owner 2026-11-26): by loan amount 1–10L '13–15%' → 14 · 10–20L 14 · 20–30L '11.5–12.5%' → 12;
+  // at the ₹30L maximum the category rate: Super A / A 10.99, B / Govt 11.50, C 13.50. C keeps 13.5 from 20L (its minimum).
+  // Cat D not in Excel ROI: C + 0.50% (assumed). Super A / A 10.99% at ₹30L needs an owned house (Excel); rented → the 20–30L rate.
   interestRates: [
-    { 
-      category: 'Super A', 
-      roi20Lto30L: 11.50, 
-      roi10Lto20L: 14.00, 
-      roi1Lto10L: 13.50, 
-      roiBelow10L: 13.50,
-      minRoi: 10.99, 
-      maxRoi: 15.00, 
-      defaultRoi: 11.50,
-      specialRate: 10.99,
-      specialRateCondition: 'Owned House + ₹1.75L+ Salary + 775+ CIBIL'
-    },
-    { 
-      category: 'A', 
-      roi20Lto30L: 11.50, 
-      roi10Lto20L: 14.00, 
-      roi1Lto10L: 13.50, 
-      roiBelow10L: 13.50,
-      minRoi: 10.99, 
-      maxRoi: 15.00, 
-      defaultRoi: 11.50,
-      specialRate: 10.99,
-      specialRateCondition: 'Owned House + ₹1.75L+ Salary + 775+ CIBIL'
-    },
-    { 
-      category: 'B', 
-      roi20Lto30L: 11.50, 
-      roi10Lto20L: 14.00, 
-      roi1Lto10L: 13.50, 
-      roiBelow10L: 13.50,
-      minRoi: 11.50, 
-      maxRoi: 15.00, 
-      defaultRoi: 13.00 
-    },
-    { 
-      category: 'C', 
-      roi20Lto30L: 13.50, 
-      roi10Lto20L: 14.00, 
-      roi1Lto10L: 14.00, 
-      roiBelow10L: 14.00,
-      minRoi: 13.50, 
-      maxRoi: 15.00, 
-      defaultRoi: 14.00 
-    },
-    { 
-      category: 'D', 
-      roi20Lto30L: 14.00, 
-      roi10Lto20L: 14.50, 
-      roi1Lto10L: 15.00, 
-      roiBelow10L: 15.00,
-      minRoi: 14.00, 
-      maxRoi: 15.00, 
-      defaultRoi: 14.50 
-    },
-    { 
-      category: 'Govt', 
-      roi20Lto30L: 11.50, 
-      roi10Lto20L: 14.00, 
-      roi1Lto10L: 13.50, 
-      roiBelow10L: 13.50,
-      minRoi: 11.50, 
-      maxRoi: 15.00, 
-      defaultRoi: 12.50 
-    }
+    { category: 'Super A', roi30L: 10.99, roi20Lto30L: 12.00, roi10Lto20L: 14.00, roi1Lto10L: 14.00, minRoi: 10.99, maxRoi: 14.00 },
+    { category: 'A', roi30L: 10.99, roi20Lto30L: 12.00, roi10Lto20L: 14.00, roi1Lto10L: 14.00, minRoi: 10.99, maxRoi: 14.00 },
+    { category: 'B', roi30L: 11.50, roi20Lto30L: 12.00, roi10Lto20L: 14.00, roi1Lto10L: 14.00, minRoi: 11.50, maxRoi: 14.00 },
+    { category: 'C', roi30L: 13.50, roi20Lto30L: 13.50, roi10Lto20L: 14.00, roi1Lto10L: 14.00, minRoi: 13.50, maxRoi: 14.00 },
+    { category: 'D', roi30L: 14.00, roi20Lto30L: 14.00, roi10Lto20L: 14.50, roi1Lto10L: 14.50, minRoi: 14.00, maxRoi: 14.50 },
+    { category: 'Govt', roi30L: 11.50, roi20Lto30L: 12.00, roi10Lto20L: 14.00, roi1Lto10L: 14.00, minRoi: 11.50, maxRoi: 14.00 }
   ],
+  // ₹1L – ₹30L for every category; Cat D living in a rented house max ₹20L (Excel '30LAC / RENTED -20LAC').
   loanCapping: [
-    { tier: 'Super A', minLoan: 100000, maxLoan: 3000000, bachelorCap: null, rentedCap: null, minSalary: 25000 },
-    { tier: 'A', minLoan: 100000, maxLoan: 3000000, bachelorCap: null, rentedCap: null, minSalary: 25000 },
-    { tier: 'B', minLoan: 100000, maxLoan: 3000000, bachelorCap: null, rentedCap: null, minSalary: 25000 },
-    { tier: 'C', minLoan: 100000, maxLoan: 3000000, bachelorCap: null, rentedCap: null, minSalary: 25000 },
-    { tier: 'D', minLoan: 100000, maxLoan: 3000000, bachelorCap: null, rentedCap: 2500000, minSalary: 25000, note: 'Rented capped at ₹25 Lakhs (25L), otherwise ₹30 Lakhs (30L)' },
-    { tier: 'Govt', minLoan: 100000, maxLoan: 3000000, bachelorCap: null, rentedCap: null, minSalary: 25000 }
+    { tier: 'Super A', minLoan: 100000, maxLoan: 3000000 },
+    { tier: 'A', minLoan: 100000, maxLoan: 3000000 },
+    { tier: 'B', minLoan: 100000, maxLoan: 3000000 },
+    { tier: 'C', minLoan: 100000, maxLoan: 3000000 },
+    { tier: 'D', minLoan: 100000, maxLoan: 3000000, rentedCap: 2000000 },
+    { tier: 'Govt', minLoan: 100000, maxLoan: 3000000 }
   ],
   tenureRules: [
     { category: 'Super A', minMonths: 12, maxMonths: 72, description: 'Up to 6 Years (72 Months)' },
@@ -87,20 +33,23 @@ export const LNT_BANK_EXCEL_POLICY = {
     { 
       category: 'Super A', 
       slab1Foir: 55, slab2Foir: 70, slab3Foir: 75, maxFoir: 80, 
-      mult1: 18, mult2: 20, mult3: 24, mult4: 24,
-      multiplier: 24, ccObligation: 5 
+      // Excel LNT: multiplier (18x) only for the 25K-50K slab; 50K and above is FOIR only (owner 2026-11-27) -> null = no multiplier
+      mult1: 18, mult2: null, mult3: null, mult4: null,
+      multiplier: null, ccObligation: 5 
     },
     { 
       category: 'A', 
       slab1Foir: 55, slab2Foir: 70, slab3Foir: 75, maxFoir: 80, 
-      mult1: 18, mult2: 20, mult3: 24, mult4: 24,
-      multiplier: 24, ccObligation: 5 
+      // Excel LNT: multiplier (18x) only for the 25K-50K slab; 50K and above is FOIR only (owner 2026-11-27) -> null = no multiplier
+      mult1: 18, mult2: null, mult3: null, mult4: null,
+      multiplier: null, ccObligation: 5 
     },
     { 
       category: 'B', 
       slab1Foir: 55, slab2Foir: 70, slab3Foir: 75, maxFoir: 80, 
-      mult1: 18, mult2: 20, mult3: 24, mult4: 24,
-      multiplier: 24, ccObligation: 5 
+      // Excel LNT: multiplier (18x) only for the 25K-50K slab; 50K and above is FOIR only (owner 2026-11-27) -> null = no multiplier
+      mult1: 18, mult2: null, mult3: null, mult4: null,
+      multiplier: null, ccObligation: 5 
     },
     { 
       category: 'C', 
@@ -117,11 +66,16 @@ export const LNT_BANK_EXCEL_POLICY = {
     { 
       category: 'Govt', 
       slab1Foir: 55, slab2Foir: 70, slab3Foir: 75, maxFoir: 80, 
-      mult1: 18, mult2: 20, mult3: 24, mult4: 24,
-      multiplier: 24, ccObligation: 5 
+      // Excel LNT: multiplier (18x) only for the 25K-50K slab; 50K and above is FOIR only (owner 2026-11-27) -> null = no multiplier
+      mult1: 18, mult2: null, mult3: null, mult4: null,
+      multiplier: null, ccObligation: 5 
     }
   ],
   demographics: {
+    incentivePercent: 0, // incentive not counted (not given in AKSHAY BOHRA sheet → No, owner 2026-11-26)
+    // Unlisted company (not in this bank's company list) — AKSHAY BOHRA sheet, owner 2026-11-26.
+    unlistedAllowed: true, unlistedRoiPremium: 2, // ROI = Cat D rate + 2%
+    unlistedMinSalary: 25000, unlistedMinSalaryUnder30: 30000, // age below 30 → 30K
     minAge: 21,
     maxAge: 60,
     retirementSalaried: 60,

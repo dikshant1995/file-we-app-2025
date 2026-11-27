@@ -2,12 +2,12 @@
 export const TATA_BANK_EXCEL_POLICY = {
   // Section 2: ROI STRUCTURES AND SLABS (10.99% to 22%)
   interestRates: [
-    { category: 'Super A', roiAbove50L: 10.99, roiAbove20L: 12.00, roiBelow20L: 14.00, minRoi: 10.99, maxRoi: 14.00, defaultRoi: 12.00 },
-    { category: 'A', roiAbove50L: 10.99, roiAbove20L: 12.00, roiBelow20L: 14.00, minRoi: 10.99, maxRoi: 14.00, defaultRoi: 12.00 },
-    { category: 'B', roiAbove50L: 10.99, roiAbove20L: 12.00, roiBelow20L: 14.00, minRoi: 10.99, maxRoi: 14.00, defaultRoi: 12.00, notes: '≥ 40 LAC: 10.99%' },
-    { category: 'C', roiAbove50L: 12.00, roiAbove20L: 13.00, roiBelow20L: 15.00, minRoi: 12.00, maxRoi: 15.00, defaultRoi: 13.00, notes: '≥ 30 LAC: 12.00%' },
-    { category: 'D', roiAbove50L: 13.50, roiAbove20L: 13.50, roiBelow20L: 16.00, minRoi: 13.50, maxRoi: 16.00, defaultRoi: 14.00 },
-    { category: 'Govt', roiAbove50L: 10.99, roiAbove20L: 12.00, roiBelow20L: 14.00, minRoi: 10.99, maxRoi: 14.00, defaultRoi: 12.00 }
+    { category: 'Super A', roi50L: 10.99, roi20Lto50L: 12.00, roiAbove50L: 10.99, roiAbove20L: 12.00, roiBelow20L: 14.00, minRoi: 10.99, maxRoi: 14.00, defaultRoi: 12.00 },
+    { category: 'A', roi50L: 10.99, roi20Lto50L: 12.00, roiAbove50L: 10.99, roiAbove20L: 12.00, roiBelow20L: 14.00, minRoi: 10.99, maxRoi: 14.00, defaultRoi: 12.00 },
+    { category: 'B', roi50L: 10.99, roi20Lto50L: 12.00, roiAbove50L: 10.99, roiAbove20L: 12.00, roiBelow20L: 14.00, minRoi: 10.99, maxRoi: 14.00, defaultRoi: 12.00, notes: '≥ 40 LAC: 10.99%' },
+    { category: 'C', roi50L: 12.00, roi20Lto50L: 13.00, roiAbove50L: 12.00, roiAbove20L: 13.00, roiBelow20L: 15.00, minRoi: 12.00, maxRoi: 15.00, defaultRoi: 13.00, notes: '≥ 30 LAC: 12.00%' },
+    { category: 'D', roi50L: 13.50, roi20Lto50L: 13.50, roiAbove50L: 13.50, roiAbove20L: 13.50, roiBelow20L: 16.00, minRoi: 13.50, maxRoi: 16.00, defaultRoi: 14.00 },
+    { category: 'Govt', roi50L: 10.99, roi20Lto50L: 12.00, roiAbove50L: 10.99, roiAbove20L: 12.00, roiBelow20L: 14.00, minRoi: 10.99, maxRoi: 14.00, defaultRoi: 12.00 }
   ],
 
   // Section 5: MINIMUM LOAN AMOUNT AND MAX LOAN CAPPING
@@ -21,6 +21,15 @@ export const TATA_BANK_EXCEL_POLICY = {
   ],
 
   // Section 4: TENURE AND REPAYMENT WINDOWS (Screenshot 1)
+  // FOIR by salary slab — one Max FOIR column (owner 2026-11-25: average of the banker's
+  // Max FOIR 50/60/65/75 and Max Unsecured FOIR 40/50/55/65).
+  tataFoirSlabs: [
+    { label: '<= 25K', maxFoir: 45 },
+    { label: '25K TO 50K', maxFoir: 55 },
+    { label: '50K TO 75K', maxFoir: 60 },
+    { label: '> 75K', maxFoir: 70 }
+  ],
+
   tenureRules: [
     { category: 'Super A', minMonths: 24, maxMonths: 96, description: 'TGE / Super CATA / CAT A / CAT G Not Applicable 84 months & 96 months' },
     { category: 'A', minMonths: 24, maxMonths: 96, description: 'TGE / Super CATA / CAT A / CAT G Not Applicable 84 months & 96 months' },
@@ -60,6 +69,10 @@ export const TATA_BANK_EXCEL_POLICY = {
 
   // Section 1: DEMOGRAPHIC AND AGE ELIGIBILITY CRITERIA
   demographics: {
+    incentivePercent: 100, // % of average incentive counted as income — AKSHAY BOHRA sheet (owner 2026-11-26)
+    // Unlisted company (not in this bank's company list) — AKSHAY BOHRA sheet, owner 2026-11-26.
+    unlistedAllowed: true, unlistedRoiPremium: 2, // ROI = Cat D rate + 2%
+    unlistedMinSalary: 40000, unlistedMaxLoan: 1000000,
     minAge: 21,
     maxAgePvt: 58,
     maxAgeGovt: 60,
@@ -75,19 +88,17 @@ export const TATA_BANK_EXCEL_POLICY = {
       minCibilScore: 750,
       minIncome: 50000,
       minTradelineAmount: 200000,
-      minTradelineAgeYears: 2,
-    allowPlBt: true,
-    plBtAllowedCount: 6,
-    allowCcBt: true,
-    ccBtAllowedCount: 6,
-    totalBtCaseCap: 6
-  },
+      minTradelineAgeYears: 2
+    },
     minCibilScore: 0,
     minLoanAmount: 75000, // Excel Row 45: 75K
     minTenureMonths: 24, // Excel Row 35: 24 MONTHS
     ccObligationPercent: 5, // 5% CC OBLIGATE
+    // BT policy sheet: 6 CC BT allow / PL BT 6 allow
+    allowPlBt: true,
+    plBtAllowedCount: 6,
     allowCcBt: true,
-    ccBtAllowedCount: 5 // Max 5 Credit card BT allowed
+    ccBtAllowedCount: 6
   }
 };
 

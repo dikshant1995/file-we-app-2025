@@ -10,30 +10,11 @@
  */
 
 import { calculateLoanEligibility } from './realLoanService.js';
+import { canonicalLenderId } from './policyStore.js';
+import { emiFor } from '../banks/shared/policyHelpers.js';
 
-export const DASHBOARD_BANKS = [
-  { id: 'kotak', name: 'Kotak Mahindra Bank' },
-  { id: 'tata', name: 'Tata Capital' },
-  { id: 'hdfc', name: 'HDFC Bank' },
-  { id: 'icici', name: 'ICICI Bank' },
-  { id: 'idfc', name: 'IDFC First Bank' },
-  { id: 'chola', name: 'Cholamandalam Finance' },
-  { id: 'abfl', name: 'Aditya Birla Finance' },
-  { id: 'axis-bank', name: 'Axis Bank' },
-  { id: 'axis', name: 'Axis Finance' },
-  { id: 'poonawala', name: 'Poonawala Finance' },
-  { id: 'indusind', name: 'IndusInd Bank' },
-  { id: 'piramal', name: 'Piramal Finance' },
-  { id: 'lnt', name: 'L&T Finance' },
-  { id: 'smfg', name: 'SMFG India Credit' },
-  { id: 'incred', name: 'Incred Finance' },
-  { id: 'au-bank', name: 'AU Small Finance Bank' },
-  { id: 'bandhan', name: 'Bandhan Bank' }
-];
 
 export const calculateTopUpEligibility = async (userData) => {
-  console.log('⚡ === TOP-UP SERVICE: STARTING CALCULATION ===');
-  console.log('📄 Input received:', userData);
 
   // 1. Gather all running loans for top-up
   let loans = [];
@@ -52,7 +33,6 @@ export const calculateTopUpEligibility = async (userData) => {
   const validLoans = loans.filter(l => l && String(l.bank || '').trim() !== '');
 
   if (validLoans.length === 0) {
-    console.warn('⚠️ No valid top-up loans provided.');
     return [];
   }
 
@@ -63,64 +43,70 @@ export const calculateTopUpEligibility = async (userData) => {
     const rawBankName = String(loan.bank || '').trim();
     const runningLoanOutstanding = parseFloat(loan.runningAmount || 0);
     const runningLoanEMI = parseFloat(loan.runningEMI || 0);
+    // Banks give a top-up only after 6–12 EMIs are paid (same rule as the same-bank top-up in realLoanService).
+    const tooEarly = loan.tenurePassed === 'below_6m';
 
-    // Other loans outside this specific bank count as external monthly EMI obligations
+    // Other running top-up loans (at other banks) AND every other loan / credit card the customer entered stay as
+    // obligations — only the loan being topped up is closed (audit 2026-11-26: card dues and other EMIs were dropped).
     const outsideLoans = validLoans.filter(l => l !== loan);
-    const outsideLoansEMI = outsideLoans.reduce((sum, l) => sum + (parseFloat(l.runningEMI) || 0), 0);
+    // The form sends one loan list: the loans being topped up are in it too (same id) — keep only the others here.
+    const topUpIds = new Set(validLoans.map(l => l.id).filter(id => id !== undefined && id !== null));
+    const otherObligationLoans = (userData.existingLoans || [])
+      .filter(l => !topUpIds.has(l.id))
+      .map((l, idx) => ({ ...l, id: l.id || `other_${idx}` }));
+    const allOtherLoans = [
+      ...otherObligationLoans,
+      ...outsideLoans.map((l, idx) => ({
+        id: `outside_${idx}`,
+        lender: l.bank,
+        monthlyEMI: parseFloat(l.runningEMI) || 0,
+        outstandingAmount: parseFloat(l.runningAmount) || 0
+      }))
+    ];
+    // No loans listed but an EMI total given → keep that total as one obligation.
+    const otherEMI = (userData.existingLoans || []).length ? 0 : Math.max(0, parseFloat(userData.existingEMI) || 0);
+    if (otherEMI > 0) allOtherLoans.push({ id: 'form_emi', monthlyEMI: otherEMI });
+    const outsideLoansEMI = allOtherLoans.reduce((sum, l) => sum + (parseFloat(l.monthlyEMI ?? l.emi) || 0), 0);
+    const cards = (userData.creditCards || []).map(c => ({ ...c, isBT: false }));
 
     const calcUserData = {
       ...userData,
-      hasExistingLoans: outsideLoansEMI > 0,
+      productMode: 'topup',
+      hasExistingLoans: allOtherLoans.length > 0 || otherEMI > 0,
       existingEMI: outsideLoansEMI,
-      existingLoans: outsideLoans.map((l, idx) => ({
-        id: `outside_${idx}`,
-        lender: l.bank,
-        monthlyEMI: l.runningEMI,
-        outstandingAmount: l.runningAmount
-      })),
-      hasCreditCards: false,
-      creditCards: [],
+      existingLoans: allOtherLoans,
+      hasCreditCards: cards.length > 0,
+      creditCards: cards,
       wantsBT: false,
-      isBTMode: false
+      isBTMode: false,
+      loansForBT: [],
+      selectedLoansForBT: []
     };
 
     // Run the institutional bank calculation
     const allResults = await calculateLoanEligibility(calcUserData);
 
     // Match strictly to this bank
-    const match = allResults.find(b => {
-      const bId = String(b.bankId || b.id || '').toLowerCase();
-      const bName = String(b.bankName || '').toLowerCase();
-      const target = rawBankName.toLowerCase();
-
-      return (
-        bName === target ||
-        bId === target ||
-        bName.includes(target) ||
-        target.includes(bName) ||
-        (target.includes('kotak') && bName.includes('kotak')) ||
-        (target.includes('tata') && bName.includes('tata')) ||
-        (target.includes('hdfc') && bName.includes('hdfc')) ||
-        (target.includes('icici') && bName.includes('icici')) ||
-        (target.includes('idfc') && bName.includes('idfc')) ||
-        (target.includes('chola') && bName.includes('chola')) ||
-        (target.includes('aditya') && (bName.includes('aditya') || bName.includes('birla') || bName.includes('abfl'))) ||
-        (target.includes('abfl') && (bName.includes('aditya') || bName.includes('birla') || bName.includes('abfl'))) ||
-        (target.includes('axis') && !target.includes('finance') && bName === 'axis bank') ||
-        (target.includes('axis finance') && bName.includes('finance')) ||
-        (target.includes('poonawala') && bName.includes('poonawala')) ||
-        (target.includes('indusind') && bName.includes('indusind')) ||
-        (target.includes('piramal') && bName.includes('piramal')) ||
-        (target.includes('l&t') && bName.includes('l&t')) ||
-        (target.includes('smfg') && bName.includes('smfg')) ||
-        (target.includes('incred') && bName.includes('incred')) ||
-        (target.includes('au ') && bName.includes('au ')) ||
-        (target.includes('bandhan') && bName.includes('bandhan'))
-      );
-    });
+    const lenderId = canonicalLenderId(rawBankName);
+    const match = allResults.find(b => b.bankId === lenderId);
 
     if (!match) {
-      console.warn(`Bank "${rawBankName}" not found in calculation engine.`);
+      continue;
+    }
+
+    if (tooEarly) {
+      topUpResults.push({
+        ...match,
+        isTopUp: true,
+        productType: 'Top-Up Loan',
+        eligible: false,
+        totalCapacity: 0,
+        runningLoanOutstanding,
+        runningLoanEMI,
+        loanAmount: 0,
+        monthlyEMI: 0,
+        reason: `Less than 6 EMIs paid on your ${match.bankName} loan — ${match.bankName} gives a top-up only after 6–12 EMIs.`
+      });
       continue;
     }
 
@@ -140,17 +126,14 @@ export const calculateTopUpEligibility = async (userData) => {
     }
 
     // Top-Up Amount = Bank Capacity (E) - Running Loan Balance (L)
-    const totalEligibleCapacity = Math.round(match.loanAmount || match.maxEligibleLoan || 0);
+    const totalEligibleCapacity = Math.round(match.maxEligibleLoan || 0);
     const netTopUpAmount = Math.max(0, totalEligibleCapacity - runningLoanOutstanding);
     const isTopUpEligible = netTopUpAmount > 0;
 
-    const rate = match.interestRate || 10.75;
-    const tenureYears = match.loanTenure || 5;
-    const tenureMonths = tenureYears * 12;
-    const monthlyRate = rate / 12 / 100;
-    const topUpEMI = isTopUpEligible && monthlyRate > 0
-      ? Math.round((netTopUpAmount * monthlyRate * Math.pow(1 + monthlyRate, tenureMonths)) / (Math.pow(1 + monthlyRate, tenureMonths) - 1))
-      : 0;
+    const rate = match.interestRate;
+    const tenureMonths = match.loanTenureMonths;
+    const topUpEMI = isTopUpEligible ? emiFor(netTopUpAmount, rate, tenureMonths) : 0;
+
 
     topUpResults.push({
       ...match,
@@ -163,13 +146,10 @@ export const calculateTopUpEligibility = async (userData) => {
       loanAmount: netTopUpAmount,
       monthlyEMI: topUpEMI,
       interestRate: rate,
-      loanTenure: tenureYears,
       reason: isTopUpEligible
         ? null
         : `Current running loan balance (₹${runningLoanOutstanding.toLocaleString('en-IN')}) equals or exceeds your total bank capacity ceiling (₹${totalEligibleCapacity.toLocaleString('en-IN')}) with ${match.bankName}.`
     });
   }
-
-  console.log(`✅ TOP-UP RESULT: Returned strictly ${topUpResults.length} bank(s) matching user loans.`);
   return topUpResults;
 };

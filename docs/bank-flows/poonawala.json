@@ -1,0 +1,850 @@
+{
+  "id": "poonawala",
+  "name": "Poonawalla Fincorp (Poonawala Finance)",
+  "codeFile": "src/banks/poonawala/calculator.js",
+  "policyFile": "src/config/poonawalaBankPolicy.js",
+  "overview": "Poonawalla is a FOIR-only lender: no salary multiplier. FOIR comes from income slab x category column. The amount is capped by the smaller of the category cap and a city cap. ROI comes from a rate grid by category group, income slab, amount (20L / 35L) and CIBIL column, plus code markups for NTC, card/app BT and tenure above 5 or 6 years. Same-bank rule (owner 2026-11-26): if the customer already has a running personal loan with this lender, this lender's card shows a TOP-UP (capacity minus that loan's outstanding; needs 6-12 EMIs paid) instead of a fresh or BT offer - in fresh-loan and BT requests alike. OD limits are a separate product and are not affected. BT type not allowed (owner 2026-11-27): when the customer selects a BT type this lender does not take (count 0 on the dashboard, e.g. credit-card BT), the lender is still shown in the results, marked not allowed with the reason - it is no longer hidden. Card dues that are NOT transferred always count as an obligation (card obligation % of outstanding), whether or not the lender allows card BT.",
+  "flowchart": [
+    {
+      "type": "start",
+      "text": "Customer details received"
+    },
+    {
+      "type": "process",
+      "text": "Category = Govt if government employee; else Poonawala list label (GOVT/GOVERNMENT -> Govt); not found -> chosen or B · company listed twice: negative wins, else the lower category"
+    },
+    {
+      "type": "decision",
+      "text": "If BT list has a Poonawalla loan: this card becomes a Top-up from Poonawalla (EMIs paid 6–12+?)",
+      "no": "Yes but EMIs < 6–12 → Top-up card: not eligible. Top-up cards are shown last",
+      "yes": "No Poonawalla loan in BT → continue"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has credit cards: cards ≤ 6 (dashboard CC BT 6)?",
+      "no": "Reject: max 6 card BT"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has personal loans: PL ≤ 5 (dashboard PL BT 5)?",
+      "no": "Reject: max 5 PL BT"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has app loans: app loans ≤ 3? (code)",
+      "no": "Reject: max 3 app-loan BT"
+    },
+    {
+      "type": "decision",
+      "text": "Company not in poonawala list (unlisted): max ₹5L; ROI = Cat D rate + 2%; FOIR, multiplier, tenure & caps from Cat D row; shown as \"Unlisted\"?",
+      "no": "Reject: below unlisted minimum salary"
+    },
+    {
+      "type": "decision",
+      "text": "Age 21-60 (demographics.minAge / maxAge)?",
+      "no": "Reject: age"
+    },
+    {
+      "type": "decision",
+      "text": "CIBIL given and above 0: at least 700 (demographics.minCibilScore)?",
+      "no": "Reject: CIBIL"
+    },
+    {
+      "type": "decision",
+      "text": "Net salary at least 30,000 (demographics.minSalary)?",
+      "no": "Reject: salary too low"
+    },
+    {
+      "type": "decision",
+      "text": "Total work experience ≥ 24 months (Demographics: 2 years)?",
+      "no": "Reject: experience under 2 years"
+    },
+    {
+      "type": "decision",
+      "text": "CIBIL 0/-1 (NTC)? Allowed only for Cat A/Super A in Metro, Tier 1 or Tier 2 city (Demographics row)",
+      "no": "Reject: NTC not allowed"
+    },
+    {
+      "type": "decision",
+      "text": "If card BT: cards selected for BT total ≤ 4 × salary? (PL BT has no such limit)",
+      "no": "Reject: card BT not allowed above 4× salary (PL BT still possible)"
+    },
+    {
+      "type": "decision",
+      "text": "Requested amount (if given) at least minLoan 1,00,000?",
+      "no": "Reject: request below minimum"
+    },
+    {
+      "type": "process",
+      "text": "Income = salary + incentive × 100 (max 25% of salary)% (demographics.incentivePercent = 0)"
+    },
+    {
+      "type": "process",
+      "text": "FOIR = slab by income (30k-50k ... >2.5 L) x column: SA/A catA, B/Govt catB, C catC, D catD. No multiplier (FOIR-only)"
+    },
+    {
+      "type": "process",
+      "text": "Obligations = running EMIs (not BT) + 5% of card outstanding (demographics.ccObligationPercent)"
+    },
+    {
+      "type": "decision",
+      "text": "EMI room = income x FOIR - obligations. Above 0?",
+      "no": "Reject: EMIs use up FOIR"
+    },
+    {
+      "type": "process",
+      "text": "Tenure = row maxMonths (SA/A/Govt 84, B/C/D 72), cut to retirement 60, cut to requested tenure"
+    },
+    {
+      "type": "decision",
+      "text": "At least 12 months left before retirement age 60?",
+      "no": "Reject: near retirement"
+    },
+    {
+      "type": "process",
+      "text": "Cap = min(Loan Capping maxLoan, city cap (code): Metro 60L, Tier 1 50L, Tier 2 40L, others 25L); marital status Single (bachelor) → max ₹20L"
+    },
+    {
+      "type": "process",
+      "text": "ROI = rate grid[category group] row by income (+ amount >=20L/35L if income >1L) x CIBIL column 700/730/750/780 (Govt/B ≥35L row not in Excel: assumed ≥20L row − 0.50)"
+    },
+    {
+      "type": "process",
+      "text": "ROI + markups: NTC +1 (min 14.5); card/app BT +1.25/2.25/3.35 with floors; 6-year tenure +0.25, 7-year +0.50"
+    },
+    {
+      "type": "process",
+      "text": "Max loan = min(FOIR amount at ROI and tenure, cap); ROI re-picked for that amount"
+    },
+    {
+      "type": "decision",
+      "text": "Max loan at least minLoan 1,00,000?",
+      "no": "Reject: below minimum loan"
+    },
+    {
+      "type": "process",
+      "text": "Offer = max amount at max tenure. EMI from amount, ROI, tenure"
+    },
+    {
+      "type": "decision",
+      "text": "BT case: max loan at least the total balance being transferred?",
+      "no": "Reject: not enough for BT"
+    },
+    {
+      "type": "end",
+      "text": "Offer: amount, ROI, tenure, EMI"
+    }
+  ],
+  "steps": [
+    {
+      "no": 1,
+      "title": "Company category",
+      "dependsOn": [
+        "Company name",
+        "Employment type",
+        "Category chosen by the customer (only when company not in list)"
+      ],
+      "source": "Poonawala company list public/data/poonawala_companies.json: 1,05,572 companies, 7 raw labels. Hint: dashboard -> Company Category List.",
+      "code": "realLoanService.js:445; companyDatabaseService.js:464; poonawala/calculator.js:35, 38-53",
+      "how": "1) Government employee -> Govt, list not searched. 2) Else list label converted (table). 3) Not found -> chosen category, else B. 4) The list has no caution labels, so nobody is rejected for company. 5) The category picks the FOIR column (step 5) and the rate grid (step 10): Super A and A share one grid; Govt and B share one grid; C, D have their own. A 'categoryE' grid exists but is reached only for a category that is none of SA/A/B/Govt/C/D, which the mapping never produces.",
+      "table": {
+        "headers": [
+          "Label in Poonawala list",
+          "Companies",
+          "Code uses"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "186",
+            "Super A (catA column, SA/A grid)"
+          ],
+          [
+            "CAT A",
+            "8,049",
+            "A (catA column, SA/A grid)"
+          ],
+          [
+            "CAT B",
+            "9,942",
+            "B (catB column, Govt/B grid)"
+          ],
+          [
+            "CAT C",
+            "33,396",
+            "C (catC column, C grid)"
+          ],
+          [
+            "CAT D",
+            "53,271",
+            "D (catD column, D grid)"
+          ],
+          [
+            "GOVT",
+            "727",
+            "Govt (catB column, Govt/B grid)"
+          ],
+          [
+            "GOVERNMENT",
+            "1",
+            "Govt"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 2,
+      "title": "Basic eligibility checks",
+      "dependsOn": [
+        "Age",
+        "CIBIL",
+        "Net salary",
+        "Total and current experience",
+        "City tier",
+        "Category",
+        "Card outstanding",
+        "Requested amount"
+      ],
+      "source": "policy.demographics + code constants",
+      "code": "realLoanService.js:273-289; poonawala/calculator.js:26-32, 84-107; policyHelpers.js:214 experienceGate; utils/policyUtils.js:5 getCityTier",
+      "how": "In this order: (a) Cash salary accepted (no rule). (b) Age < 21 or > 60 -> rejected (same max for govt). (c) CIBIL above 0 and below 700 -> rejected (699 rejected, 700 passes; NTC 0/-1 skips this). (d) Net salary < 30,000 -> rejected (same for all categories; Loan Capping minSalary is not read). (e) Total experience < 24 months (demographics.minExperienceTotal) -> rejected; current job < 12 months (code; demographics.minExperienceCurrent not read) -> rejected. Form option '3-24 months' = 12 months, so it is ALWAYS rejected; only 'above 24 months' (25) passes. (f) NTC (CIBIL 0 or -1): allowed only if city tier is Metro, Tier 1 or Tier 2 AND category is Super A or A; otherwise rejected. (g) Card outstanding (cards not in BT) > 4 x income -> rejected (code; equal passes). (h) Requested amount given and < 1,00,000 -> rejected.",
+      "table": {
+        "headers": [
+          "Check",
+          "Value used",
+          "Comes from"
+        ],
+        "rows": [
+          [
+            "Age",
+            "21 to 60",
+            "demographics.minAge / maxAge"
+          ],
+          [
+            "Minimum CIBIL",
+            "700",
+            "demographics.minCibilScore"
+          ],
+          [
+            "Minimum salary",
+            "30,000",
+            "demographics.minSalary"
+          ],
+          [
+            "Total experience",
+            "24 months",
+            "demographics.minExperienceTotal"
+          ],
+          [
+            "Current job",
+            "12 months",
+            "code MIN_EXPERIENCE_CURRENT_MONTHS"
+          ],
+          [
+            "NTC allowed",
+            "Cat SA/A in Metro/Tier 1/Tier 2 only",
+            "code ALLOW_NTC_IN_TIER_1_2_CAT_A"
+          ],
+          [
+            "Card outstanding",
+            "at most 4 x income",
+            "code MAX_CC_POS_MULTIPLIER"
+          ],
+          [
+            "Requested amount",
+            "at least 1,00,000",
+            "loanCapping[row].minLoan"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 3,
+      "title": "Balance-transfer checks (only when customer wants BT)",
+      "dependsOn": [
+        "Loans/cards in BT",
+        "Lender names",
+        "Card BT outstanding",
+        "Net salary"
+      ],
+      "source": "policy.demographics plBtAllowedCount / ccBtAllowedCount / totalBtCaseCap / maxCreditCardBTMultiplier + code app-loan limit",
+      "code": "realLoanService.js:218 sameLender, 243-271; poonawala/calculator.js:30, 80-82",
+      "how": "In order: a BT loan whose lender contains 'poonawala' -> rejected (NOTE: 'Poonawalla' with double L does NOT contain 'poonawala', so a Poonawalla Fincorp loan is NOT caught - tested); card BT > 6 -> rejected; PL BT > 5 -> rejected; app-loan BT > 3 (code) -> rejected; total > 8 -> rejected; card BT outstanding > 6 x salary -> rejected. The demographics fields maxPlBt 2, maxCcBt 3, maxBtCountTotal 8, maxAppLoanBtCount 3 are NOT read. BT card/app loans also raise ROI (step 10). End check: max loan >= BT outstanding.",
+      "table": {
+        "headers": [
+          "BT limit",
+          "Value used",
+          "Field"
+        ],
+        "rows": [
+          [
+            "PL BT count",
+            "5",
+            "demographics.plBtAllowedCount (maxPlBt 2 is ignored)"
+          ],
+          [
+            "Card BT count",
+            "6",
+            "demographics.ccBtAllowedCount (maxCcBt 3 is ignored)"
+          ],
+          [
+            "App-loan BT count",
+            "3",
+            "code MAX_APP_LOAN_BT"
+          ],
+          [
+            "Total",
+            "8",
+            "demographics.totalBtCaseCap"
+          ],
+          [
+            "Card BT outstanding",
+            "6 x salary",
+            "demographics.maxCreditCardBTMultiplier"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 4,
+      "title": "Income counted",
+      "dependsOn": [
+        "Net salary",
+        "Incentive"
+      ],
+      "source": "policy.demographics.incentivePercent = 0",
+      "code": "realLoanService.js:291-295",
+      "how": "Income = salary + 0% of incentive. Incentive ignored.",
+      "table": {
+        "headers": [
+          "Item",
+          "Value"
+        ],
+        "rows": [
+          [
+            "Incentive counted",
+            "0%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 5,
+      "title": "FOIR",
+      "dependsOn": [
+        "Income",
+        "Category"
+      ],
+      "source": "policy.foirMatrixSlabs (label x catA / catB / catC / catD)",
+      "code": "poonawala/calculator.js:38-44 foirColumn, 109-113; policyHelpers.js:128 parseIncomeBand",
+      "how": "The slab is found from its text label: '30k-50k' = 30,000-50,000 inclusive; '>50k-75k' = 50,001-75,000; '>75k-1.5 LAC' = 75,001-1,50,000; '>1.5-2.5 L' = 1,50,001-2,50,000; '>2.5 L' = above 2,50,000. Column: Govt or B -> catB; Super A or A -> catA; C -> catC; D -> catD. The 'govt' column in the data is NOT read (values equal catB today). Income below 30,000 finds no slab, but such customers are already rejected by the 30,000 minimum salary. No home-loan rule.",
+      "table": {
+        "headers": [
+          "Income slab",
+          "SA / A (catA)",
+          "B / Govt (catB)",
+          "C (catC)",
+          "D (catD)"
+        ],
+        "rows": [
+          [
+            "30,000 - 50,000",
+            "60%",
+            "50%",
+            "50%",
+            "50%"
+          ],
+          [
+            "50,001 - 75,000",
+            "65%",
+            "60%",
+            "55%",
+            "55%"
+          ],
+          [
+            "75,001 - 1,50,000",
+            "70%",
+            "65%",
+            "55%",
+            "55%"
+          ],
+          [
+            "1,50,001 - 2,50,000",
+            "75%",
+            "70%",
+            "60%",
+            "60%"
+          ],
+          [
+            "above 2,50,000",
+            "75%",
+            "70%",
+            "65%",
+            "65%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 6,
+      "title": "Multiplier",
+      "dependsOn": [],
+      "source": "policy.isFoirOnly = true",
+      "code": "poonawala/calculator.js:112 (multiplier: null); realLoanService.js:324",
+      "how": "FOIR-only lender: the code returns no multiplier, so there is no multiplier limit.",
+      "table": {
+        "headers": [
+          "Item",
+          "Value"
+        ],
+        "rows": [
+          [
+            "Multiplier",
+            "none (FOIR-only)"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 7,
+      "title": "Existing obligations",
+      "dependsOn": [
+        "Running EMIs not in BT",
+        "Card outstanding not in BT"
+      ],
+      "source": "policy.demographics.ccObligationPercent = 5",
+      "code": "policyHelpers.js:182; realLoanService.js:301-310",
+      "how": "Obligations = running EMIs + round(card outstanding x 5%). EMI room = income x FOIR - obligations; 0 or less -> rejected. kccObligateCount / goldLoanObligateCount in the data are not read.",
+      "table": {
+        "headers": [
+          "Item",
+          "Value"
+        ],
+        "rows": [
+          [
+            "Card obligation",
+            "5%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 8,
+      "title": "Tenure",
+      "dependsOn": [
+        "Category",
+        "Age",
+        "Requested tenure"
+      ],
+      "source": "policy.tenureRules[row].maxMonths; demographics.retirementSalaried 60 / retirementGovt 60",
+      "code": "policyHelpers.js:201; realLoanService.js:312-321; poonawala/calculator.js:69-75 (same tenure, used for ROI markup)",
+      "how": "Max = row maxMonths, cut to floor((60 - age) x 12) (fewer than 12 months -> rejected), cut to requested tenure. The tenure also adds ROI markup (step 10): above 72 months +0.50%, 61-72 months +0.25%.",
+      "table": {
+        "headers": [
+          "Category",
+          "Max tenure (months)"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "84"
+          ],
+          [
+            "A",
+            "84"
+          ],
+          [
+            "B",
+            "72"
+          ],
+          [
+            "C",
+            "72"
+          ],
+          [
+            "D",
+            "72"
+          ],
+          [
+            "Govt",
+            "84"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 9,
+      "title": "Loan limits",
+      "dependsOn": [
+        "Category",
+        "City"
+      ],
+      "source": "policy.loanCapping[row].maxLoan / minLoan + code city cap",
+      "code": "poonawala/calculator.js:24, 161-167 maxLoan; utils/policyUtils.js:5 getCityTier",
+      "how": "Cap = smaller of category maxLoan and city cap (code). City tier: Metro = Mumbai, Delhi, New Delhi, Bengaluru, Hyderabad, Chennai, Kolkata, Pune, Ahmedabad, Gurugram, Noida; Tier 1 = Jaipur, Lucknow, Kanpur, Thane etc.; Tier 2 = Varanasi, Meerut etc.; any other city = Others. Max loan below 1,00,000 -> rejected.",
+      "table": {
+        "headers": [
+          "Category",
+          "Min loan",
+          "Category max",
+          "Metro",
+          "Tier 1",
+          "Tier 2",
+          "Others"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "1,00,000",
+            "60L",
+            "60L",
+            "50L",
+            "40L",
+            "25L"
+          ],
+          [
+            "A",
+            "1,00,000",
+            "60L",
+            "60L",
+            "50L",
+            "40L",
+            "25L"
+          ],
+          [
+            "B",
+            "1,00,000",
+            "40L",
+            "40L",
+            "40L",
+            "40L",
+            "25L"
+          ],
+          [
+            "C",
+            "1,00,000",
+            "30L",
+            "30L",
+            "30L",
+            "30L",
+            "25L"
+          ],
+          [
+            "D",
+            "1,00,000",
+            "10L",
+            "10L",
+            "10L",
+            "10L",
+            "10L"
+          ],
+          [
+            "Govt",
+            "1,00,000",
+            "40L",
+            "40L",
+            "40L",
+            "40L",
+            "25L"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 10,
+      "title": "Interest rate (ROI)",
+      "dependsOn": [
+        "Category",
+        "Income",
+        "Loan amount",
+        "CIBIL",
+        "NTC",
+        "Card/app BT count",
+        "Tenure"
+      ],
+      "source": "policy.rateGrids (superCatCatAGovtRatna / govtCatBCatEduDefence / categoryC / categoryD) + code markups RATE_MARKUPS",
+      "code": "poonawala/calculator.js:16-22, 46-66, 115-159",
+      "how": "1) Grid: SA/A -> superCatCatAGovtRatna; Govt/B -> govtCatBCatEduDefence; C -> categoryC; D -> categoryD. 2) Row, tried in this order and the first row that exists with a rate is used: income > 1,00,000 and amount >= 35L -> '35L' row; income > 1,00,000 and amount >= 20L -> '20L' row; income > 75,000 -> '>75K' row; income > 50,000 -> '>50K-75K' row; else 'up to 50K' row. (Govt/B '35L' row is empty -> falls to '20L' row; C has no 35L row; D has no 20L/35L rows.) 3) CIBIL column: 780+ -> min780, 750-779 -> min750, 730-749 -> min730, else (incl. NTC) min700. If the column is empty the next lower column is used: the SA/A grid has NO min750 column, so CIBIL 750-779 gets the 730 rate. 4) Markups (code): NTC -> rate + 1.00, at least 14.50. Card+app loans in BT: 1-2 -> +1.25 (at least 15.00), 3-4 -> +2.25 (at least 16.25), 5+ -> +3.35 (at least 17.25). Tenure > 72 months +0.50, tenure 61-72 months +0.25. So with full tenure every SA/A/Govt customer pays +0.50 and every B/C/D customer +0.25.",
+      "table": {
+        "headers": [
+          "Grid / row",
+          "CIBIL 700-729",
+          "730-749",
+          "750-779",
+          "780+"
+        ],
+        "rows": [
+          [
+            "SA/A: income up to 50K",
+            "15.00",
+            "14.74",
+            "14.74 (no 750 col)",
+            "13.75"
+          ],
+          [
+            "SA/A: income >50K-75K",
+            "14.74",
+            "14.50",
+            "14.50 (no 750 col)",
+            "13.50"
+          ],
+          [
+            "SA/A: income >75K",
+            "14.00",
+            "13.50",
+            "13.50 (no 750 col)",
+            "12.50"
+          ],
+          [
+            "SA/A: income >1L and amount >=20L",
+            "13.75",
+            "13.25",
+            "13.25 (no 750 col)",
+            "12.25"
+          ],
+          [
+            "SA/A: income >1L and amount >=35L",
+            "13.00",
+            "12.50",
+            "12.50 (no 750 col)",
+            "11.99"
+          ],
+          [
+            "Govt/B: up to 50K",
+            "15.50",
+            "15.24",
+            "15.00",
+            "14.25"
+          ],
+          [
+            "Govt/B: >50K-75K",
+            "15.24",
+            "15.00",
+            "14.75",
+            "14.00"
+          ],
+          [
+            "Govt/B: >75K",
+            "15.00",
+            "14.75",
+            "14.50",
+            "13.75"
+          ],
+          [
+            "Govt/B: >1L and >=20L (also used for >=35L)",
+            "14.75",
+            "14.50",
+            "14.25",
+            "13.50"
+          ],
+          [
+            "C: up to 50K",
+            "16.00",
+            "15.75",
+            "15.50",
+            "15.24"
+          ],
+          [
+            "C: >50K-75K",
+            "15.50",
+            "15.25",
+            "15.00",
+            "14.50"
+          ],
+          [
+            "C: >75K",
+            "15.25",
+            "15.00",
+            "14.50",
+            "14.00"
+          ],
+          [
+            "C: >1L and >=20L",
+            "14.74",
+            "14.50",
+            "14.25",
+            "14.00"
+          ],
+          [
+            "D: up to 50K",
+            "17.24",
+            "16.24",
+            "15.75",
+            "15.50"
+          ],
+          [
+            "D: >50K-75K",
+            "16.24",
+            "15.75",
+            "15.50",
+            "15.24"
+          ],
+          [
+            "D: >75K",
+            "15.75",
+            "15.24",
+            "15.00",
+            "14.74"
+          ],
+          [
+            "Markup NTC (code)",
+            "+1.00, min 14.50",
+            "",
+            "",
+            ""
+          ],
+          [
+            "Markup 1-2 card/app BT (code)",
+            "+1.25, min 15.00",
+            "",
+            "",
+            ""
+          ],
+          [
+            "Markup 3-4 card/app BT (code)",
+            "+2.25, min 16.25",
+            "",
+            "",
+            ""
+          ],
+          [
+            "Markup 5+ card/app BT (code)",
+            "+3.35, min 17.25",
+            "",
+            "",
+            ""
+          ],
+          [
+            "Markup tenure 61-72m / >72m (code)",
+            "+0.25 / +0.50",
+            "",
+            "",
+            ""
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 11,
+      "title": "Final eligible amount and EMI",
+      "dependsOn": [
+        "EMI room",
+        "Cap",
+        "ROI",
+        "Tenure",
+        "Requested amount",
+        "BT outstanding"
+      ],
+      "source": "Engine (same for all lenders)",
+      "code": "realLoanService.js:323-351, 400-411",
+      "how": "No multiplier, so first ROI is taken for the cap amount. FOIR amount = largest loan whose EMI fits the EMI room at that ROI and tenure. Max = min(FOIR amount, cap). ROI re-picked for max (repeat up to 6 times). Below 1,00,000 -> rejected. Requested amount smaller than max -> used and ROI re-picked. BT: max must be >= BT outstanding. The 'interestRates' table in the policy (Super A 10.25% etc.) is a default filled in by the dashboard shape and is NOT used for Poonawala.",
+      "table": {
+        "headers": [
+          "Item",
+          "Rule"
+        ],
+        "rows": [
+          [
+            "Max loan",
+            "min(FOIR amount, category cap, city cap)"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    }
+  ],
+  "example": {
+    "profile": "Salary 60,000, no incentive, age 30, Category A, CIBIL 760, Mumbai (Metro), no EMIs, experience above 24 months",
+    "walkthrough": [
+      "Step 2: age ok; CIBIL 760 >= 700; salary >= 30,000; experience 25 total / 25 current",
+      "Step 4: income 60,000",
+      "Step 5: slab 50,001-75,000, catA -> FOIR 65%; EMI room = 39,000",
+      "Step 8: tenure 84 months",
+      "Step 9: cap = min(60L, Metro 60L) = 60L",
+      "Step 10: SA/A grid, income > 50,000 -> '>50K-75K' row; CIBIL 760 -> min750 empty -> min730 = 14.50%; tenure 84 > 72 -> +0.50 = 15.00%",
+      "Step 11: FOIR amount for 39,000 at 15% / 84m = 20,21,065; max = min(20,21,065, 60L) = 20,21,065"
+    ],
+    "result": "Max eligible 20,21,065 at 15.00% for 84 months, EMI 39,000 (limited by FOIR 65%)"
+  },
+  "example2": {
+    "profile": "Salary 50,000, no incentive, age 40, Category D, CIBIL 760, New Delhi (Metro), no EMIs",
+    "walkthrough": [
+      "Step 5: 50,000 is in slab 30,000-50,000, catD -> FOIR 50%; EMI room 25,000",
+      "Step 8: tenure 72 months",
+      "Step 9: cap = min(Cat D 10L, Metro 60L) = 10L",
+      "Step 10: D grid, income not > 50,000 -> 'up to 50K' row; CIBIL 760 -> min750 15.75%; tenure 72 (61-72) -> +0.25 = 16.00%",
+      "Step 11: FOIR amount for 25,000 at 16% / 72m = 11,52,507; max = min(11,52,507, 10L) = 10,00,000"
+    ],
+    "result": "Max eligible 10,00,000 at 16.00% for 72 months, EMI 21,692 (limited by maximum loan cap)"
+  },
+  "codeOnlyRules": [
+    {
+      "rule": "ROI markups",
+      "value": "NTC +1.00 (min 14.50); card/app BT +1.25/+2.25/+3.35 (min 15.00/16.25/17.25); tenure >72m +0.50, 61-72m +0.25",
+      "where": "poonawala/calculator.js:16-22 RATE_MARKUPS",
+      "dashboardStatus": "shown as text on dashboard (static 'Additional ROI' table)"
+    },
+    {
+      "rule": "City maximum loan",
+      "value": "Metro 60L, Tier 1 50L, Tier 2 40L, others 25L",
+      "where": "poonawala/calculator.js:24 CITY_MAX_LOAN",
+      "dashboardStatus": "shown as banner text only"
+    },
+    {
+      "rule": "NTC allowed only Cat SA/A in Metro/Tier 1/Tier 2",
+      "value": "yes",
+      "where": "poonawala/calculator.js:26, 88-94",
+      "dashboardStatus": "not on dashboard as a field"
+    },
+    {
+      "rule": "Card outstanding limit",
+      "value": "4 x income",
+      "where": "poonawala/calculator.js:28 MAX_CC_POS_MULTIPLIER",
+      "dashboardStatus": "not read from dashboard (demographics.maxCcPosMultiplier 4 is ignored)"
+    },
+    {
+      "rule": "App-loan BT count",
+      "value": "3",
+      "where": "poonawala/calculator.js:30 MAX_APP_LOAN_BT",
+      "dashboardStatus": "not read from dashboard"
+    },
+    {
+      "rule": "Months in current job",
+      "value": "12",
+      "where": "poonawala/calculator.js:32",
+      "dashboardStatus": "not read from dashboard (minExperienceCurrent 12 ignored)"
+    },
+    {
+      "rule": "CIBIL column cut-offs",
+      "value": "780 / 750 / 730 / below (>=)",
+      "where": "poonawala/calculator.js:55",
+      "dashboardStatus": "column labels only"
+    },
+    {
+      "rule": "City tier lists",
+      "value": "see step 9",
+      "where": "src/utils/policyUtils.js:5 getCityTier",
+      "dashboardStatus": "not on dashboard"
+    }
+  ],
+  "toVerify": [
+    "A Poonawalla Fincorp (double L) loan selected for BT is NOT blocked as same-lender BT, because the code looks for 'poonawala'. Should it be blocked?",
+    "BT counts: code allows 5 PL and 6 card BTs (plBtAllowedCount / ccBtAllowedCount), but the policy file also has maxPlBt 2 and maxCcBt 3 which are ignored. Which is right?",
+    "Total experience 24 months means the website option '3 to 24 months' is always rejected. Intended?",
+    "SA/A rate grid has no 750 column, so CIBIL 750-779 gets the 730 rate. Correct?",
+    "Every full-tenure customer pays the tenure markup (+0.50 for SA/A/Govt at 84 months, +0.25 for B/C/D at 72). Is the markup meant for all customers?",
+    "Govt uses the catB FOIR column, not the 'govt' column (same values today). OK?",
+    "Govt/B grid '35L' row is empty, so 35L+ loans get the 20L row rate. Intended?",
+    "Minimum CIBIL 700 is checked, but NTC (0 / -1) skips it and goes to the NTC rule instead. OK?"
+  ]
+}

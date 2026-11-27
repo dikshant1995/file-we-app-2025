@@ -1,12 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { auth, db } from '../../config/firebase.js';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
-import { updatePassword } from 'firebase/auth';
+import { auth } from '../../config/firebase.js';
+import { EmailAuthProvider, reauthenticateWithCredential, updatePassword } from 'firebase/auth';
 import { KeyRound, Lock, Eye, EyeOff, CheckCircle2, AlertCircle, Loader2, X, ShieldCheck } from 'lucide-react';
 import './ChangePasswordModal.css';
-
-const MASTER_KEYS = ['Dikshant@2195', 'KANA05081984', 'laxmi@2025'];
 
 const ChangePasswordModal = ({ isOpen, onClose, user }) => {
     const [currentPassword, setCurrentPassword] = useState('');
@@ -40,7 +37,7 @@ const ChangePasswordModal = ({ isOpen, onClose, user }) => {
         setSuccess('');
 
         if (!currentPassword) {
-            setError('Please enter your current administrator password.');
+            setError('Please enter your current password.');
             return;
         }
 
@@ -57,56 +54,43 @@ const ChangePasswordModal = ({ isOpen, onClose, user }) => {
         setLoading(true);
 
         try {
-            // 1. Verify current password
-            let storedCustom = localStorage.getItem('laxmi_admin_custom_password');
-            try {
-                const configSnap = await getDoc(doc(db, 'users', 'admin_config'));
-                if (configSnap.exists() && configSnap.data().masterPassword) {
-                    storedCustom = configSnap.data().masterPassword;
-                }
-            } catch (err) {
-                console.warn('Could not read Firestore admin_config:', err);
-            }
-
-            const validCurrents = storedCustom ? [...MASTER_KEYS, storedCustom] : MASTER_KEYS;
-            const isCurrentValid = validCurrents.includes(currentPassword);
-
-            if (!isCurrentValid) {
-                setError('Current password is incorrect. Please enter the current valid admin password.');
-                setLoading(false);
+            const currentUser = auth.currentUser;
+            if (!currentUser || !currentUser.email || currentUser.isAnonymous) {
+                setError('Your session has expired. Please sign out and sign in again.');
                 return;
             }
 
-            // 2. Persist new password to Firestore
+            // 1. Verify the current password with Firebase Auth (re-authentication)
             try {
-                await setDoc(doc(db, 'users', 'admin_config'), {
-                    masterPassword: newPassword,
-                    updatedAt: new Date().toISOString(),
-                    updatedBy: user?.email || user?.displayName || 'Admin'
-                }, { merge: true });
-
-                const uid = user?.uid || 'FobMoYy4iVMdCrV2p5xhOvx6vyg2';
-                await setDoc(doc(db, 'users', uid), {
-                    adminPassword: newPassword,
-                    updatedAt: new Date().toISOString()
-                }, { merge: true });
-            } catch (fsErr) {
-                console.warn('Firestore password save error (will rely on local persistence):', fsErr);
-            }
-
-            // 3. Persist locally
-            localStorage.setItem('laxmi_admin_custom_password', newPassword);
-
-            // 4. Update Firebase Auth if an active currentUser exists
-            if (auth.currentUser) {
-                try {
-                    await updatePassword(auth.currentUser, newPassword);
-                } catch (authErr) {
-                    console.warn('Firebase Auth updatePassword notice:', authErr?.message);
+                const credential = EmailAuthProvider.credential(currentUser.email, currentPassword);
+                await reauthenticateWithCredential(currentUser, credential);
+            } catch (reauthErr) {
+                const code = reauthErr?.code || '';
+                if (code === 'auth/too-many-requests') {
+                    setError('Too many attempts. Please wait a few minutes and try again.');
+                } else {
+                    setError('Current password is incorrect.');
                 }
+                return;
             }
 
-            setSuccess('Admin password updated successfully! Your new credentials are active.');
+            // 2. Update the password in Firebase Auth only. Passwords are never stored
+            //    in Firestore or localStorage.
+            try {
+                await updatePassword(currentUser, newPassword);
+            } catch (updErr) {
+                const code = updErr?.code || '';
+                if (code === 'auth/weak-password') {
+                    setError('New password is too weak. Please choose a stronger password.');
+                } else if (code === 'auth/requires-recent-login') {
+                    setError('Please sign out and sign in again, then retry.');
+                } else {
+                    setError('Failed to update password. Please try again.');
+                }
+                return;
+            }
+
+            setSuccess('Password updated successfully. Use the new password next time you sign in.');
             setCurrentPassword('');
             setNewPassword('');
             setConfirmPassword('');
@@ -115,8 +99,8 @@ const ChangePasswordModal = ({ isOpen, onClose, user }) => {
                 if (onClose) onClose();
             }, 2000);
         } catch (err) {
-            console.error('Password change error:', err);
-            setError(err.message || 'Failed to update administrator password.');
+            console.error('Password change error:', err?.code || err);
+            setError('Failed to update password. Please try again.');
         } finally {
             setLoading(false);
         }
@@ -160,7 +144,7 @@ const ChangePasswordModal = ({ isOpen, onClose, user }) => {
                         <div className="input-password-wrap">
                             <input
                                 type={showCurrent ? 'text' : 'password'}
-                                placeholder="Enter current admin password"
+                                placeholder="Enter your current password"
                                 value={currentPassword}
                                 onChange={(e) => setCurrentPassword(e.target.value)}
                                 required
@@ -220,7 +204,7 @@ const ChangePasswordModal = ({ isOpen, onClose, user }) => {
 
                     <div className="password-security-hint">
                         <ShieldCheck size={15} color="#10b981" />
-                        <span>Changes apply immediately across all admin sessions and Cloud Firestore.</span>
+                        <span>Your password is managed securely by Firebase Authentication.</span>
                     </div>
 
                     <div className="password-modal-actions">

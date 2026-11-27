@@ -1,437 +1,181 @@
 /* ============================================
-   CUSTOMER LOAN FORM — PREMIUM CLEAN LIGHT THEME
-   Matches the main landing portal typography & colors
+   CUSTOMER LOAN FORM
+   Layout and look come from src/site/lx.css (approved design sample).
+   Only the few extras the live form needs are here; every rule is under .lx.
    ============================================ */
 
-.customer-loan-form {
-  width: 100%;
-  max-width: 920px;
-  margin: 0 auto;
-  padding: 16px 40px 44px;
-  background: #ffffff;
-  color: #1f2937;
-  border-radius: 24px;
-  border: 1px solid #e5e7eb;
-  box-shadow: 0 10px 40px -10px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.04);
-  position: relative;
-  font-family: 'Inter', -apple-system, sans-serif;
-}
-
-/* ---- Form Header ---- */
-.form-header {
-  text-align: center;
-  margin-top: 0;
-  margin-bottom: 22px;
-  padding-bottom: 16px;
-  border-bottom: 1.5px solid #f1f5f9;
-}
-
-.form-header h2 {
-  font-family: 'Outfit', 'Plus Jakarta Sans', 'Inter', sans-serif;
-  font-style: normal;
-  font-weight: 750;
-  color: rgb(66, 66, 66);
-  font-size: clamp(28px, 4vw, 43px);
-  line-height: 54px;
-  margin-top: 0;
-  margin-bottom: 6px;
-  letter-spacing: -0.5px;
-}
-
-.form-header p {
-  color: #6b7280;
-  font-size: 0.98rem;
-  font-weight: 500;
-  font-family: 'Inter', sans-serif;
-  max-width: 620px;
-  margin: 12px auto 0;
-  line-height: 1.5;
-}
-
-/* ---- Form Section Blocks ---- */
-.form-section {
-  margin-bottom: 24px;
-  padding: 28px 30px;
-  background: #f8fafc;
-  border-radius: 16px;
-  border: 1px solid #e2e8f0;
-  transition: all 0.25s ease;
-}
-
-.form-section:hover {
-  border-color: rgba(245, 130, 32, 0.35);
-  box-shadow: 0 6px 20px rgba(245, 130, 32, 0.06);
-}
-
-.form-section h3 {
-  font-family: 'Outfit', 'Plus Jakarta Sans', 'Inter', sans-serif;
-  font-size: 1.15rem;
-  color: rgb(66, 66, 66);
-  margin-bottom: 20px;
-  font-weight: 750;
-  letter-spacing: -0.2px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  border-left: 4px solid #f58220;
-  padding-left: 12px;
-}
-
-/* ---- Form Group ---- */
-.form-group {
-  margin-bottom: 20px;
-  position: relative;
-}
-
-.form-group label {
+/* The page wrapper around the form: full width, no card of its own */
+.lx .form-page {
   display: block;
-  font-weight: 650;
-  color: #374151;
-  margin-bottom: 8px;
-  font-size: 0.88rem;
-  font-family: 'Inter', sans-serif;
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+  overflow-x: clip;
 }
 
-.required {
-  color: #ef4444;
-  margin-left: 3px;
-  font-weight: 700;
-}
-
-.optional {
-  color: #9ca3af;
-  font-weight: 400;
-  font-size: 0.8rem;
-  margin-left: 4px;
-}
-
-/* ---- Inputs & Selects (Default Orange Highlighted) ---- */
-.customer-loan-form input:not([type="checkbox"]):not([type="radio"]),
-.customer-loan-form select,
-.customer-loan-form textarea,
-.form-group input:not([type="checkbox"]):not([type="radio"]),
-.form-group select {
-  width: 100%;
-  padding: 13px 16px;
-  background-color: #ffffff !important;
-  border: 1.5px solid #f58220 !important;
-  border-radius: 10px;
-  font-size: 0.98rem;
-  font-weight: 600 !important;
-  color: #111827 !important;
-  -webkit-text-fill-color: #111827 !important;
-  caret-color: #f58220 !important;
-  box-shadow: 0 0 0 2px rgba(245, 130, 32, 0.12) !important;
-  transition: all 0.2s ease;
-  outline: none;
-  font-family: 'Inter', sans-serif;
-  box-sizing: border-box;
-  opacity: 1 !important;
-}
-
-.customer-loan-form input:not([type="checkbox"]):not([type="radio"]):hover,
-.customer-loan-form select:hover,
-.form-group input:not([type="checkbox"]):not([type="radio"]):hover,
-.form-group select:hover {
-  border-color: #ea580c !important;
-  box-shadow: 0 0 0 3px rgba(245, 130, 32, 0.2) !important;
-}
-
-.customer-loan-form input:not([type="checkbox"]):not([type="radio"]):focus,
-.customer-loan-form select:focus,
-.form-group input:not([type="checkbox"]):not([type="radio"]):focus,
-.form-group select:focus {
-  border-color: #ea580c !important;
-  box-shadow: 0 0 0 4px rgba(245, 130, 32, 0.28) !important;
-  background-color: #ffffff !important;
-  color: #111827 !important;
-  -webkit-text-fill-color: #111827 !important;
-}
-
-.customer-loan-form input::placeholder {
-  color: #9ca3af !important;
-  -webkit-text-fill-color: #9ca3af !important;
-  opacity: 1 !important;
-  font-weight: 400 !important;
-}
-
-/* Fix browser autofill / password manager making typed text faint or white */
-.customer-loan-form input:-webkit-autofill,
-.customer-loan-form input:-webkit-autofill:hover, 
-.customer-loan-form input:-webkit-autofill:focus, 
-.customer-loan-form input:-webkit-autofill:active {
-  -webkit-box-shadow: 0 0 0 1000px #ffffff inset !important;
-  box-shadow: 0 0 0 1000px #ffffff inset !important;
-  -webkit-text-fill-color: #111827 !important;
-  color: #111827 !important;
-  transition: background-color 5000s ease-in-out 0s;
-}
-
-.form-group select option {
-  background: #ffffff;
-  color: #111827;
-  font-weight: 500;
-}
-
-/* ---- Help Text ---- */
-.help-text {
+.lx .lxform {
   display: block;
-  margin-top: 6px;
-  color: #64748b;
-  font-size: 0.82rem;
-  line-height: 1.4;
-  font-family: 'Inter', sans-serif;
+  width: 100%;
+  margin: 0;
+  padding: 0 0 64px;
 }
 
-/* ---- Total Income Display ---- */
-.total-income-display {
-  margin-top: 20px;
-  padding: 14px 18px;
-  background: #f0fdf4;
-  border: 1px solid #bbf7d0;
-  border-radius: 10px;
-  font-size: 0.95rem;
-  color: #166534;
-  font-weight: 650;
-  text-align: center;
-  font-family: 'Inter', sans-serif;
+.lx .lxform .fcard,
+.lx .lxform .side {
+  min-width: 0;
 }
 
-/* ---- Existing Loans Section ---- */
-.existing-loans-section {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  margin-top: 16px;
+.lx .lxform .field {
+  min-width: 0;
 }
 
-.loan-item {
-  background: #ffffff;
-  border: 1.5px solid #e2e8f0;
-  border-radius: 12px;
-  padding: 20px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.02);
+.lx .lxform .field select {
+  text-overflow: ellipsis;
 }
 
-.loan-item-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 16px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid #f1f5f9;
+.lx .lxform .field select:disabled {
+  opacity: .6;
+  cursor: not-allowed;
 }
 
-.loan-item-header h4 {
-  font-size: 0.98rem;
-  color: #1e293b;
-  font-weight: 700;
-  font-family: 'Inter', sans-serif;
+/* Mobile number live check */
+.lx .lxform .field input.bad {
+  border-color: var(--red);
+  box-shadow: 0 0 0 4px rgba(217, 59, 59, .12);
 }
 
-.btn-remove {
-  padding: 4px 12px;
-  background: #fee2e2;
-  color: #dc2626;
-  border: 1px solid #fca5a5;
-  border-radius: 6px;
-  font-size: 0.8rem;
+.lx .lxform .field small.warn {
+  color: var(--red);
   font-weight: 600;
-  cursor: pointer;
-  transition: all 0.15s ease;
-  font-family: 'Inter', sans-serif;
 }
 
-.btn-remove:hover {
-  background: #dc2626;
-  color: #ffffff;
+/* Company name suggestions */
+.lx .lxform .acwrap {
+  position: relative;
 }
 
-.btn-add-loan {
-  width: 100%;
-  padding: 13px;
-  background: #fff7ed;
-  border: 1.5px dashed #f58220;
-  color: #ea580c;
-  border-radius: 10px;
-  font-size: 0.92rem;
-  font-weight: 650;
+.lx .lxform .acdrop {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 82px;
+  z-index: 30;
+  max-height: 260px;
+  overflow-y: auto;
+  background: #fff;
+  border: 1.5px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--sh2);
+}
+
+.lx .lxform .acitem {
+  padding: 12px 14px;
+  font-size: .9rem;
+  font-weight: 600;
+  color: var(--ink);
   cursor: pointer;
-  font-family: 'Inter', sans-serif;
-  transition: all 0.2s ease;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.lx .lxform .acitem:last-child {
+  border-bottom: 0;
+}
+
+.lx .lxform .acitem:hover {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+/* Step 4 extras */
+.lx .lxform .lrow .g3 {
+  align-items: end;
+}
+
+.lx .lxform .s4tip {
+  margin: 0 0 16px;
+  display: grid;
+  gap: 4px;
+}
+
+.lx .lxform .btblock .bigchk {
   margin-top: 14px;
 }
 
-.btn-add-loan:hover {
-  background: #ffedd5;
-  border-style: solid;
+.lx .lxform .btitem .bti {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
-/* ---- Submit Button ---- */
-.form-actions {
-  margin-top: 36px;
+.lx .lxform .btsum {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 14px 0 0;
 }
 
-.btn-submit {
-  width: 100%;
-  padding: 16px 24px;
-  background: #f58220;
-  color: rgb(255, 255, 255);
-  border: none;
-  border-radius: 50px;
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  font-style: normal;
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 24px;
-  cursor: pointer;
-  transition: all 0.25s ease;
-  box-shadow: 0 4px 16px rgba(245, 130, 32, 0.35);
-  letter-spacing: 0.2px;
+.lx .lxform .btblock .tipbox {
+  margin-top: 14px;
 }
 
-.btn-submit:hover:not(:disabled) {
-  background: #ea580c;
-  transform: translateY(-2px);
-  box-shadow: 0 6px 22px rgba(245, 130, 32, 0.45);
+.lx .lxform .ferr {
+  margin-top: 18px;
 }
 
-.btn-submit:disabled {
-  background: #cbd5e1;
-  color: #94a3b8;
-  cursor: not-allowed;
-  transform: none;
-  box-shadow: none;
+.lx .lxform #next:disabled {
+  opacity: .65;
+  cursor: wait;
 }
 
-/* ---- Grid Layout ---- */
-.form-row-two {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 20px;
+/* Error box the page shows under the form when the check itself fails */
+.lx .form-page .error-container {
+  max-width: 1200px;
+  margin: -40px auto 48px;
+  padding: 0 24px;
 }
 
-@media (max-width: 768px) {
-  .customer-loan-form {
-    padding: 30px 20px;
+/* Phones: room for the fixed action bar, nothing wider than the screen */
+@media (max-width: 680px) {
+  .lx .lxform {
+    padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
   }
 
-  .form-row-two {
-    grid-template-columns: 1fr;
+  .lx .lxform .wrap {
+    padding-left: 16px;
+    padding-right: 16px;
   }
-}
 
-@media (max-width: 480px) {
-  .customer-loan-form {
-    padding: 24px 16px;
+  .lx .lxform .ffoot #next {
+    white-space: normal;
+    line-height: 1.2;
+    font-size: .84rem;
+    padding: 14px 10px;
+    min-width: 0;
   }
-  .form-section {
-    padding: 18px 16px;
+
+  .lx .lxform .ffoot #next .arr {
+    display: none;
   }
-}
 
-/* ---- Note Section ---- */
-.form-note {
-  margin-top: 32px;
-  padding: 20px 24px;
-  background: #fff7ed;
-  border-radius: 14px;
-  border: 1px solid #ffedd5;
-  font-family: 'Inter', sans-serif;
-}
+  /* Transfer pick rows: text takes the full row, the status pill sits under it */
+  .lx .lxform .btitem .bti {
+    flex: 1 1 calc(100% - 40px);
+  }
 
-.form-note p {
-  color: #9a3412;
-  font-weight: 750;
-  margin-bottom: 10px;
-  font-size: 0.95rem;
-}
+  .lx .lxform .btitem em {
+    margin-left: 36px;
+  }
 
-.form-note ul {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
+  .lx .lxform .cibrow .chk2.ntc {
+    width: 100%;
+  }
 
-.form-note li {
-  color: #7c2d12;
-  font-size: 0.88rem;
-  margin-bottom: 8px;
-  padding-left: 20px;
-  position: relative;
-  line-height: 1.45;
-}
+  .lx .lxform .acdrop {
+    top: 80px;
+  }
 
-.form-note li::before {
-  content: '✓';
-  position: absolute;
-  left: 0;
-  color: #ea580c;
-  font-weight: 800;
-}
-
-/* ============================================
-   AUTOCOMPLETE DROPDOWN STYLES
-   ============================================ */
-.autocomplete-dropdown {
-  position: absolute;
-  z-index: 1000;
-  width: 100%;
-  max-height: 240px;
-  overflow-y: auto;
-  background: #ffffff;
-  border: 1.5px solid #cbd5e1;
-  border-radius: 10px;
-  top: 100%;
-  left: 0;
-  margin-top: 5px;
-  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1);
-}
-
-.autocomplete-item {
-  padding: 12px 16px;
-  cursor: pointer;
-  color: #1e293b;
-  border-bottom: 1px solid #f1f5f9;
-  font-size: 0.92rem;
-  font-family: 'Inter', sans-serif;
-  transition: all 0.15s ease;
-}
-
-.autocomplete-item:last-child {
-  border-bottom: none;
-}
-
-.autocomplete-item:hover {
-  background: #fff7ed;
-  color: #ea580c;
-  padding-left: 20px;
-}
-
-.autocomplete-dropdown::-webkit-scrollbar {
-  width: 6px;
-}
-
-.autocomplete-dropdown::-webkit-scrollbar-track {
-  background: #f1f5f9;
-}
-
-.autocomplete-dropdown::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
-  border-radius: 3px;
-}
-
-.autocomplete-dropdown::-webkit-scrollbar-thumb:hover {
-  background: #f58220;
-}
-
-/* Disable spin buttons and range stepper behavior on all form inputs */
-.customer-loan-form input::-webkit-outer-spin-button,
-.customer-loan-form input::-webkit-inner-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
-}
-
-.customer-loan-form input[type=number] {
-  -moz-appearance: textfield;
+  .lx .form-page .error-container {
+    margin: -60px auto 110px;
+    padding: 0 16px;
+  }
 }

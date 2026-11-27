@@ -1,0 +1,715 @@
+{
+  "id": "idfc",
+  "name": "IDFC First Bank",
+  "codeFile": "src/banks/idfc/calculator.js",
+  "policyFile": "src/config/idfcBankPolicy.js",
+  "overview": "IDFC gives the smaller of FOIR capacity and multiplier capacity, capped by the category maximum (15L if total experience is 24 months or less). FOIR comes from income band x (SA/A/B or C/D) column; multiplier from category x income band. ROI comes from one of three CIBIL x amount tables: BT table for BT cases, Cat C/D table, otherwise the Cat ACE table. ROI falls as the amount rises. Same-bank rule (owner 2026-11-26): if the customer already has a running personal loan with this lender, this lender's card shows a TOP-UP (capacity minus that loan's outstanding; needs 6-12 EMIs paid) instead of a fresh or BT offer - in fresh-loan and BT requests alike. OD limits are a separate product and are not affected. BT type not allowed (owner 2026-11-27): when the customer selects a BT type this lender does not take (count 0 on the dashboard, e.g. credit-card BT), the lender is still shown in the results, marked not allowed with the reason - it is no longer hidden. Card dues that are NOT transferred always count as an obligation (card obligation % of outstanding), whether or not the lender allows card BT.",
+  "flowchart": [
+    {
+      "type": "start",
+      "text": "Customer details received"
+    },
+    {
+      "type": "process",
+      "text": "Category = Govt if government employee; else IDFC list label; company not in IDFC list → Unlisted (Cat D FOIR / multiplier) · company listed twice: negative wins, else the lower category"
+    },
+    {
+      "type": "decision",
+      "text": "Company not labelled DNS?",
+      "no": "Reject: caution company"
+    },
+    {
+      "type": "decision",
+      "text": "If BT list has a IDFC loan: this card becomes a Top-up from IDFC (EMIs paid 6–12+?)",
+      "no": "Yes but EMIs < 6–12 → Top-up card: not eligible. Top-up cards are shown last",
+      "yes": "No IDFC loan in BT → continue"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has credit cards: cards ≤ 3 (dashboard CC BT 3)?",
+      "no": "Reject: max 3 card BT"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has personal loans: PL ≤ 3 (dashboard PL BT 3)?",
+      "no": "Reject: max 3 PL BT"
+    },
+    {
+      "type": "decision",
+      "text": "Age 23-60 (demographics.minAge / maxAge)?",
+      "no": "Reject: age"
+    },
+    {
+      "type": "decision",
+      "text": "Net salary at least 20,000 (demographics.minSalary)? CIBIL check off (min 0)",
+      "no": "Reject: salary too low"
+    },
+    {
+      "type": "process",
+      "text": "Company not in IDFC list (unlisted): allowed — IDFC Unlisted ROI table (no +2%), D-row FOIR / multiplier, max ₹15L"
+    },
+    {
+      "type": "decision",
+      "text": "Experience in total experience ≥ 3 months (Demographics)?",
+      "no": "Reject: Minimum working experience required: 3 months"
+    },
+    {
+      "type": "process",
+      "text": "Income = salary + 100% of incentive (demographics.incentivePercent)"
+    },
+    {
+      "type": "process",
+      "text": "FOIR = FOIR matrix band by income (20K/40K/50K/>75K) × column: C/D/Unlisted → catCD, others (incl Govt) → catSaAB"
+    },
+    {
+      "type": "process",
+      "text": "Multiplier = matrix row (SA/A/Govt, B, C, D) x income: >75K nthGt75k, >=50K nth50kTo75k, else nthLt50k"
+    },
+    {
+      "type": "process",
+      "text": "Obligations = running EMIs (not BT) + 5% of card outstanding (demographics.ccObligationPercent)"
+    },
+    {
+      "type": "decision",
+      "text": "EMI room = income x FOIR - obligations. Above 0?",
+      "no": "Reject: EMIs use up FOIR"
+    },
+    {
+      "type": "process",
+      "text": "Tenure = row maxMonths 84 (all), cut to retirement 60, cut to requested tenure"
+    },
+    {
+      "type": "decision",
+      "text": "At least 12 months left before retirement age 60?",
+      "no": "Reject: near retirement"
+    },
+    {
+      "type": "process",
+      "text": "Cap: current-company experience 3 months–2 years → max ₹15L; above 2 years → Loan Capping maxLoan (₹1 Cr); marital status Single (bachelor) → max ₹20L"
+    },
+    {
+      "type": "process",
+      "text": "Multiplier amount = (income - obligations) x multiplier"
+    },
+    {
+      "type": "process",
+      "text": "ROI table: BT → Table 6 BT; Unlisted → Table 3 base; Cat C/D → Table 4; Super A/A/B/Govt → Table 5 ACE"
+    },
+    {
+      "type": "process",
+      "text": "ROI = table row by CIBIL band (NTC -> 750 (code)) x amount: <5L, 5-10L, >10-15L, >15L"
+    },
+    {
+      "type": "process",
+      "text": "Max loan = min(FOIR amount at ROI and tenure, multiplier amount, cap); ROI re-picked for that amount"
+    },
+    {
+      "type": "decision",
+      "text": "Max loan at least minLoan 1,00,000?",
+      "no": "Reject: below minimum loan"
+    },
+    {
+      "type": "process",
+      "text": "Requested amount below max ? use it, re-pick ROI : offer max. EMI from amount, ROI, tenure"
+    },
+    {
+      "type": "decision",
+      "text": "BT case: max loan at least the total balance being transferred?",
+      "no": "Reject: not enough for BT"
+    },
+    {
+      "type": "end",
+      "text": "Offer: amount, ROI, tenure, EMI"
+    }
+  ],
+  "steps": [
+    {
+      "no": 1,
+      "title": "Company category",
+      "dependsOn": [
+        "Company name",
+        "Employment type",
+        "Category chosen by the customer (only when company not in list)"
+      ],
+      "source": "IDFC company list public/data/idfc_companies.json: 1,91,851 companies, 8 raw labels. Hint: dashboard -> Company Category List.",
+      "code": "realLoanService.js:445; companyDatabaseService.js:464; realLoanService.js:234; idfc/calculator.js:26 isCD, 72 multiplier row choice",
+      "how": "1) Government employee -> Govt, list not searched. 2) Else list label converted (table). 3) Not found -> chosen category, else B. 4) DNS -> rejected. 5) Govt employees use the SA/A/B FOIR column, the 'CAT SA & CAT A' multiplier row and the Cat ACE rate table.",
+      "table": {
+        "headers": [
+          "Label in IDFC list",
+          "Companies",
+          "Code uses"
+        ],
+        "rows": [
+          [
+            "ACE PLUS",
+            "24",
+            "Super A"
+          ],
+          [
+            "CAT SA",
+            "2,610",
+            "Super A"
+          ],
+          [
+            "ACE",
+            "271",
+            "A"
+          ],
+          [
+            "CAT A",
+            "5,927",
+            "A"
+          ],
+          [
+            "CAT B",
+            "8,604",
+            "B"
+          ],
+          [
+            "CAT C",
+            "55,527",
+            "C"
+          ],
+          [
+            "CAT D",
+            "1,15,605",
+            "D"
+          ],
+          [
+            "DNS",
+            "3,283",
+            "Rejected"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 2,
+      "title": "Basic eligibility checks",
+      "dependsOn": [
+        "Age",
+        "Net salary",
+        "CIBIL",
+        "Total and current experience"
+      ],
+      "source": "policy.demographics + code constant",
+      "code": "realLoanService.js:273-289; idfc/calculator.js:24, 93-95; policyHelpers.js:214 experienceGate",
+      "how": "In order: (a) Cash salary accepted (no rule). (b) Age < 23 or > 60 -> rejected (same for govt). (c) CIBIL: minCibilScore 0 -> check off; low CIBIL only raises ROI. (d) Net salary < 20,000 -> rejected (all categories). (e) Total experience < 3 months (demographics.minExperienceTotal) -> rejected; current company < 3 months (code constant; demographics.minExperienceCurrent not read, same value) -> rejected. Form option 'below 3 months' = 2 months -> rejected.",
+      "table": {
+        "headers": [
+          "Check",
+          "Value used",
+          "Comes from"
+        ],
+        "rows": [
+          [
+            "Age",
+            "23 to 60",
+            "demographics.minAge / maxAge"
+          ],
+          [
+            "Minimum CIBIL",
+            "0 = off",
+            "demographics.minCibilScore"
+          ],
+          [
+            "Minimum salary",
+            "20,000",
+            "demographics.minSalary"
+          ],
+          [
+            "Total experience",
+            "3 months",
+            "demographics.minExperienceTotal"
+          ],
+          [
+            "Current company",
+            "3 months",
+            "code MIN_EXPERIENCE_CURRENT_MONTHS"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 3,
+      "title": "Balance-transfer checks (only when customer wants BT)",
+      "dependsOn": [
+        "Loans/cards in BT",
+        "Lender names",
+        "Card BT outstanding",
+        "Net salary"
+      ],
+      "source": "policy.demographics BT fields",
+      "code": "realLoanService.js:243-271; policyHelpers.js:185 btLimits; idfc/calculator.js:83 (BT rate table)",
+      "how": "In order: lender name contains 'idfc' -> rejected; card BT > 3 -> rejected; PL BT > 3 -> rejected; total > 6 -> rejected; card BT outstanding > 6 x salary -> rejected. A BT case uses the BT min ROI table for every category (step 10). End check: max loan >= BT outstanding.",
+      "table": {
+        "headers": [
+          "BT limit",
+          "Value used",
+          "Field"
+        ],
+        "rows": [
+          [
+            "PL BT count",
+            "3",
+            "demographics.plBtAllowedCount"
+          ],
+          [
+            "Card BT count",
+            "3",
+            "demographics.ccBtAllowedCount"
+          ],
+          [
+            "Total",
+            "6",
+            "demographics.totalBtCaseCap"
+          ],
+          [
+            "Card BT outstanding",
+            "6 x salary",
+            "demographics.maxCreditCardBTMultiplier"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 4,
+      "title": "Income counted",
+      "dependsOn": [
+        "Net salary",
+        "Incentive"
+      ],
+      "source": "policy.demographics.incentivePercent = 100",
+      "code": "realLoanService.js:291-295",
+      "how": "Income = salary + 100% of incentive. Used for FOIR band, multiplier band and amounts (tested: 60,000 + 10,000 incentive -> income 70,000).",
+      "table": {
+        "headers": [
+          "Item",
+          "Value"
+        ],
+        "rows": [
+          [
+            "Incentive counted",
+            "100%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 5,
+      "title": "FOIR",
+      "dependsOn": [
+        "Income",
+        "Category"
+      ],
+      "source": "policy.idfcFoirMatrix (nthBand x catSaAB / catCD)",
+      "code": "idfc/calculator.js:29-36 parseIncomeBand, 47-66 foirFromMatrix",
+      "how": "Column: Cat C or D (not govt) -> catCD; all others incl. Govt -> catSaAB. Band: the highest band whose lower number the income reaches: 'INR 20K - 40K' from 20,000; 'INR 40K - 50K' from 40,000; 'INR 50K - 75K' from 50,000; 'INR > 75K' only above 75,000. So 39,999 -> 20K-40K, 40,000 -> 40K-50K, 75,000 -> 50K-75K, 75,001 -> >75K. The 'GOVT' row says 'Policy Rules Apply' (not a number), so govt employees fall back to the normal income bands. The policy foirMultiplier table (slab1Foir etc.) is NOT read.",
+      "table": {
+        "headers": [
+          "Income",
+          "SA / A / B / Govt (catSaAB)",
+          "C / D (catCD)"
+        ],
+        "rows": [
+          [
+            "20,000 - 39,999",
+            "60%",
+            "50%"
+          ],
+          [
+            "40,000 - 49,999",
+            "60%",
+            "60%"
+          ],
+          [
+            "50,000 - 75,000",
+            "65%",
+            "65%"
+          ],
+          [
+            "above 75,000",
+            "70%",
+            "70%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 6,
+      "title": "Multiplier",
+      "dependsOn": [
+        "Category",
+        "Income",
+        "Obligations"
+      ],
+      "source": "policy.idfcMultiplierMatrix (category x nthLt50k / nth50kTo75k / nthGt75k)",
+      "code": "idfc/calculator.js:15-16, 68-78 multiplierFromMatrix; realLoanService.js:324",
+      "how": "Row: Govt or A -> 'CAT SA & CAT A'; Super A -> same row (token SA); B, C, D -> own rows. Column: income > 75,000 -> nthGt75k; income >= 50,000 -> nth50kTo75k; else nthLt50k. Multiplier amount = (income - obligations) x multiplier. The multiplier columns in the policy foirMultiplier table are NOT read.",
+      "table": {
+        "headers": [
+          "Row",
+          "Income < 50,000",
+          "50,000 - 75,000",
+          "Above 75,000"
+        ],
+        "rows": [
+          [
+            "CAT SA & CAT A (also Govt)",
+            "23",
+            "25",
+            "27"
+          ],
+          [
+            "CAT B",
+            "16",
+            "20",
+            "22"
+          ],
+          [
+            "CAT C",
+            "11",
+            "13",
+            "15"
+          ],
+          [
+            "CAT D",
+            "11",
+            "13",
+            "15"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 7,
+      "title": "Existing obligations",
+      "dependsOn": [
+        "Running EMIs not in BT",
+        "Card outstanding not in BT"
+      ],
+      "source": "policy.demographics.ccObligationPercent = 5",
+      "code": "policyHelpers.js:182; realLoanService.js:301-310",
+      "how": "Obligations = running EMIs + round(card outstanding x 5%). EMI room = income x FOIR - obligations; 0 or less -> rejected.",
+      "table": {
+        "headers": [
+          "Item",
+          "Value"
+        ],
+        "rows": [
+          [
+            "Card obligation",
+            "5%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 8,
+      "title": "Tenure",
+      "dependsOn": [
+        "Age",
+        "Requested tenure"
+      ],
+      "source": "policy.tenureRules[row].maxMonths = 84 all; demographics.retirementSalaried 60 / retirementGovt 60",
+      "code": "policyHelpers.js:201; realLoanService.js:312-321",
+      "how": "Max 84 months for every category, cut to floor((60 - age) x 12) (fewer than 12 months -> rejected), cut to requested tenure.",
+      "table": {
+        "headers": [
+          "Category",
+          "Max tenure (months)"
+        ],
+        "rows": [
+          [
+            "All (SA, A, B, C, D, Govt)",
+            "84"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 9,
+      "title": "Loan limits",
+      "dependsOn": [
+        "Category",
+        "Total experience"
+      ],
+      "source": "policy.loanCapping[row].maxLoan / minLoan + code low-experience cap",
+      "code": "idfc/calculator.js:19-20, 113-119 maxLoan",
+      "how": "Cap = category maxLoan. If total experience is 24 months or less (<= 24) the cap is at most 15,00,000 (code). Form option '3-24 months' = 12 -> capped at 15L; 'above 24 months' = 25 -> not capped. Max loan below 1,00,000 -> rejected.",
+      "table": {
+        "headers": [
+          "Category",
+          "Min loan",
+          "Max loan",
+          "Max loan if experience <= 24 months"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "1,00,000",
+            "1,00,00,000",
+            "15,00,000"
+          ],
+          [
+            "A",
+            "1,00,000",
+            "1,00,00,000",
+            "15,00,000"
+          ],
+          [
+            "B",
+            "1,00,000",
+            "1,00,00,000",
+            "15,00,000"
+          ],
+          [
+            "C",
+            "1,00,000",
+            "1,00,00,000",
+            "15,00,000"
+          ],
+          [
+            "D",
+            "1,00,000",
+            "50,00,000",
+            "15,00,000"
+          ],
+          [
+            "Govt",
+            "1,00,000",
+            "1,00,00,000",
+            "15,00,000"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 10,
+      "title": "Interest rate (ROI)",
+      "dependsOn": [
+        "BT or not",
+        "Category",
+        "CIBIL",
+        "Loan amount"
+      ],
+      "source": "policy.idfcBtMinRoiMatrix / idfcNonBtCatCdRoiMatrix / idfcNonBtCatAceRoiMatrix",
+      "code": "idfc/calculator.js:22, 39-45 parseScoreBand, 80-88 roiMatrixFor, 101-111 interestRate",
+      "how": "1) Table: BT case -> BT min ROI (all categories); not BT and Cat C/D (not govt) -> Cat C/D table; everyone else -> Cat ACE table. The 'Base' table (idfcBaseRoiMatrix, 13-19%) is only a fallback when the ACE table is empty, so it is NEVER used today. The 'interestRates' table is also not read. 2) Row: highest CIBIL band whose start the score reaches (775+, 750-774, 725-749, 700-724, LT 700). CIBIL 0 / -1 / not given -> treated as 750. 3) Column by amount: below 5,00,000 -> lt5L; 5,00,000 to 10,00,000 (both included) -> l5To10L; above 10L up to 15,00,000 -> l10To15L; above 15L -> gt15L. Bigger loans get LOWER rates.",
+      "table": {
+        "headers": [
+          "Table / CIBIL",
+          "below 5L",
+          "5L - 10L",
+          "above 10L - 15L",
+          "above 15L"
+        ],
+        "rows": [
+          [
+            "Cat ACE: 775+",
+            "13.99",
+            "11.99",
+            "10.50",
+            "9.99"
+          ],
+          [
+            "Cat ACE: 750-774 (and NTC)",
+            "14.49",
+            "12.99",
+            "10.99",
+            "9.99"
+          ],
+          [
+            "Cat ACE: 725-749",
+            "15.49",
+            "13.99",
+            "11.49",
+            "10.49"
+          ],
+          [
+            "Cat ACE: 700-724",
+            "16.99",
+            "15.49",
+            "12.49",
+            "11.99"
+          ],
+          [
+            "Cat ACE: below 700",
+            "17.99",
+            "17.49",
+            "16.99",
+            "14.99"
+          ],
+          [
+            "Cat C/D: 775+",
+            "14.49",
+            "12.49",
+            "10.50",
+            "9.99"
+          ],
+          [
+            "Cat C/D: 750-774 (and NTC)",
+            "14.99",
+            "13.49",
+            "10.99",
+            "9.99"
+          ],
+          [
+            "Cat C/D: 725-749",
+            "15.99",
+            "14.49",
+            "11.99",
+            "10.49"
+          ],
+          [
+            "Cat C/D: 700-724",
+            "17.49",
+            "15.99",
+            "12.99",
+            "11.99"
+          ],
+          [
+            "Cat C/D: below 700",
+            "18.99",
+            "18.49",
+            "16.99",
+            "14.99"
+          ],
+          [
+            "BT: 725+ (and NTC)",
+            "11.49",
+            "10.49",
+            "10.25",
+            "9.99"
+          ],
+          [
+            "BT: 700-724",
+            "13.99",
+            "11.99",
+            "10.99",
+            "10.49"
+          ],
+          [
+            "BT: below 700",
+            "16.49",
+            "15.99",
+            "15.49",
+            "14.49"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 11,
+      "title": "Final eligible amount and EMI",
+      "dependsOn": [
+        "EMI room",
+        "Multiplier amount",
+        "Cap",
+        "ROI",
+        "Tenure",
+        "Requested amount",
+        "BT outstanding"
+      ],
+      "source": "Engine (same for all lenders)",
+      "code": "realLoanService.js:323-351, 400-411",
+      "how": "First ROI for min(cap, multiplier amount). FOIR amount = largest loan whose EMI fits the EMI room at that ROI and 84 months. Max = min(FOIR amount, multiplier amount, cap). ROI re-picked for max (repeat up to 6 times). Below 1,00,000 -> rejected. Requested amount smaller than max -> used and ROI re-picked, so a smaller request gets a HIGHER rate. BT: max must be >= BT outstanding.",
+      "table": {
+        "headers": [
+          "Item",
+          "Rule"
+        ],
+        "rows": [
+          [
+            "Max loan",
+            "min(FOIR amount, (income - obligations) x multiplier, cap)"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    }
+  ],
+  "example": {
+    "profile": "Salary 60,000, no incentive, age 30, Category A (CAT A), CIBIL 760, Mumbai, no EMIs, experience above 24 months",
+    "walkthrough": [
+      "Step 2: age 30 within 23-60; salary >= 20,000; experience 25 months",
+      "Step 4: income 60,000",
+      "Step 5: band 50K-75K, catSaAB -> FOIR 65%; EMI room = 39,000",
+      "Step 6: 'CAT SA & CAT A' row, income 50,000-75,000 -> 25; 60,000 x 25 = 15,00,000",
+      "Step 8: tenure 84 months",
+      "Step 9: cap 1,00,00,000 (experience 25 > 24, no 15L cap)",
+      "Step 10: Cat ACE table, CIBIL 760 -> 750-774 row; amount 15L -> 'above 10L - 15L' column -> 10.99%",
+      "Step 11: FOIR amount for 39,000 at 10.99% / 84m = 22,78,413; max = min(22,78,413, 15,00,000, 1 Cr) = 15,00,000"
+    ],
+    "result": "Max eligible 15,00,000 at 10.99% for 84 months, EMI 25,676 (limited by multiplier 25x)"
+  },
+  "example2": {
+    "profile": "Salary 35,000, no incentive, age 28, Category C (CAT C), CIBIL 720, Kanpur, no EMIs",
+    "walkthrough": [
+      "Step 5: band 20K-40K, catCD -> FOIR 50%; EMI room 17,500",
+      "Step 6: CAT C row, income below 50,000 -> 11; 35,000 x 11 = 3,85,000",
+      "Step 10: Cat C/D table, CIBIL 720 -> 700-724 row; amount below 5L -> 17.49%",
+      "Step 11: FOIR amount for 17,500 at 17.49% / 84m = 8,44,596; max = min(8,44,596, 3,85,000, 1 Cr) = 3,85,000"
+    ],
+    "result": "Max eligible 3,85,000 at 17.49% for 84 months, EMI 7,977 (limited by multiplier 11x)"
+  },
+  "codeOnlyRules": [
+    {
+      "rule": "Low-experience loan cap",
+      "value": "total experience <= 24 months -> max 15,00,000",
+      "where": "idfc/calculator.js:19-20, 113-119",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "CIBIL used for ROI when no score (NTC)",
+      "value": "750",
+      "where": "idfc/calculator.js:22 ROI_CIBIL_WHEN_UNKNOWN",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Months in current company",
+      "value": "3",
+      "where": "idfc/calculator.js:24",
+      "dashboardStatus": "not read from dashboard (minExperienceCurrent 3 ignored)"
+    },
+    {
+      "rule": "Multiplier income boundaries",
+      "value": "> 75,000 and >= 50,000",
+      "where": "idfc/calculator.js:15-16",
+      "dashboardStatus": "column labels only"
+    },
+    {
+      "rule": "ROI amount boundaries",
+      "value": "< 5L, <= 10L, <= 15L, > 15L",
+      "where": "idfc/calculator.js:109",
+      "dashboardStatus": "column labels only"
+    },
+    {
+      "rule": "Which ROI table is used",
+      "value": "BT -> BT table; C/D -> C/D table; else ACE table",
+      "where": "idfc/calculator.js:80-88",
+      "dashboardStatus": "not on dashboard"
+    }
+  ],
+  "toVerify": [
+    "The 'Base ROI' table (13-19%) is never used, because the Cat ACE table is always present and is used for every SA/A/B/Govt customer. Should Cat B or non-ACE companies use the Base table?",
+    "Cat B gets the same Cat ACE rates as Super A / A (e.g. 9.99% above 15L). Correct?",
+    "Govt employees: the GOVT FOIR row says 'Policy Rules Apply', so they get the normal income-band FOIR. OK?",
+    "No-CIBIL (NTC) customers are priced as CIBIL 750-774 (and 725+ in BT). OK?",
+    "Exactly 5L uses the 5L-10L column and exactly 10L also uses 5L-10L; exactly 15L uses 10L-15L. Are the boundaries right?",
+    "Website option '3 to 24 months' experience caps the loan at 15L. Correct?",
+    "BT customers of every category (including C/D) get the low BT min ROI table. Intended?",
+    "A smaller requested amount gets a higher rate (rates fall as amount rises). Intended?"
+  ]
+}

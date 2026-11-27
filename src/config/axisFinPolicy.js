@@ -1,6 +1,6 @@
 // Exact Master Policy Configuration for AXIS FINANCE LTD from Excel (Sheet: AXIS FINANCE)
 export const AXIS_FINANCE_EXCEL_POLICY = {
-  // Section 2: ROI STRUCTURES AND SLABS (Loan Amount 5L to 25L)
+  // Section 2: ROI (Excel gives 5L–25L only; the same rate is used for every amount — assumed, owner 2026-11-25)
   interestRates: [
     { category: 'Super A', roi5Lto25L: 13.50, minRoi: 13.50, maxRoi: 16.00, defaultRoi: 13.50, btRoi: 18.00, notes: 'ROI will change as per band score and program. CC BT / App BT: 18%' },
     { category: 'A', roi5Lto25L: 14.50, minRoi: 14.50, maxRoi: 16.50, defaultRoi: 14.50, btRoi: 18.00, notes: 'CC BT and App Loan BT ROI 18% applicable' },
@@ -12,12 +12,12 @@ export const AXIS_FINANCE_EXCEL_POLICY = {
 
   // Section 5: MINIMUM LOAN AMOUNT AND MAX LOAN AMOUNT (Excel Rows 44-51)
   loanCapping: [
-    { tier: 'Super A', minLoan: 100000, maxLoan: 5000000, bachelorCap: null, minSalary: 30000 },
-    { tier: 'A', minLoan: 100000, maxLoan: 5000000, bachelorCap: null, minSalary: 30000 },
-    { tier: 'B', minLoan: 100000, maxLoan: 2500000, bachelorCap: null, minSalary: 30000 },
-    { tier: 'C', minLoan: 100000, maxLoan: 2000000, bachelorCap: null, minSalary: 30000 },
-    { tier: 'D', minLoan: 100000, maxLoan: 1000000, bachelorCap: null, minSalary: 30000 },
-    { tier: 'Govt', minLoan: 100000, maxLoan: 5000000, bachelorCap: null, minSalary: 30000 }
+    { tier: 'Super A', minLoan: 100000, maxLoan: 5000000, minSalary: 30000 },
+    { tier: 'A', minLoan: 100000, maxLoan: 5000000, minSalary: 30000 },
+    { tier: 'B', minLoan: 100000, maxLoan: 2500000, minSalary: 30000 },
+    { tier: 'C', minLoan: 100000, maxLoan: 2000000, minSalary: 30000 },
+    { tier: 'D', minLoan: 100000, maxLoan: 1000000, minSalary: 30000 },
+    { tier: 'Govt', minLoan: 100000, maxLoan: 5000000, minSalary: 30000 }
   ],
 
   // Section 4: TENURE AND REPAYMENT WINDOWS (Excel Rows 34-41)
@@ -30,37 +30,34 @@ export const AXIS_FINANCE_EXCEL_POLICY = {
     { category: 'Govt', minMonths: 12, maxMonths: 84, description: 'Up to 7 Years (84 Months)' }
   ],
 
-  // Section 3: Salary Slabs for FOIR & Multiplier (Both depend strictly on Salary Slab only)
-  // < 50k: FOIR 70%, Mult 24x
-  // 50k-75k: FOIR 70%, Mult 26x
-  // 75k-100k (75k above): FOIR 65%, Mult 28x
-  // >= 100k (1 Lac above): FOIR 60%, Mult 30x
+  // Section 3 (owner 2026-11-25): FOIR by company category (foirMultiplier.maxFoir);
+  // multiplier by net monthly salary only (salaryMultiplierSlabs). Cat D: FOIR only, no multiplier.
   salaryMultiplierSlabs: [
-    { minSalary: 30000, maxSalary: 49999, foir: 70, multiplier: 24, label: '< 50K (30K - <50K)' },
-    { minSalary: 50000, maxSalary: 74999, foir: 70, multiplier: 26, label: '50K TO 75K' },
-    { minSalary: 75000, maxSalary: 99999, foir: 65, multiplier: 28, label: '75K TO 1 LAC' },
-    { minSalary: 100000, maxSalary: Infinity, foir: 60, multiplier: 30, label: '1 LAC ABOVE' }
+    { minSalary: 0, maxSalary: 49999, multiplier: 24, label: '< ₹50K' },
+    { minSalary: 50000, maxSalary: 74999, multiplier: 26, label: '₹50K – ₹75K' },
+    { minSalary: 75000, maxSalary: 99999, multiplier: 28, label: '₹75K – ₹1L' },
+    { minSalary: 100000, maxSalary: null, multiplier: 30, label: '₹1L and above' }
   ],
 
-  // Section 3: FOIR AND MULTIPLIER
   foirMultiplier: [
-    { category: 'Super A', foirBelow50k: 70, foir50kTo75k: 70, foir75kTo100k: 65, foirAbove100k: 60, maxFoir: 70, multiplierBelow50k: 24, multiplier50kTo75k: 26, multiplier75kTo100k: 28, multiplierAbove100k: 30, multiplier: 30, ccObligation: 5 },
-    { category: 'A', foirBelow50k: 70, foir50kTo75k: 70, foir75kTo100k: 65, foirAbove100k: 60, maxFoir: 70, multiplierBelow50k: 24, multiplier50kTo75k: 26, multiplier75kTo100k: 28, multiplierAbove100k: 30, multiplier: 30, ccObligation: 5 },
-    { category: 'B', foirBelow50k: 70, foir50kTo75k: 70, foir75kTo100k: 65, foirAbove100k: 60, maxFoir: 70, multiplierBelow50k: 24, multiplier50kTo75k: 26, multiplier75kTo100k: 28, multiplierAbove100k: 30, multiplier: 30, ccObligation: 5 },
-    { category: 'C', foirBelow50k: 70, foir50kTo75k: 70, foir75kTo100k: 65, foirAbove100k: 60, maxFoir: 70, multiplierBelow50k: 24, multiplier50kTo75k: 26, multiplier75kTo100k: 28, multiplierAbove100k: 30, multiplier: 30, ccObligation: 5 },
-    { category: 'D', foirBelow50k: 70, foir50kTo75k: 70, foir75kTo100k: 65, foirAbove100k: 60, maxFoir: 70, multiplierBelow50k: 24, multiplier50kTo75k: 26, multiplier75kTo100k: 28, multiplierAbove100k: 30, multiplier: 30, ccObligation: 5 },
-    { category: 'Govt', foirBelow50k: 70, foir50kTo75k: 70, foir75kTo100k: 65, foirAbove100k: 60, maxFoir: 70, multiplierBelow50k: 24, multiplier50kTo75k: 26, multiplier75kTo100k: 28, multiplierAbove100k: 30, multiplier: 30, ccObligation: 5 }
+    { category: 'Super A', maxFoir: 70 },
+    { category: 'A', maxFoir: 70 },
+    { category: 'B', maxFoir: 65 },
+    { category: 'C', maxFoir: 60 },
+    { category: 'D', maxFoir: 50, noMultiplier: true },
+    { category: 'Govt', maxFoir: 70 }
   ],
 
   // Section 1: DEMOGRAPHIC AND AGE ELIGIBILITY CRITERIA
   demographics: {
+    incentivePercent: 100, // % of average incentive (6-month average) counted as income — AKSHAY BOHRA sheet (owner 2026-11-26)
+    // Unlisted company (not in this bank's company list) — AKSHAY BOHRA sheet, owner 2026-11-26.
+    unlistedAllowed: false,
     minAge: 21,
     maxAge: 60,
     retirementSalaried: 60,
     retirementGovt: 60,
-    minSalaryUrban: 30000,
-    minSalaryRural: 30000,
-    minSalary: 30000, // Minimum Salary ₹30,000
+    minSalary: 30000, // Excel urban 30K / rural 25K → owner 2026-11-25: flat ₹30,000
     minExperienceTotal: 6,
     minExperienceCurrent: 6,
     minLoanAmount: 100000,

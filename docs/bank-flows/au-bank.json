@@ -1,0 +1,803 @@
+{
+  "id": "au-bank",
+  "name": "AU Small Finance Bank",
+  "codeFile": "src/banks/au/calculator.js",
+  "policyFile": "src/config/auBankPolicy.js",
+  "overview": "AU has no company list: the category is the one the customer selects on the form. The category decides Group Super A/A/B/D (Super A, A, B, D, Govt) or Group C/Others/Unlisted (C and anything else). Priority and income slab give FOIR, multiplier and a slab cap. Minimum salary depends on priority and metro city. ROI comes from an 18-row matrix: CIBIL band (≥/< 750 or NTC) × loan below/above ₹2L × salary band × category column. Same-bank rule (owner 2026-11-26): if the customer already has a running personal loan with this lender, this lender's card shows a TOP-UP (capacity minus that loan's outstanding; needs 6-12 EMIs paid) instead of a fresh or BT offer - in fresh-loan and BT requests alike. OD limits are a separate product and are not affected. BT type not allowed (owner 2026-11-27): when the customer selects a BT type this lender does not take (count 0 on the dashboard, e.g. credit-card BT), the lender is still shown in the results, marked not allowed with the reason - it is no longer hidden. Card dues that are NOT transferred always count as an obligation (card obligation % of outstanding), whether or not the lender allows card BT.",
+  "flowchart": [
+    {
+      "type": "start",
+      "text": "Customer details received"
+    },
+    {
+      "type": "process",
+      "text": "Category = AU company list (Super A / CAT A / B / C → normal; CAT D = Govt; OTHERS → Others; DNS → reject); not in list = unlisted → Others (min ₹25K, ROI = Others rate + 2% fixed); Govt employee → Govt · company listed twice: negative wins, else the lower category"
+    },
+    {
+      "type": "decision",
+      "text": "If BT list has a AU loan: this card becomes a Top-up from AU (EMIs paid 6–12+?)",
+      "no": "Yes but EMIs < 6–12 → Top-up card: not eligible. Top-up cards are shown last",
+      "yes": "No AU loan in BT → continue"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has credit cards: is card BT allowed? (dashboard CC BT 0 = No)",
+      "no": "AU not shown in results"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has personal loans: PL ≤ 3 (dashboard PL BT 3)?",
+      "no": "Reject: max 3 PL BT"
+    },
+    {
+      "type": "decision",
+      "text": "Age ≥ 21 and ≤ 57 (Govt ≤ 59)?",
+      "no": "Reject: age"
+    },
+    {
+      "type": "process",
+      "text": "No CIBIL minimum (0)"
+    },
+    {
+      "type": "decision",
+      "text": "Salary ≥ min (code): NTC 30K; P1 metro 30K / other 20K; P0 metro 35K / other 25K?",
+      "no": "Reject: min salary"
+    },
+    {
+      "type": "decision",
+      "text": "If NTC (CIBIL -1 / 0): category is Super A, A, B or Govt?",
+      "no": "Reject: NTC category"
+    },
+    {
+      "type": "decision",
+      "text": "Total exp ≥ 12 months and total experience ≥ 12 months (code)?",
+      "no": "Reject: experience"
+    },
+    {
+      "type": "process",
+      "text": "Income = net salary + incentive × 0%; slab = 20K–<50K / 50K–<75K / 75K–<1L / ≥1L"
+    },
+    {
+      "type": "process",
+      "text": "FOIR and multiplier = salary slab × category group (Super A / A / B / D-Govt table: 60–75%, 18–24×; C / Others / Unlisted table: 50–70%, 11–20×)"
+    },
+    {
+      "type": "process",
+      "text": "Obligations = running loan EMIs (BT loans excluded) + 5% of card outstanding"
+    },
+    {
+      "type": "decision",
+      "text": "EMI room = income × FOIR − obligations > 0?",
+      "no": "Reject: EMIs use up FOIR"
+    },
+    {
+      "type": "process",
+      "text": "Tenure = min(60 months, months to retirement at 60, requested tenure)"
+    },
+    {
+      "type": "decision",
+      "text": "At least 12 months to retirement?",
+      "no": "Reject: too close to retirement"
+    },
+    {
+      "type": "process",
+      "text": "Cap = min(₹15L, slab cap, NTC ₹3L, P0 with CIBIL < 700 ₹7.5L (thin CIBIL, assumed), single + rented house ₹5L); marital status Single (bachelor) → max ₹20L"
+    },
+    {
+      "type": "process",
+      "text": "ROI = matrix[CIBIL ≥750 / <750 (blank → <750) or NTC × loan ≥/<₹2L × salary band × column: Govt → Cat D column, private D → Others]"
+    },
+    {
+      "type": "process",
+      "text": "Eligible = min(FOIR capacity at ROI, (income − obligations) × multiplier, cap); re-pick ROI, up to 6 rounds"
+    },
+    {
+      "type": "decision",
+      "text": "Eligible ≥ ₹50,000?",
+      "no": "Reject: below min loan"
+    },
+    {
+      "type": "process",
+      "text": "Offer = max amount at max tenure, EMI at ROI & tenure"
+    },
+    {
+      "type": "decision",
+      "text": "BT case: eligible ≥ total BT outstanding?",
+      "no": "Reject: cannot clear BT"
+    },
+    {
+      "type": "end",
+      "text": "Offer: amount, ROI, tenure, EMI"
+    }
+  ],
+  "steps": [
+    {
+      "no": 1,
+      "title": "Company category",
+      "dependsOn": [
+        "Category selected on the form",
+        "Employment type"
+      ],
+      "source": "No company list for AU",
+      "how": "AU has NO company list (lookup for 'au-bank' finds nothing). Category = the one selected on the form; Govt employee → 'Govt'; nothing selected → 'B'. The code then splits categories into Group Super A/A/B/D = Super A, A, B, D, Govt and Group C/Others/Unlisted = everything else (C, 'Others' (treated as C), unknown labels). Note: plain Cat D is Group Super A/A/B/D. A label with no tenure row (e.g. 'Open Market') is rejected with 'Tenure is not set'.",
+      "table": {
+        "headers": [
+          "Category",
+          "Priority used by code"
+        ],
+        "rows": [
+          [
+            "Super A, A, B, D, Govt",
+            "Group Super A/A/B/D"
+          ],
+          [
+            "C (and Others / unknown)",
+            "Group C/Others/Unlisted"
+          ]
+        ]
+      },
+      "notOnDashboard": true,
+      "code": "realLoanService.js:445; PRIORITY_1_CATEGORIES au/calculator.js:25; isPriority1 au/calculator.js:37"
+    },
+    {
+      "no": 2,
+      "title": "Basic eligibility checks",
+      "dependsOn": [
+        "Salary mode",
+        "Age",
+        "Employment type",
+        "CIBIL",
+        "Net salary",
+        "City",
+        "Category",
+        "Work experience"
+      ],
+      "source": "policy.demographics + constants in calculator.js",
+      "how": "In order: (1) No salary-mode check (the form no longer asks it, owner 2026-11-27). (2) Age < 21 → reject; age > 57 (private, demographics.maxAge) or > 59 (Govt, demographics.maxAgeGovt) → reject. (3) CIBIL: minCibilScore 0 → no CIBIL minimum. (4) Net salary below the minimum → reject. Minimum (all code constants): new-to-credit (CIBIL -1 or 0) ₹30,000; Group Super A/A/B/D metro ₹30,000, non-metro ₹20,000; Group C/Others/Unlisted metro ₹35,000, non-metro ₹25,000. 'Metro' = city tier METRO: city name contains Mumbai, Delhi, New Delhi, Bengaluru, Bangalore, Hyderabad, Chennai, Kolkata, Pune, Ahmedabad, Gurgaon, Gurugram or Noida. (5) New-to-credit and category not Super A / A / B / Govt / D → reject. (6) Total experience < 12 months → reject (demographics.minExperienceTotal). Current company < 12 months → reject (constant). Form choices: 'below 3m' = 2 (reject), '3–24m' = 12 (pass), 'above 24m' = 25.",
+      "table": {
+        "headers": [
+          "Check",
+          "Rule in code",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Min age",
+            "age < value",
+            "21"
+          ],
+          [
+            "Max age private",
+            "age > value",
+            "57"
+          ],
+          [
+            "Max age Govt",
+            "age > value",
+            "59"
+          ],
+          [
+            "Min CIBIL",
+            "none",
+            "no check"
+          ],
+          [
+            "Min salary NTC",
+            "salary < value",
+            "₹30,000 (code)"
+          ],
+          [
+            "Min salary Group Super A/A/B/D metro / non-metro",
+            "salary < value",
+            "₹30,000 / ₹20,000 (code)"
+          ],
+          [
+            "Min salary Group C/Others/Unlisted metro / non-metro",
+            "salary < value",
+            "₹35,000 / ₹25,000 (code)"
+          ],
+          [
+            "NTC allowed categories",
+            "else reject",
+            "Super A, A, B, Govt, D (code)"
+          ],
+          [
+            "Total experience",
+            "months < value",
+            "12"
+          ],
+          [
+            "Current company experience",
+            "months < value",
+            "12 (code)"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "evaluateLender realLoanService.js:239-241 and 274-289; ageLimits :66; minSalary :71-77; checkEligibility :79-84"
+    },
+    {
+      "no": 3,
+      "title": "Balance-transfer checks",
+      "dependsOn": [
+        "Loans/cards selected for BT",
+        "Their lender"
+      ],
+      "source": "policy.demographics plBtAllowedCount / ccBtAllowedCount / totalBtCaseCap",
+      "how": "Only in BT mode (before age). (1) BT loan whose lender text has the word 'au' → reject. (2) Any credit-card BT → reject (card limit 0). (3) More than 3 PL BTs → reject. (4) More than 3 in total → reject. (5) Card outstanding multiple 6× is never reached because card BT is 0. BT EMIs are removed from obligations; at the end, eligible < total BT outstanding → not eligible.",
+      "table": {
+        "headers": [
+          "Limit",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Max PL BT",
+            "3"
+          ],
+          [
+            "Card BT",
+            "0 (not allowed)"
+          ],
+          [
+            "Max in one BT",
+            "3"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "evaluateLender realLoanService.js:244-271 and 405; dashboardRules.btLimits policyHelpers.js:185"
+    },
+    {
+      "no": 4,
+      "title": "Income counted",
+      "dependsOn": [
+        "Net salary",
+        "Average incentive"
+      ],
+      "source": "policy.demographics.incentivePercent",
+      "how": "Income = net salary + incentive × 0% = net salary. Used for the slab (FOIR, multiplier, cap) and the ROI salary band.",
+      "table": {
+        "headers": [
+          "Field",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Incentive counted",
+            "0%"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "evaluateLender realLoanService.js:292-295"
+    },
+    {
+      "no": 5,
+      "title": "FOIR",
+      "dependsOn": [
+        "Income slab",
+        "Priority (from category)"
+      ],
+      "source": "policy.etcCustomerSlabs: nmiSlab text, foirP1, foirP0",
+      "how": "The code reads the slab TEXT (nmiSlab), not the minIncome/maxIncome columns, and takes the first slab containing the income. '<50K', '<75K', '<100K' are upper-exclusive, so ₹50,000 is in the 50K–75K slab. Group Super A/A/B/D → foirP1, Group C/Others/Unlisted → foirP0. Income below ₹20,000 has no slab and would be rejected 'FOIR is not set', but the minimum salary already rejects it. The category foirMultiplier table's FOIR / multiplier columns are not read.",
+      "table": {
+        "headers": [
+          "Slab text",
+          "Income range",
+          "FOIR Group Super A/A/B/D",
+          "FOIR Group C/Others/Unlisted"
+        ],
+        "rows": [
+          [
+            "INR 20K - <50K",
+            "₹20,000 to < ₹50,000",
+            "60%",
+            "50%"
+          ],
+          [
+            "INR 50K - <75K",
+            "₹50,000 to < ₹75,000",
+            "65%",
+            "60%"
+          ],
+          [
+            "INR 75K - <100K",
+            "₹75,000 to < ₹1,00,000",
+            "70%",
+            "65%"
+          ],
+          [
+            ">= INR 100K",
+            "≥ ₹1,00,000",
+            "75%",
+            "70%"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "rules.foirAndMultiplier au/calculator.js:86-92; etcSlab au/calculator.js:39"
+    },
+    {
+      "no": 6,
+      "title": "Multiplier",
+      "dependsOn": [
+        "Income slab",
+        "Priority",
+        "Obligations"
+      ],
+      "source": "policy.etcCustomerSlabs: multP1, multP0",
+      "how": "Same slab as FOIR. Group Super A/A/B/D → multP1, Group C/Others/Unlisted → multP0. Multiplier capacity = (income − obligations) × multiplier.",
+      "table": {
+        "headers": [
+          "Slab",
+          "Multiplier Group Super A/A/B/D",
+          "Multiplier Group C/Others/Unlisted"
+        ],
+        "rows": [
+          [
+            "₹20K to < ₹50K",
+            "18×",
+            "11×"
+          ],
+          [
+            "₹50K to < ₹75K",
+            "20×",
+            "15×"
+          ],
+          [
+            "₹75K to < ₹1L",
+            "22×",
+            "18×"
+          ],
+          [
+            "≥ ₹1L",
+            "24×",
+            "20×"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "rules.foirAndMultiplier au/calculator.js:89-91; realLoanService.js:324"
+    },
+    {
+      "no": 7,
+      "title": "Existing obligations",
+      "dependsOn": [
+        "Existing loan EMIs",
+        "Credit-card outstanding",
+        "BT selection"
+      ],
+      "source": "policy.foirMultiplier row ccObligation",
+      "how": "Loan obligation = EMIs of running loans not being transferred (or form EMI minus BT EMI). Card obligation = 5% (ccObligation of the category row in foirMultiplier; all 5) of non-BT card outstanding. No gold-loan / KCC rule: full EMI.",
+      "table": {
+        "headers": [
+          "Item",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Credit card",
+            "5% of outstanding"
+          ],
+          [
+            "Running loans",
+            "full EMI"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "ccObligationFromFoirRow policyHelpers.js:210; standardRules.loanObligations realLoanService.js:64"
+    },
+    {
+      "no": 8,
+      "title": "Tenure",
+      "dependsOn": [
+        "Age",
+        "Requested tenure"
+      ],
+      "source": "policy.tenureRules maxMonths; demographics retirementSalaried / retirementGovt",
+      "how": "Max 60 months (all rows). Capped by months to retirement at 60 (private and Govt). Fewer than 12 months → reject. Requested tenure used when smaller. Private age 56 → 48 months, age 57 → 36 months. Govt age 59 → 12 months.",
+      "table": {
+        "headers": [
+          "Item",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Max tenure",
+            "60 months"
+          ],
+          [
+            "Retirement age",
+            "60 (private and Govt)"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "dashboardRules.maxTenureMonths policyHelpers.js:201; realLoanService.js:313-321"
+    },
+    {
+      "no": 9,
+      "title": "Loan limits",
+      "dependsOn": [
+        "Category / priority",
+        "Income slab",
+        "CIBIL"
+      ],
+      "source": "policy.loanCapping maxLoan / minLoan; policy.etcCustomerSlabs capP1 / capP0 (in Lakhs) + constants",
+      "how": "Cap = the smallest of: (a) loanCapping maxLoan ₹15,00,000; (b) slab cap capP1 or capP0 × ₹1,00,000; (c) if new-to-credit: ₹3,00,000 (code); (d) if Group C/Others/Unlisted and not NTC and CIBIL < 700: ₹7,50,000 (code). Blank CIBIL skips (d). The ntcCap / thinCibilCap columns in loanCapping and demographics ntcCapping / thinCibilCapping are NOT read; the code constants are used. Min loan ₹50,000.",
+      "table": {
+        "headers": [
+          "Slab",
+          "Cap Group Super A/A/B/D",
+          "Cap Group C/Others/Unlisted"
+        ],
+        "rows": [
+          [
+            "₹20K to < ₹50K",
+            "₹5,00,000",
+            "₹5,00,000"
+          ],
+          [
+            "₹50K to < ₹75K",
+            "₹15,00,000",
+            "₹7,50,000"
+          ],
+          [
+            "₹75K to < ₹1L",
+            "₹15,00,000",
+            "₹10,00,000"
+          ],
+          [
+            "≥ ₹1L",
+            "₹15,00,000",
+            "₹10,00,000"
+          ],
+          [
+            "NTC (any slab)",
+            "₹3,00,000",
+            "-"
+          ],
+          [
+            "Group C/Others/Unlisted, CIBIL < 700",
+            "-",
+            "₹7,50,000"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "rules.maxLoan au/calculator.js:94-105; dashboardRules.minLoan policyHelpers.js:198"
+    },
+    {
+      "no": 10,
+      "title": "Interest rate (ROI)",
+      "dependsOn": [
+        "CIBIL",
+        "Loan amount",
+        "Income",
+        "Category"
+      ],
+      "source": "policy.roiMatrixDetailed (18 rows), else the matrix in auBankPolicy.js",
+      "how": "Matrix used: the policy's roiMatrixDetailed if it has exactly 18 rows, else the built-in matrix from auBankPolicy.js. Today both are the file's 18 rows. Segment: NTC (CIBIL -1/0) → NTC segment; otherwise CIBIL ≥ 750 or blank → '≥ 750', else '< 750'. Loan amount ≥ ₹2,00,000 → '≥ ₹2L' segment, else '< ₹2L'. Salary band by label: '> ₹1.50 Lakhs' (> ₹1,50,000), '₹50K – ₹1.50 Lakhs' (₹50,000 – ₹1,50,000 inclusive), '< ₹50,000'. Column: Super A → superA; Govt → catD (NOT the govt field); A → catA; B → catB; C → catC; D → catD; others → other. Empty cell → 17% (code). The interestRates table (roiAbove10L etc.) is NOT read.",
+      "table": {
+        "headers": [
+          "Segment",
+          "Salary band",
+          "Super A",
+          "A",
+          "B",
+          "C",
+          "D and Govt",
+          "Other"
+        ],
+        "rows": [
+          [
+            "CIBIL ≥ 750, loan ≥ ₹2L",
+            "> ₹1.5L",
+            "13%",
+            "14%",
+            "15%",
+            "16%",
+            "15%",
+            "20%"
+          ],
+          [
+            "CIBIL ≥ 750, loan ≥ ₹2L",
+            "₹50K–₹1.5L",
+            "14%",
+            "15%",
+            "16%",
+            "17%",
+            "16%",
+            "21%"
+          ],
+          [
+            "CIBIL ≥ 750, loan ≥ ₹2L",
+            "< ₹50K",
+            "15%",
+            "16%",
+            "17%",
+            "18%",
+            "17%",
+            "22%"
+          ],
+          [
+            "CIBIL ≥ 750, loan < ₹2L",
+            "> ₹1.5L",
+            "14%",
+            "15%",
+            "16%",
+            "17%",
+            "16%",
+            "21%"
+          ],
+          [
+            "CIBIL ≥ 750, loan < ₹2L",
+            "₹50K–₹1.5L",
+            "15%",
+            "16%",
+            "17%",
+            "18%",
+            "17%",
+            "22%"
+          ],
+          [
+            "CIBIL ≥ 750, loan < ₹2L",
+            "< ₹50K",
+            "16%",
+            "17%",
+            "18%",
+            "19%",
+            "18%",
+            "23%"
+          ],
+          [
+            "CIBIL < 750, loan ≥ ₹2L",
+            "> ₹1.5L",
+            "14%",
+            "15%",
+            "16%",
+            "17%",
+            "16%",
+            "21%"
+          ],
+          [
+            "CIBIL < 750, loan ≥ ₹2L",
+            "₹50K–₹1.5L",
+            "15%",
+            "16%",
+            "17%",
+            "18%",
+            "17%",
+            "22%"
+          ],
+          [
+            "CIBIL < 750, loan ≥ ₹2L",
+            "< ₹50K",
+            "16%",
+            "17%",
+            "18%",
+            "19%",
+            "18%",
+            "23%"
+          ],
+          [
+            "CIBIL < 750, loan < ₹2L",
+            "> ₹1.5L",
+            "15%",
+            "16%",
+            "17%",
+            "18%",
+            "17%",
+            "22%"
+          ],
+          [
+            "CIBIL < 750, loan < ₹2L",
+            "₹50K–₹1.5L",
+            "16%",
+            "17%",
+            "18%",
+            "19%",
+            "18%",
+            "23%"
+          ],
+          [
+            "CIBIL < 750, loan < ₹2L",
+            "< ₹50K",
+            "17%",
+            "18%",
+            "19%",
+            "20%",
+            "19%",
+            "24%"
+          ],
+          [
+            "NTC, loan ≥ ₹2L",
+            "> ₹1.5L",
+            "14%",
+            "15%",
+            "16%",
+            "17%",
+            "16%",
+            "21%"
+          ],
+          [
+            "NTC, loan ≥ ₹2L",
+            "₹50K–₹1.5L",
+            "15%",
+            "16%",
+            "17%",
+            "18%",
+            "17%",
+            "22%"
+          ],
+          [
+            "NTC, loan ≥ ₹2L",
+            "< ₹50K",
+            "16%",
+            "17%",
+            "18%",
+            "19%",
+            "18%",
+            "23%"
+          ],
+          [
+            "NTC, loan < ₹2L",
+            "> ₹1.5L",
+            "15%",
+            "16%",
+            "17%",
+            "18%",
+            "17%",
+            "22%"
+          ],
+          [
+            "NTC, loan < ₹2L",
+            "₹50K–₹1.5L",
+            "16%",
+            "17%",
+            "18%",
+            "19%",
+            "18%",
+            "23%"
+          ],
+          [
+            "NTC, loan < ₹2L",
+            "< ₹50K",
+            "17%",
+            "18%",
+            "19%",
+            "20%",
+            "19%",
+            "24%"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "rules.interestRate au/calculator.js:107-118; roiMatrix :42-45; roiColumn :48-56"
+    },
+    {
+      "no": 11,
+      "title": "Final eligible amount and EMI",
+      "dependsOn": [
+        "EMI room",
+        "Multiplier capacity",
+        "Cap",
+        "ROI",
+        "Tenure",
+        "Requested amount"
+      ],
+      "source": "Engine (same for every lender)",
+      "how": "(a) First ROI for the smaller of cap and multiplier capacity. (b) FOIR capacity = largest loan whose EMI at that ROI over the tenure fits the EMI room. (c) Eligible = smallest of FOIR capacity, multiplier capacity, cap. (d) ROI re-picked for that amount (only the ₹2L line can change it); repeat if changed, max 6 rounds; rounded down. (e) Below ₹50,000 → reject. (f) Smaller wanted amount → loan = wanted amount, ROI re-picked (below ₹2L the rate is 1% higher: wanted ₹1,50,000 → 16% instead of 15%). (g) EMI = normal reducing-balance EMI. (h) BT: eligible < BT outstanding → not eligible.",
+      "table": null,
+      "notOnDashboard": true,
+      "code": "evaluateLender realLoanService.js:323-355 and 400-414"
+    }
+  ],
+  "example": {
+    "profile": "Category A (form), net salary ₹60,000, age 30, CIBIL 760, Mumbai (metro), bank salary, experience above 24 months, no loans, no BT.",
+    "walkthrough": [
+      "Step 1: Category A → Group Super A/A/B/D.",
+      "Step 2: Age 30 ≤ 57. Min salary Group Super A/A/B/D metro ₹30,000 → pass. Not NTC. Experience 25 ≥ 12. Pass.",
+      "Step 4: Income ₹60,000.",
+      "Step 5: Slab 'INR 50K - <75K' → foirP1 65% → EMI room ₹39,000.",
+      "Step 6: multP1 20× → ₹12,00,000.",
+      "Step 8: 60 months.",
+      "Step 9: Cap = min(₹15L, capP1 15 × ₹1L) = ₹15,00,000.",
+      "Step 10: First ROI for min(₹15L, ₹12L) = ₹12L → CIBIL ≥ 750, loan ≥ ₹2L, ₹50K–₹1.5L, catA → 15%.",
+      "Step 11: FOIR capacity at 15%/60 months = ₹16,39,349. Smallest = ₹12,00,000. ROI unchanged."
+    ],
+    "result": "Max eligible ₹12,00,000 at 15% for 60 months, EMI ₹28,548 (limited by salary multiplier 20×)."
+  },
+  "example2": {
+    "profile": "Category C (Group C/Others/Unlisted), net salary ₹1,20,000, CIBIL 690, age 30, Mumbai.",
+    "walkthrough": [
+      "Step 2: Min salary Group C/Others/Unlisted metro ₹35,000 → pass.",
+      "Step 5: Slab '>= INR 100K' → foirP0 70% → EMI room ₹84,000.",
+      "Step 6: multP0 20× → ₹24,00,000.",
+      "Step 9: Cap = min(₹15L, capP0 10L, thin-CIBIL ₹7.5L because CIBIL 690 < 700) = ₹7,50,000.",
+      "Step 10: CIBIL < 750, loan ≥ ₹2L, ₹50K–₹1.5L, catC → 18%.",
+      "Step 11: FOIR capacity ₹33,07,943 → smallest is cap ₹7,50,000."
+    ],
+    "result": "Max eligible ₹7,50,000 at 18% for 60 months, EMI ₹19,045 (limited by cap). Other runs: same customer in Category A with CIBIL -1 (NTC), ₹30,000 salary → capped at ₹3,00,000 at 17%; Category C with CIBIL -1 → rejected."
+  },
+  "codeOnlyRules": [
+    {
+      "rule": "Group Super A/A/B/D categories",
+      "value": "Super A, A, B, D, Govt",
+      "where": "calculator.js constant PRIORITY_1_CATEGORIES",
+      "dashboardStatus": "shown as text on dashboard (banner only)"
+    },
+    {
+      "rule": "Minimum net salary by priority / metro / NTC",
+      "value": "P1 metro 30,000; P1 non-metro 20,000; P0 metro 35,000; P0 non-metro 25,000; NTC 30,000",
+      "where": "calculator.js constant MIN_SALARY (policy nmi* fields not read)",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Metro cities",
+      "value": "Mumbai, Delhi, New Delhi, Bengaluru, Bangalore, Hyderabad, Chennai, Kolkata, Pune, Ahmedabad, Gurgaon, Gurugram, Noida",
+      "where": "src/utils/policyUtils.js getCityTier",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "NTC allowed only for",
+      "value": "Super A, A, B, Govt, D",
+      "where": "calculator.js constant NTC_PERMITTED_CATEGORIES (policy ntcPermittedCategories not read)",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "NTC loan cap",
+      "value": "₹3,00,000",
+      "where": "calculator.js constant NTC_MAX_LOAN",
+      "dashboardStatus": "not on dashboard (policy ntcCap / ntcCapping not read)"
+    },
+    {
+      "rule": "Thin CIBIL cap for Group C/Others/Unlisted",
+      "value": "CIBIL < 700 → ₹7,50,000",
+      "where": "calculator.js constants THIN_CIBIL_SCORE_BELOW, THIN_CIBIL_MAX_LOAN",
+      "dashboardStatus": "not on dashboard (policy thinCibilCap not read)"
+    },
+    {
+      "rule": "Minimum months in current company",
+      "value": "12",
+      "where": "calculator.js constant MIN_EXPERIENCE_CURRENT_MONTHS",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "ROI CIBIL and amount split",
+      "value": "CIBIL 750 (blank = ≥ 750), amount ₹2,00,000 (≥)",
+      "where": "calculator.js constants ROI_CIBIL_CUTOFF, ROI_LOAN_AMOUNT_CUTOFF",
+      "dashboardStatus": "shown as text on dashboard (segment labels)"
+    },
+    {
+      "rule": "Govt uses the Cat D ROI column",
+      "value": "catD",
+      "where": "calculator.js roiColumn()",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Empty ROI cell",
+      "value": "17%",
+      "where": "calculator.js constant DASHBOARD_SHOWN_EMPTY_RATE",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Saved ROI matrix used only if it has exactly 18 rows",
+      "value": "else built-in file matrix",
+      "where": "calculator.js roiMatrix()",
+      "dashboardStatus": "not on dashboard"
+    }
+  ],
+  "toVerify": [
+    "Govt customers get the Cat D ROI column (e.g. 16% at ₹60,000), not the 'govt' rates in the matrix (14%), which are never read.",
+    "Plain Cat D is Group Super A/A/B/D (same FOIR, multiplier and cap as Cat A). The code comment says 'Cat D (Govt)'. Is that right for private Cat D companies?",
+    "Minimum salaries, NTC cap ₹3L, thin-CIBIL cap ₹7.5L, and NTC category list are all code constants. Changing the matching policy fields has no effect.",
+    "A blank CIBIL is treated as ≥ 750 for ROI and skips the thin-CIBIL cap.",
+    "The interestRates table (roiAbove10L / roiBelow10L) and the category foirMultiplier FOIR / multiplier columns are not used at all.",
+    "Max age 57 with retirement 60 means a 57-year-old gets 36 months. Govt at 59 gets 12 months.",
+    "A wanted amount below ₹2L is priced 1% higher (e.g. 16% instead of 15%).",
+    "A matrix saved with a row count other than 18 is ignored without warning."
+  ]
+}

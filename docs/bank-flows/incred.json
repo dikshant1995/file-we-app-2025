@@ -1,0 +1,557 @@
+{
+  "id": "incred",
+  "name": "Incred Finance",
+  "codeFile": "src/banks/incred/calculator.js",
+  "policyFile": "src/config/incredBankPolicy.js",
+  "overview": "InCred has no company list: the category is the one the customer selects on the form, and it barely matters because every category row has the same values. It is a FOIR-only lender (no multiplier). FOIR comes from the salary slab (base FOIR + 5% bonus, always added), the cap is ₹15L, tenure 60 months, and fresh loans only (no balance transfer). ROI depends on the loan amount, but the ₹10L–₹15L rate the code ends up using is 33%. Same-bank rule (owner 2026-11-26): if the customer already has a running personal loan with this lender, this lender's card shows a TOP-UP (capacity minus that loan's outstanding; needs 6-12 EMIs paid) instead of a fresh or BT offer - in fresh-loan and BT requests alike. OD limits are a separate product and are not affected. BT type not allowed (owner 2026-11-27): when the customer selects a BT type this lender does not take (count 0 on the dashboard, e.g. credit-card BT), the lender is still shown in the results, marked not allowed with the reason - it is no longer hidden. Card dues that are NOT transferred always count as an obligation (card obligation % of outstanding), whether or not the lender allows card BT. ROI (owner 2026-11-27): InCred prices on the loan amount, not on salary - see the ROI step.",
+  "flowchart": [
+    {
+      "type": "start",
+      "text": "Customer details received"
+    },
+    {
+      "type": "process",
+      "text": "Category = category chosen on form (no InCred list); none → B (code); Govt → Govt. All rows hold the same values · company listed twice: negative wins, else the lower category"
+    },
+    {
+      "type": "decision",
+      "text": "Fresh loan only, no BT requested? (InCred: PL BT 0, card BT 0)",
+      "no": "Customer wants BT → InCred not shown in results"
+    },
+    {
+      "type": "decision",
+      "text": "Age ≥ 21 and ≤ 55?",
+      "no": "Reject: age"
+    },
+    {
+      "type": "process",
+      "text": "No CIBIL minimum (0): NTC allowed"
+    },
+    {
+      "type": "decision",
+      "text": "Net salary ≥ ₹15,000?",
+      "no": "Reject: min salary"
+    },
+    {
+      "type": "decision",
+      "text": "Total exp ≥ 3 months and total experience ≥ 3 months (code)?",
+      "no": "Reject: experience"
+    },
+    {
+      "type": "process",
+      "text": "Income = net salary + incentive × 0%"
+    },
+    {
+      "type": "process",
+      "text": "FOIR = slab base + 5% AA bonus (always added): 15–20K 45%, 20–30K 55%, 30–40K 65%, >40K 70%"
+    },
+    {
+      "type": "process",
+      "text": "No multiplier (FOIR-only lender)"
+    },
+    {
+      "type": "process",
+      "text": "Obligations = loan EMIs, gold loan / KCC = 5% of outstanding (code), + 5% of card outstanding"
+    },
+    {
+      "type": "decision",
+      "text": "EMI room = income × FOIR − obligations > 0?",
+      "no": "Reject: EMIs use up FOIR"
+    },
+    {
+      "type": "process",
+      "text": "Tenure = min(60 months, months to retirement at 55)"
+    },
+    {
+      "type": "decision",
+      "text": "At least 24 months to retirement at 55 (Excel min tenure 24; age ≤ 53)?",
+      "no": "Reject: less than 2 years before age 55"
+    },
+    {
+      "type": "process",
+      "text": "Cap = ₹15L (all categories); marital status Single (bachelor) → max ₹20L"
+    },
+    {
+      "type": "process",
+      "text": "ROI by loan amount, same for every category and salary: 50K-<1L 33.00 · 1L-<3L 24.99 · 3L-<5L 19.99 · 5L-<10L 16.99 · 10L-15L 13.49 (ends from Excel, middle slabs assumed)"
+    },
+    {
+      "type": "process",
+      "text": "Eligible = min(FOIR capacity at ROI & tenure, cap ₹15L)"
+    },
+    {
+      "type": "decision",
+      "text": "Eligible ≥ ₹50,000?",
+      "no": "Reject: below min loan"
+    },
+    {
+      "type": "process",
+      "text": "Offer = max amount at max tenure, EMI at ROI & tenure"
+    },
+    {
+      "type": "end",
+      "text": "Offer: amount, ROI, tenure, EMI"
+    }
+  ],
+  "steps": [
+    {
+      "no": 1,
+      "title": "Company category",
+      "dependsOn": [
+        "Category selected on the form",
+        "Employment type"
+      ],
+      "source": "No company list for InCred",
+      "how": "InCred has NO company list (the lookup for key 'incred' finds nothing). Category = the category the customer selected on the form; Govt employee → 'Govt'; nothing selected → 'B'. All category rows in the InCred policy have identical values, so the category only matters if a label has no row at all (then the customer is rejected with 'Tenure is not set').",
+      "table": null,
+      "notOnDashboard": false,
+      "code": "calculateLoanEligibility realLoanService.js:445; lookupRawCategory companyDatabaseService.js:174-191 (no manifest entry → no list)"
+    },
+    {
+      "no": 2,
+      "title": "Basic eligibility checks",
+      "dependsOn": [
+        "Age",
+        "Net salary",
+        "Work experience (total and current)"
+      ],
+      "source": "policy.demographics + constant in calculator.js",
+      "how": "In order: (1) age < 21 or age > 55 → reject (demographics.minAge / maxAge; same for Govt). (2) CIBIL: minCibilScore 0 → no CIBIL check; new-to-credit allowed. (3) Net salary < ₹15,000 → reject (demographics.minSalary; loanCapping.minSalary is not read). (4) Total experience < 3 months → reject (demographics.minExperienceTotal). (5) Current-company experience < 3 months → reject (constant; demographics.minExperienceCurrent is not read). Form choice 'below 3 months' = 2 months → rejected; '3 to 24' = 12, 'above 24' = 25 pass.",
+      "table": {
+        "headers": [
+          "Check",
+          "Rule in code",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Min age",
+            "age < value → reject",
+            "21"
+          ],
+          [
+            "Max age (all)",
+            "age > value → reject",
+            "55"
+          ],
+          [
+            "Min CIBIL",
+            "none",
+            "no check"
+          ],
+          [
+            "Min net salary",
+            "salary < value → reject",
+            "₹15,000"
+          ],
+          [
+            "Total experience",
+            "months < value → reject",
+            "3"
+          ],
+          [
+            "Current company experience",
+            "months < value → reject",
+            "3 (code constant)"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "evaluateLender realLoanService.js:274-289; rules.checkEligibility incred/calculator.js:30-32; experienceGate policyHelpers.js:214"
+    },
+    {
+      "no": 3,
+      "title": "Balance-transfer checks",
+      "dependsOn": [
+        "Customer wants BT"
+      ],
+      "source": "policy.demographics plBtAllowedCount / ccBtAllowedCount",
+      "how": "If the customer is in BT mode: first, a BT loan from a lender whose text contains 'incred' → reject (same lender). Then PL BT count limit = 0 and card BT count limit = 0 → reject 'does not offer balance transfer (fresh loans only)'. So every BT case is rejected. The isFreshOnly / btNotAllowed flags are not read; the 0 counts do the work.",
+      "table": {
+        "headers": [
+          "Limit",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "PL BT",
+            "0"
+          ],
+          [
+            "Card BT",
+            "0"
+          ],
+          [
+            "Result",
+            "every BT case rejected"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "evaluateLender realLoanService.js:244-252; dashboardRules.btLimits policyHelpers.js:185"
+    },
+    {
+      "no": 4,
+      "title": "Income counted",
+      "dependsOn": [
+        "Net salary",
+        "Average incentive"
+      ],
+      "source": "policy.demographics.incentivePercent",
+      "how": "Income = net salary + incentive × 0% = net salary. This picks the FOIR slab.",
+      "table": {
+        "headers": [
+          "Field",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Incentive counted",
+            "0%"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "evaluateLender realLoanService.js:292-295"
+    },
+    {
+      "no": 5,
+      "title": "FOIR",
+      "dependsOn": [
+        "Income (salary slab)"
+      ],
+      "source": "policy.salaryFoirSlabs: salarySlab text, baseFoir, aaBonusFoir",
+      "how": "The code reads the slab TEXT ('15K - 20K', '> 40K'), not the minSalary/maxSalary columns, and takes the first slab containing the income (both ends inclusive). FOIR = baseFoir + aaBonusFoir. The 5% bonus is ALWAYS added; nothing checks whether an account aggregator was used. The maxFoir column is not read. If a slab's baseFoir is empty the code uses 40/50/60/65 by row position; if aaBonusFoir is empty it uses 5. Income below ₹15,000 has no slab, but step 2 already rejects it. The category foirMultiplier table is not read.",
+      "table": {
+        "headers": [
+          "Slab text",
+          "Income range the code uses",
+          "Base",
+          "Bonus",
+          "FOIR used"
+        ],
+        "rows": [
+          [
+            "15K - 20K",
+            "₹15,000 – ₹20,000",
+            "40%",
+            "5%",
+            "45%"
+          ],
+          [
+            "20K - 30K",
+            "₹20,001 – ₹30,000",
+            "50%",
+            "5%",
+            "55%"
+          ],
+          [
+            "30K - 40K",
+            "₹30,001 – ₹40,000",
+            "60%",
+            "5%",
+            "65%"
+          ],
+          [
+            "> 40K",
+            "> ₹40,000",
+            "65%",
+            "5%",
+            "70%"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "rules.foirAndMultiplier incred/calculator.js:34-41; slab() incred/calculator.js:24"
+    },
+    {
+      "no": 6,
+      "title": "Multiplier",
+      "dependsOn": [],
+      "source": "-",
+      "how": "FOIR-only lender: foirAndMultiplier always returns multiplier = none, so the multiplier capacity is unlimited and only FOIR and the cap limit the loan.",
+      "table": null,
+      "notOnDashboard": false,
+      "code": "rules.foirAndMultiplier incred/calculator.js:40; realLoanService.js:324"
+    },
+    {
+      "no": 7,
+      "title": "Existing obligations",
+      "dependsOn": [
+        "Existing loans (type, EMI, outstanding)",
+        "Form EMI",
+        "Credit-card outstanding"
+      ],
+      "source": "policy.salaryFoirSlabs ccObligation + constants in calculator.js",
+      "how": "If the customer listed loans: each loan counts its EMI, EXCEPT a loan whose type contains 'gold' or 'gl' (gold loan) or 'kcc' / 'kisan', which counts 5% of its outstanding instead of the EMI (only if an outstanding is given; otherwise the EMI). Example run: gold loan EMI ₹9,000, outstanding ₹1,00,000 → obligation ₹5,000. If no loan list was given, the form EMI is used. Card obligation = slab's ccObligation (5%) × non-BT card outstanding (if no slab, demographics.ccObligationPercent 5%). The gold/KCC 5% is a code constant; demographics goldLoanObligationPercent / kccObligationPercent are not read.",
+      "table": {
+        "headers": [
+          "Item",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Credit card",
+            "5% of outstanding"
+          ],
+          [
+            "Gold loan",
+            "5% of outstanding (code)"
+          ],
+          [
+            "KCC / Kisan",
+            "5% of outstanding (code)"
+          ],
+          [
+            "Other loans",
+            "full EMI"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "rules.loanObligations incred/calculator.js:48-57; rules.ccObligationPercent incred/calculator.js:43-46"
+    },
+    {
+      "no": 8,
+      "title": "Tenure",
+      "dependsOn": [
+        "Age",
+        "Requested tenure"
+      ],
+      "source": "policy.tenureRules maxMonths; demographics retirementSalaried / retirementGovt",
+      "how": "Max tenure 60 months (all rows). Capped by months to retirement at 55 (private and Govt): floor((55 − age) × 12). Fewer than 12 months left → reject, so age 55 is rejected even though the max age is 55. Age 54 → 12 months; age 50 or below → 60. The requested tenure is used when smaller. minMonths 24 is not read (so tenures below 24 months are possible).",
+      "table": {
+        "headers": [
+          "Age",
+          "Tenure used"
+        ],
+        "rows": [
+          [
+            "≤ 50",
+            "60 months"
+          ],
+          [
+            "51",
+            "48"
+          ],
+          [
+            "52",
+            "36"
+          ],
+          [
+            "53",
+            "24"
+          ],
+          [
+            "54",
+            "12"
+          ],
+          [
+            "55",
+            "rejected"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "dashboardRules.maxTenureMonths policyHelpers.js:201; realLoanService.js:313-321"
+    },
+    {
+      "no": 9,
+      "title": "Loan limits",
+      "dependsOn": [
+        "Category"
+      ],
+      "source": "policy.loanCapping maxLoan / minLoan",
+      "how": "Cap ₹15,00,000, min loan ₹50,000, same for every category. Eligible below ₹50,000 → reject.",
+      "table": {
+        "headers": [
+          "Category",
+          "Max loan",
+          "Min loan"
+        ],
+        "rows": [
+          [
+            "All",
+            "₹15,00,000",
+            "₹50,000"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "dashboardRules.maxLoan / minLoan policyHelpers.js:195-200"
+    },
+    {
+      "no": 10,
+      "title": "Interest rate (ROI)",
+      "dependsOn": [
+        "Loan amount"
+      ],
+      "source": "policy.roiByLoanAmount rows: slab, minAmount, maxAmount, roi",
+      "how": "ROI depends on the LOAN AMOUNT only (owner 2026-11-27), the same for every category and salary. The code takes the highest slab whose start is at or below the amount: Rs 50K to below 1L -> 33.00%; 1L to below 3L -> 24.99%; 3L to below 5L -> 19.99%; 5L to below 10L -> 16.99%; 10L to 15L -> 13.49%. Excel gives only the range (loan 50K to 15 Lac, ROI 13.49% to 33%): the two ends are from Excel, the slabs in between are assumed and can be edited on the dashboard (Interest Rates tab).",
+      "table": {
+        "headers": [
+          "Category",
+          "< ₹10L",
+          "₹10L to < ₹15L",
+          "≥ ₹15L"
+        ],
+        "rows": [
+          [
+            "All",
+            "13.49%",
+            "33.00%",
+            "13.49%"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "rules.interestRate incred/calculator.js:59-64; fill-in defaults dashboardPolicyShape.js sanitizePolicyData (interestRates map)"
+    },
+    {
+      "no": 11,
+      "title": "Final eligible amount and EMI",
+      "dependsOn": [
+        "EMI room",
+        "Cap",
+        "ROI",
+        "Tenure",
+        "Requested amount"
+      ],
+      "source": "Engine (same for every lender)",
+      "how": "(a) First ROI is picked for the cap Rs 15L -> 13.49%. (b) FOIR capacity = largest loan whose EMI at that ROI over the tenure fits the EMI room. (c) Eligible = smaller of FOIR capacity and Rs 15L. (d) The ROI is picked again for that amount from the loan-amount slabs and the capacity is recalculated, up to 6 rounds, until the amount and its slab agree.",
+      "table": {
+        "headers": [
+          "Net salary (cat A, age 30, no EMIs)",
+          "EMI room",
+          "Result from code"
+        ],
+        "rows": [
+          [
+            "₹35,000",
+            "₹22,750",
+            "₹9,88,929 at 13.49%"
+          ],
+          [
+            "₹36,000",
+            "₹23,400",
+            "₹6,83,810 at 13.49%"
+          ],
+          [
+            "₹40,000",
+            "₹26,000",
+            "₹7,59,789 at 13.49%"
+          ],
+          [
+            "₹45,000",
+            "₹31,500",
+            "₹9,20,514 at 13.49%"
+          ],
+          [
+            "₹49,000",
+            "₹34,300",
+            "₹10,02,337 at 33%"
+          ],
+          [
+            "₹49,300",
+            "₹34,510",
+            "₹15,00,000 at 13.49%"
+          ],
+          [
+            "₹60,000",
+            "₹42,000",
+            "₹15,00,000 at 13.49%"
+          ]
+        ]
+      },
+      "notOnDashboard": true,
+      "code": "evaluateLender realLoanService.js:323-355"
+    }
+  ],
+  "example": {
+    "profile": "Category A (form), net salary ₹60,000, age 30, CIBIL 760, Mumbai, experience above 24 months, no loans, no BT.",
+    "walkthrough": [
+      "Step 1: Category A from the form (no InCred list).",
+      "Step 2: Age 30 (21–55). No CIBIL rule. Salary ≥ ₹15,000. Experience 25 months ≥ 3. Pass.",
+      "Step 4: Income ₹60,000.",
+      "Step 5: Slab '> 40K' → 65% + 5% = 70%. EMI room ₹42,000.",
+      "Step 6: No multiplier.",
+      "Step 8: 60 months (25 years to retirement at 55).",
+      "Step 9: Cap ₹15,00,000.",
+      "Step 10: First ROI for ₹15L → 13.49%.",
+      "Step 11: FOIR capacity at 13.49%/60 months = ₹18,25,714. Smaller of that and ₹15L = ₹15,00,000. ROI for ₹15L is 13.49% → stop."
+    ],
+    "result": "Max eligible ₹15,00,000 at 13.49% for 60 months, EMI ₹34,507 (limited by lender cap)."
+  },
+  "example2": {
+    "profile": "Same customer but net salary ₹45,000.",
+    "walkthrough": [
+      "Step 5: Slab '> 40K' → 70% → EMI room ₹31,500.",
+      "Round 1: ROI 13.49% (for ₹15L) → FOIR capacity ₹13,69,286."
+    ],
+    "result": "Max eligible ₹9,20,514 at 13.49% for 60 months, EMI ₹21,176, although the EMI room is ₹31,500. A ₹49,000 earner gets ₹10,02,337 at 33%."
+  },
+  "codeOnlyRules": [
+    {
+      "rule": "Minimum months in current company",
+      "value": "3",
+      "where": "calculator.js constant MIN_EXPERIENCE_CURRENT_MONTHS",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Gold loan obligation",
+      "value": "5% of outstanding instead of EMI",
+      "where": "calculator.js constant GOLD_LOAN_OBLIGATION_PERCENT",
+      "dashboardStatus": "not on dashboard (policy goldLoanObligationPercent is not read)"
+    },
+    {
+      "rule": "KCC / Kisan obligation",
+      "value": "5% of outstanding instead of EMI",
+      "where": "calculator.js constant KCC_OBLIGATION_PERCENT",
+      "dashboardStatus": "not on dashboard (policy kccObligationPercent is not read)"
+    },
+    {
+      "rule": "Fallback base FOIR when a slab is empty",
+      "value": "40 / 50 / 60 / 65 by row",
+      "where": "calculator.js constant DASHBOARD_SHOWN_BASE_FOIR_BY_ROW",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Fallback AA bonus / slab CC obligation when empty",
+      "value": "5% / 5%",
+      "where": "calculator.js constants DASHBOARD_SHOWN_AA_BONUS, DASHBOARD_SHOWN_SLAB_CC_OBLIGATION",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "AA bonus always added",
+      "value": "+5% for everyone",
+      "where": "calculator.js foirAndMultiplier()",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "ROI amount boundaries",
+      "value": "₹10,00,000 and ₹15,00,000 (≥)",
+      "where": "calculator.js interestRate()",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Empty ROI columns filled from minRoi / maxRoi / defaultRoi",
+      "value": "≥15L = 13.49, 10–15L = 33, <10L = 13.49",
+      "where": "dashboardPolicyShape.js sanitizePolicyData",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Category when none chosen",
+      "value": "B",
+      "where": "realLoanService.js:445",
+      "dashboardStatus": "not on dashboard"
+    }
+  ],
+  "toVerify": [
+    "Because of that 33%, results jump around: ₹35,000 salary → ₹9.89L, ₹36,000 → ₹6.84L, ₹45,000 → ₹9.21L, ₹49,000 → ₹10.02L at 33%, ₹49,300 → ₹15L.",
+    "A customer asking for ₹10L–₹14.99L is quoted 33%.",
+    "The +5% account-aggregator bonus is always added, even without AA.",
+    "Age 55 passes the max-age check but is then rejected, because retirement is also 55. Age 54 gets only 12 months.",
+    "minMonths 24 in the tenure table is not read, so tenures below 24 months can come out.",
+    "Columns not read: salaryFoirSlabs maxFoir / minSalary / maxSalary; interestRates minRoi / maxRoi / defaultRoi (used only as fill-ins); loanCapping minSalary; demographics minExperienceCurrent / goldLoanObligationPercent / kccObligationPercent / isFreshOnly / btNotAllowed; the whole foirMultiplier table."
+  ]
+}

@@ -17,7 +17,7 @@ export const POONAWALA_BANK_EXCEL_POLICY = {
       { slab: 'NTH >50K–75K', min700: 15.24, min730: 15.00, min750: 14.75, min780: 14.00 },
       { slab: 'NTH >75K', min700: 15.00, min730: 14.75, min750: 14.50, min780: 13.75 },
       { slab: 'NTH >100K & LA ≥ 20L', min700: 14.75, min730: 14.50, min750: 14.25, min780: 13.50 },
-      { slab: 'NTH >100K & LA ≥ 35L', min700: null, min730: null, min750: null, min780: null }
+      { slab: 'NTH >100K & LA ≥ 35L', min700: 14.25, min730: 14.00, min750: 13.75, min780: 13.00 } // not in Excel: assumed ≥20L row − 0.50 (owner 2026-11-25)
     ],
     categoryC: [
       { slab: '≤ 50K', min700: 16.00, min730: 15.75, min750: 15.50, min780: 15.24 },
@@ -53,12 +53,12 @@ export const POONAWALA_BANK_EXCEL_POLICY = {
 
   // Section 3 & Section 5 Rows 24-31 & 84-85: LOAN CAPPING CAT WISE (Min 1 LAC)
   loanCapping: [
-    { tier: 'Super A', minLoan: 100000, maxLoan: 6000000, bachelorCap: null, minSalary: 30000 },
-    { tier: 'A', minLoan: 100000, maxLoan: 6000000, bachelorCap: null, minSalary: 30000 },
-    { tier: 'B', minLoan: 100000, maxLoan: 4000000, bachelorCap: null, minSalary: 30000 },
-    { tier: 'C', minLoan: 100000, maxLoan: 3000000, bachelorCap: null, minSalary: 30000 },
-    { tier: 'D', minLoan: 100000, maxLoan: 1000000, bachelorCap: null, minSalary: 30000 },
-    { tier: 'Govt', minLoan: 100000, maxLoan: 4000000, bachelorCap: null, minSalary: 30000 }
+    { tier: 'Super A', minLoan: 100000, maxLoan: 6000000, minSalary: 30000 },
+    { tier: 'A', minLoan: 100000, maxLoan: 6000000, minSalary: 30000 },
+    { tier: 'B', minLoan: 100000, maxLoan: 4000000, minSalary: 30000 },
+    { tier: 'C', minLoan: 100000, maxLoan: 3000000, minSalary: 30000 },
+    { tier: 'D', minLoan: 100000, maxLoan: 1000000, minSalary: 30000 },
+    { tier: 'Govt', minLoan: 100000, maxLoan: 4000000, minSalary: 30000 }
   ],
 
   // Section 5 Rows 86-87: LOAN CAPPING CITY WISE
@@ -90,6 +90,11 @@ export const POONAWALA_BANK_EXCEL_POLICY = {
 
   // Rows 89-98 & Section 1: DEMOGRAPHIC AND ELIGIBILITY CRITERIA
   demographics: {
+    incentivePercent: 100, // incentive counted as income, at most 25% of salary — AKSHAY BOHRA sheet (owner 2026-11-26)
+    incentiveMaxPercentOfSalary: 25,
+    // Unlisted company (not in this bank's company list) — AKSHAY BOHRA sheet, owner 2026-11-26.
+    unlistedAllowed: true, unlistedRoiPremium: 2, // ROI = Cat D rate + 2%
+    unlistedMaxLoan: 500000,
     minAge: 21,
     maxAge: 60,
     retirementSalaried: 60,

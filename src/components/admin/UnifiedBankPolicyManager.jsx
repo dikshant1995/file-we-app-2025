@@ -7,7 +7,8 @@ import {
   PowerOff, Play, Check, X, Download, Upload, FileSpreadsheet,
   ChevronLeft, ChevronRight, CheckCircle, HelpCircle, FileText, ArrowRight
 } from 'lucide-react';
-import { getBankConfig, saveBankConfig } from '../../services/bankConfigService.js';
+import { loadBankPolicies, getSavedOrDefaultPolicy, saveBankPolicy, resetBankPolicy, isLenderEnabled, setLenderEnabled } from '../../services/policyStore.js';
+import { INITIAL_COMPANY_DATABASE, DEFAULT_DEMOGRAPHIC_RULES, DEFAULT_UNIFIED_POLICY, sanitizePolicyData } from '../../config/dashboardPolicyShape.js';
 import { getExcelPolicyForBank, BANK_EXCEL_POLICIES } from '../../config/bankPolicyRegistry.js';
 import { 
   loadBankDatabase, 
@@ -54,9 +55,17 @@ const getBankDbKey = (bankId) => {
   return map[bankId] || bankId;
 };
 
-const formatCategoryDisplay = (cat) => {
+// ICICI's own tiers, best to worst: Super Prime > Preferred > Elite > Open Market (owner 2026-11-26).
+// Only ICICI: Piramal also uses 'ELITE', but there it is the top tier.
+const ICICI_TIER_DISPLAY = { SUPERPRIME: 'Super A', PREFERRED: 'Category A', ELITE: 'Category B', OPENMARKET: 'Category C' };
+
+const formatCategoryDisplay = (cat, bankId) => {
   if (!cat) return 'Category B';
   const upper = String(cat).toUpperCase().trim();
+  if (String(bankId || '').toLowerCase().includes('icici')) {
+    const tier = ICICI_TIER_DISPLAY[upper.replace(/[^A-Z]/g, '')];
+    if (tier) return tier;
+  }
 
   // 1. Caution / Negative / Delisted / DNS
   if (upper.includes('CAUTION') || upper.includes('NEGATIVE') || upper.includes('NOT TO BE') || upper === 'DNS' || upper === 'DELIST' || upper === 'REJECT') {
@@ -96,8 +105,8 @@ const formatCategoryDisplay = (cat) => {
   return cat;
 };
 
-const getCategoryBadgeClass = (cat) => {
-  const display = formatCategoryDisplay(cat);
+const getCategoryBadgeClass = (cat, bankId) => {
+  const display = formatCategoryDisplay(cat, bankId);
   if (display === 'Super A') return 'cat-badge-super-a';
   if (display === 'Category A') return 'cat-badge-a';
   if (display === 'Category B') return 'cat-badge-b';
@@ -124,378 +133,61 @@ const STATE_CITY_MAPPING = {
   'Punjab': ['Chandigarh', 'Ludhiana', 'Amritsar', 'Jalandhar', 'Patiala']
 };
 
-// Initial Corporate Directory for Company Categorization
-const INITIAL_COMPANY_DATABASE = [
-  { id: 'c1', name: 'Tata Consultancy Services', category: 'Super A', type: 'MNC / IT Leader', minSalary: 25000 },
-  { id: 'c2', name: 'Infosys Limited', category: 'Super A', type: 'MNC / IT Leader', minSalary: 25000 },
-  { id: 'c3', name: 'Reliance Industries Limited', category: 'Super A', type: 'Conglomerate', minSalary: 25000 },
-  { id: 'c4', name: 'HDFC Bank Limited', category: 'Super A', type: 'Banking & Financial', minSalary: 25000 },
-  { id: 'c5', name: 'Wipro Limited', category: 'A', type: 'Listed IT', minSalary: 30000 },
-  { id: 'c6', name: 'Larsen & Toubro Limited', category: 'Super A', type: 'Infrastructure', minSalary: 25000 },
-  { id: 'c7', name: 'Google India Pvt Ltd', category: 'Super A', type: 'Global Tech MNC', minSalary: 35000 },
-  { id: 'c8', name: 'Microsoft India', category: 'Super A', type: 'Global Tech MNC', minSalary: 35000 },
-  { id: 'c9', name: 'Amazon Development Centre', category: 'A', type: 'Global E-Commerce', minSalary: 30000 },
-  { id: 'c10', name: 'ICICI Bank Limited', category: 'Super A', type: 'Banking & Financial', minSalary: 25000 },
-  { id: 'c11', name: 'Central Government Employee', category: 'Govt', type: 'Public Sector / Defense', minSalary: 20000 },
-  { id: 'c12', name: 'State Government Employee', category: 'Govt', type: 'State Public Sector', minSalary: 20000 },
-  { id: 'c13', name: 'Tech Mahindra Limited', category: 'A', type: 'Listed Tech', minSalary: 30000 },
-  { id: 'c14', name: 'HCL Technologies', category: 'A', type: 'Listed IT', minSalary: 30000 },
-  { id: 'c15', name: 'Mahindra & Mahindra', category: 'A', type: 'Automobile Conglomerate', minSalary: 30000 },
-  { id: 'c16', name: 'Bajaj Finserv Limited', category: 'A', type: 'Non-Banking Financial', minSalary: 30000 },
-  { id: 'c17', name: 'Swiggy (Bundl Technologies)', category: 'B', type: 'Unlisted Growth Unicorn', minSalary: 40000 },
-  { id: 'c18', name: 'Zomato Limited', category: 'B', type: 'Listed Consumer Tech', minSalary: 35000 },
-  { id: 'c19', name: 'Local Private Enterprise', category: 'C', type: 'Unlisted Private Limited', minSalary: 45000 },
-  { id: 'c20', name: 'Proprietorship / Small Firm', category: 'C', type: 'SME / Micro Business', minSalary: 50000 }
-];
-
-const DEFAULT_DEMOGRAPHIC_RULES = {
-  minAge: 21,
-  maxAge: 60,
-  retirementSalaried: 60,
-  retirementGovt: 62,
-  minSalary: 25000,
-  minExperienceTotal: 12,
-  minExperienceCurrent: 6,
-  minCibilScore: 0, // Bypassed
-  ccObligationPercent: 5,
-  allowPlBt: true,
-  plBtAllowedCount: 999,
-  allowCcBt: true,
-  ccBtAllowedCount: 999,
-  maxCreditCardBTMultiplier: 6,
-  totalBtCaseCap: 999
-};
-
-const DEFAULT_UNIFIED_POLICY = {
-  interestRates: [
-    { category: 'Super A', roiAbove15L: 10.25, roi10Lto15L: 10.50, roiBelow10L: 11.00, minRoi: 10.25, maxRoi: 11.00, defaultRoi: 10.50, minSalary: 100000 },
-    { category: 'A', roiAbove15L: 10.50, roi10Lto15L: 10.75, roiBelow10L: 11.25, minRoi: 10.50, maxRoi: 11.25, defaultRoi: 10.75, minSalary: 50000 },
-    { category: 'B', roiAbove15L: 11.00, roi10Lto15L: 11.50, roiBelow10L: 12.00, minRoi: 11.00, maxRoi: 12.00, defaultRoi: 11.50, minSalary: 35000 },
-    { category: 'C', roiAbove15L: 12.00, roi10Lto15L: 12.50, roiBelow10L: 13.50, minRoi: 12.00, maxRoi: 13.50, defaultRoi: 12.50, minSalary: 25000 },
-    { category: 'Govt', roiAbove15L: 10.35, roi10Lto15L: 10.50, roiBelow10L: 10.75, minRoi: 10.35, maxRoi: 10.75, defaultRoi: 10.50, minSalary: 20000 }
-  ],
-  loanCapping: [
-    { tier: 'Super A', minLoan: 100000, maxLoan: 7500000, bachelorCap: 3000000, minSalary: 100000 },
-    { tier: 'A', minLoan: 100000, maxLoan: 5000000, bachelorCap: 2500000, minSalary: 50000 },
-    { tier: 'B', minLoan: 100000, maxLoan: 3500000, bachelorCap: 1500000, minSalary: 35000 },
-    { tier: 'C', minLoan: 100000, maxLoan: 2000000, bachelorCap: 1000000, minSalary: 25000 },
-    { tier: 'Govt', minLoan: 100000, maxLoan: 5000000, bachelorCap: 3000000, minSalary: 20000 }
-  ],
-  tenureRules: [
-    { category: 'Super A', minMonths: 12, maxMonths: 84, description: 'Up to 7 Years' },
-    { category: 'A', minMonths: 12, maxMonths: 84, description: 'Up to 7 Years' },
-    { category: 'B', minMonths: 12, maxMonths: 72, description: 'Up to 6 Years' },
-    { category: 'C', minMonths: 12, maxMonths: 60, description: 'Up to 5 Years' },
-    { category: 'Govt', minMonths: 12, maxMonths: 84, description: 'Up to 7 Years' }
-  ],
-  foirMultiplier: [
-    { category: 'Super A', slab1Foir: 55, slab2Foir: 65, maxFoir: 70, multiplier: 28, ccObligation: 5 },
-    { category: 'A', slab1Foir: 50, slab2Foir: 60, maxFoir: 65, multiplier: 24, ccObligation: 5 },
-    { category: 'B', slab1Foir: 50, slab2Foir: 55, maxFoir: 60, multiplier: 20, ccObligation: 5 },
-    { category: 'C', slab1Foir: 45, slab2Foir: 50, maxFoir: 55, multiplier: 18, ccObligation: 5 },
-    { category: 'Govt', slab1Foir: 55, slab2Foir: 60, maxFoir: 65, multiplier: 25, ccObligation: 3 }
-  ],
-  demographics: DEFAULT_DEMOGRAPHIC_RULES,
-  companies: INITIAL_COMPANY_DATABASE
-};
-
-// Exact Master Policy Configuration for AXIS BANK from Excel
-export const AXIS_BANK_EXCEL_POLICY = {
-  interestRates: [
-    { category: 'Super A', roiAbove15L: 9.99, roi10Lto15L: 10.35, roiBelow10L: 10.49, minRoi: 9.99, maxRoi: 10.35, defaultRoi: 9.99 },
-    { category: 'A', roiAbove15L: 9.99, roi10Lto15L: 10.35, roiBelow10L: 10.49, minRoi: 9.99, maxRoi: 10.35, defaultRoi: 9.99 },
-    { category: 'B', roiAbove15L: 10.39, roi10Lto15L: 10.45, roiBelow10L: 10.75, minRoi: 10.39, maxRoi: 10.45, defaultRoi: 10.39 },
-    { category: 'C', roiAbove15L: 10.59, roi10Lto15L: 10.75, roiBelow10L: 11.25, minRoi: 10.59, maxRoi: 10.75, defaultRoi: 10.59 },
-    { category: 'Govt', roiAbove15L: 10.39, roi10Lto15L: 10.45, roiBelow10L: 10.75, minRoi: 10.39, maxRoi: 10.45, defaultRoi: 10.39 }
-  ],
-  loanCapping: [
-    { tier: 'Super A', minLoan: 50000, maxLoan: 5000000, bachelorCap: null, minSalary: 175000 },
-    { tier: 'A', minLoan: 50000, maxLoan: 5000000, bachelorCap: null, minSalary: 175000 },
-    { tier: 'B', minLoan: 50000, maxLoan: 5000000, bachelorCap: null, minSalary: 175000 },
-    { tier: 'C', minLoan: 50000, maxLoan: 5000000, bachelorCap: null, minSalary: 175000 },
-    { tier: 'Govt', minLoan: 50000, maxLoan: 5000000, bachelorCap: null, minSalary: 175000 }
-  ],
-  tenureRules: [
-    { category: 'Super A', minMonths: 12, maxMonths: 84, description: 'Up to 7 Years' },
-    { category: 'A', minMonths: 12, maxMonths: 84, description: 'Up to 7 Years' },
-    { category: 'B', minMonths: 12, maxMonths: 84, description: 'Up to 7 Years' },
-    { category: 'C', minMonths: 12, maxMonths: 84, description: 'Up to 7 Years' },
-    { category: 'Govt', minMonths: 12, maxMonths: 84, description: 'Up to 7 Years' }
-  ],
-  foirMultiplier: [
-    { category: 'Super A', slab1Foir: 55, mult1: 24, slab2Foir: 65, mult2: 30, maxFoir: 75, mult3: 36, multiplier: 36, ccObligation: 4 },
-    { category: 'A', slab1Foir: 55, mult1: 24, slab2Foir: 65, mult2: 30, maxFoir: 75, mult3: 36, multiplier: 36, ccObligation: 4 },
-    { category: 'B', slab1Foir: 55, mult1: 24, slab2Foir: 60, mult2: 26, maxFoir: 75, mult3: 30, multiplier: 30, ccObligation: 4 },
-    { category: 'C', slab1Foir: 50, mult1: 18, slab2Foir: 55, mult2: 20, maxFoir: 60, mult3: 20, multiplier: 20, ccObligation: 4 },
-    { category: 'Govt', slab1Foir: 55, mult1: 24, slab2Foir: 65, mult2: 30, maxFoir: 75, mult3: 36, multiplier: 36, ccObligation: 4 }
-  ],
-  demographics: {
-    minAge: 21,
-    maxAge: 60,
-    retirementSalaried: 60,
-    retirementGovt: 60,
-    minSalary: 25000,
-    minExperienceTotal: 12,
-    minExperienceCurrent: 6,
-    minCibilScore: 0,
-    ccObligationPercent: 4,
-    ccBtAllowedCount: 5
-  },
-  companies: INITIAL_COMPANY_DATABASE
-};
-
-// Exact Master Policy Configuration for INDUSIND BANK LTD from Excel
-export const INDUSIND_BANK_EXCEL_POLICY = {
-  interestRates: [
-    { category: 'Super A', roiAbove15L: 9.99, roi10Lto15L: 9.99, roiBelow10L: 12.00, minRoi: 9.99, maxRoi: 12.00, defaultRoi: 9.99 },
-    { category: 'A', roiAbove15L: 9.99, roi10Lto15L: 9.99, roiBelow10L: 12.00, minRoi: 9.99, maxRoi: 12.00, defaultRoi: 9.99 },
-    { category: 'B', roiAbove15L: 9.99, roi10Lto15L: 9.99, roiBelow10L: 12.00, minRoi: 9.99, maxRoi: 12.00, defaultRoi: 9.99 },
-    { category: 'C', roiAbove15L: 10.60, roi10Lto15L: 13.00, roiBelow10L: 13.00, minRoi: 10.60, maxRoi: 13.00, defaultRoi: 10.60 },
-    { category: 'Govt', roiAbove15L: 9.99, roi10Lto15L: 9.99, roiBelow10L: 12.00, minRoi: 9.99, maxRoi: 12.00, defaultRoi: 9.99 }
-  ],
-  loanCapping: [
-    { tier: 'Super A', minLoan: 100000, maxLoan: 7500000, bachelorCap: null, minSalary: 25000 },
-    { tier: 'A', minLoan: 100000, maxLoan: 7500000, bachelorCap: null, minSalary: 25000 },
-    { tier: 'B', minLoan: 100000, maxLoan: 7500000, bachelorCap: null, minSalary: 25000 },
-    { tier: 'C', minLoan: 100000, maxLoan: 1500000, bachelorCap: null, minSalary: 25000 },
-    { tier: 'Govt', minLoan: 100000, maxLoan: 7500000, bachelorCap: null, minSalary: 25000 }
-  ],
-  tenureRules: [
-    { category: 'Super A', minMonths: 12, maxMonths: 84, description: 'Up to 7 Years (CIBIL -1 capped to 48M)' },
-    { category: 'A', minMonths: 12, maxMonths: 84, description: 'Up to 7 Years (CIBIL -1 capped to 48M)' },
-    { category: 'B', minMonths: 12, maxMonths: 84, description: 'Up to 7 Years (CIBIL -1 capped to 48M)' },
-    { category: 'C', minMonths: 12, maxMonths: 84, description: 'Up to 7 Years (CIBIL -1 capped to 48M)' },
-    { category: 'Govt', minMonths: 12, maxMonths: 84, description: 'Up to 7 Years (CIBIL -1 capped to 48M)' }
-  ],
-  foirMultiplier: [
-    { category: 'Super A', slab1Foir: 50, slab2Foir: 60, maxFoir: 70, multiplierBelow75k: 20, multiplier75kTo125k: 25, multiplierAbove125k: 30, multiplier: 30, ccObligation: 5 },
-    { category: 'A', slab1Foir: 50, slab2Foir: 60, maxFoir: 70, multiplierBelow75k: 20, multiplier75kTo125k: 25, multiplierAbove125k: 30, multiplier: 30, ccObligation: 5 },
-    { category: 'B', slab1Foir: 50, slab2Foir: 60, maxFoir: 70, multiplierBelow75k: 20, multiplier75kTo125k: 25, multiplierAbove125k: 30, multiplier: 25, ccObligation: 5 },
-    { category: 'C', slab1Foir: 50, slab2Foir: 60, maxFoir: 60, multiplierBelow75k: 21, multiplier75kTo125k: 21, multiplierAbove125k: 21, multiplier: 21, ccObligation: 5 },
-    { category: 'Govt', slab1Foir: 50, slab2Foir: 60, maxFoir: 70, multiplierBelow75k: 20, multiplier75kTo125k: 25, multiplierAbove125k: 30, multiplier: 30, ccObligation: 5 }
-  ],
-  demographics: {
-    minAge: 21,
-    maxAge: 60,
-    retirementSalaried: 60,
-    retirementGovt: 60,
-    minSalary: 25000,
-    minExperienceTotal: 12,
-    minExperienceCurrent: 0,
-    minCibilScore: 0,
-    ccObligationPercent: 5,
-    ccBtAllowedCount: 0,
-    allowCcBt: false
-  },
-  companies: INITIAL_COMPANY_DATABASE
-};
-
-// Exact Master Policy Configuration for HDFC BANK from Excel
-export const HDFC_BANK_EXCEL_POLICY = {
-  interestRates: [
-    { category: 'Super A', roiAbove20L: 9.99, roi15Lto20L: 10.15, roi10Lto15L: 10.50, roi5Lto10L: 11.50, roiAbove15L: 10.15, roiBelow10L: 11.50, minRoi: 9.99, maxRoi: 11.50, defaultRoi: 9.99 },
-    { category: 'A', roiAbove20L: 9.99, roi15Lto20L: 10.15, roi10Lto15L: 10.50, roi5Lto10L: 11.50, roiAbove15L: 10.15, roiBelow10L: 11.50, minRoi: 9.99, maxRoi: 11.50, defaultRoi: 9.99 },
-    { category: 'B', roiAbove20L: 9.99, roi15Lto20L: 10.15, roi10Lto15L: 10.50, roi5Lto10L: 11.50, roiAbove15L: 10.15, roiBelow10L: 11.50, minRoi: 9.99, maxRoi: 11.50, defaultRoi: 9.99 },
-    { category: 'C', roiAbove20L: 10.25, roi15Lto20L: 10.50, roi10Lto15L: 11.00, roi5Lto10L: 11.50, roiAbove15L: 10.50, roiBelow10L: 11.50, minRoi: 10.25, maxRoi: 11.50, defaultRoi: 10.25 },
-    { category: 'D', roiAbove20L: 10.25, roi15Lto20L: 10.50, roi10Lto15L: 11.00, roi5Lto10L: 11.50, roiAbove15L: 10.50, roiBelow10L: 11.50, minRoi: 10.25, maxRoi: 11.50, defaultRoi: 10.25 },
-    { category: 'Govt', roiAbove20L: 9.99, roi15Lto20L: 10.15, roi10Lto15L: 10.50, roi5Lto10L: 11.50, roiAbove15L: 10.15, roiBelow10L: 11.50, minRoi: 9.99, maxRoi: 11.50, defaultRoi: 9.99 }
-  ],
-  loanCapping: [
-    { tier: 'Super A', minLoan: 100000, maxLoan: 7500000, bachelorCap: null, minSalary: 25000 },
-    { tier: 'A', minLoan: 100000, maxLoan: 7500000, bachelorCap: null, minSalary: 25000 },
-    { tier: 'B', minLoan: 100000, maxLoan: 7500000, bachelorCap: null, minSalary: 25000 },
-    { tier: 'C', minLoan: 100000, maxLoan: 7500000, bachelorCap: null, minSalary: 25000 },
-    { tier: 'D', minLoan: 100000, maxLoan: 7500000, bachelorCap: null, minSalary: 25000 },
-    { tier: 'Govt', minLoan: 100000, maxLoan: 7500000, bachelorCap: null, minSalary: 25000 }
-  ],
-  tenureRules: [
-    { category: 'Super A', minMonths: 12, maxMonths: 84, description: 'Up to 7 Years (84 Months)' },
-    { category: 'A', minMonths: 12, maxMonths: 84, description: 'Up to 7 Years (84 Months)' },
-    { category: 'B', minMonths: 12, maxMonths: 84, description: 'Up to 7 Years (84 Months)' },
-    { category: 'C', minMonths: 12, maxMonths: 72, description: 'Up to 6 Years (72 Months)' },
-    { category: 'D', minMonths: 12, maxMonths: 60, description: 'Up to 5 Years (60 Months)' },
-    { category: 'Govt', minMonths: 12, maxMonths: 84, description: 'Up to 7 Years (84 Months)' }
-  ],
-  foirMultiplier: [
-    { category: 'Super A', slab1Foir: 50, slab2Foir: 60, maxFoir: 70, multiplier: 27, ccObligation: 5 },
-    { category: 'A', slab1Foir: 50, slab2Foir: 60, maxFoir: 70, multiplier: 27, ccObligation: 5 },
-    { category: 'B', slab1Foir: 50, slab2Foir: 55, maxFoir: 65, multiplier: 25, ccObligation: 5 },
-    { category: 'C', slab1Foir: 40, slab2Foir: 45, maxFoir: 50, multiplier: 20, ccObligation: 5 },
-    { category: 'D', slab1Foir: 40, slab2Foir: 45, maxFoir: 50, multiplier: 20, ccObligation: 5 },
-    { category: 'Govt', slab1Foir: 50, slab2Foir: 60, maxFoir: 70, multiplier: 27, ccObligation: 5 }
-  ],
-  demographics: {
-    minAge: 21,
-    maxAge: 60,
-    retirementSalaried: 60,
-    retirementGovt: 60,
-    minSalary: 25000,
-    minExperienceTotal: 12,
-    minExperienceCurrent: 0,
-    minCibilScore: 0,
-    ccObligationPercent: 5,
-    ccBtAllowedCount: 0,
-    allowCcBt: false
-  },
-  companies: INITIAL_COMPANY_DATABASE
-};
-
 const getSafeCatClass = (cat) => {
   if (!cat) return 'standard';
   return String(cat).toLowerCase().replace(/[^a-z0-9]+/g, '-');
 };
 
-const sanitizePolicyData = (raw) => {
-  if (!raw || typeof raw !== 'object') return { ...DEFAULT_UNIFIED_POLICY };
-  return {
-    ...DEFAULT_UNIFIED_POLICY,
-    ...raw,
-    interestRates: Array.isArray(raw.interestRates) && raw.interestRates.length > 0 
-      ? raw.interestRates.map(row => ({
-          ...row,
-          category: String(row.category || row.tier || 'Standard').trim(),
-          tier: String(row.tier || row.category || 'Standard').trim(),
-          roiAbove15L: row.roiAbove15L ?? row.minRoi ?? 9.99,
-          roi10Lto15L: row.roi10Lto15L ?? row.maxRoi ?? 10.35,
-          roiBelow10L: row.roiBelow10L ?? row.defaultRoi ?? 10.75,
-          minRoi: row.minRoi ?? row.roiAbove15L ?? 9.99,
-          maxRoi: row.maxRoi ?? row.roi10Lto15L ?? 10.35,
-          defaultRoi: row.defaultRoi ?? row.roiBelow10L ?? 10.75,
-          minSalary: row.minSalary ?? 25000
-        }))
-      : DEFAULT_UNIFIED_POLICY.interestRates,
-    loanCapping: Array.isArray(raw.loanCapping) && raw.loanCapping.length > 0 
-      ? raw.loanCapping.map(row => ({
-          ...row,
-          tier: String(row.tier || row.category || 'Standard').trim(),
-          category: String(row.category || row.tier || 'Standard').trim(),
-          minLoan: row.minLoan ?? 100000,
-          maxLoan: row.maxLoan ?? 5000000,
-          bachelorCap: row.bachelorCap ?? null
-        }))
-      : DEFAULT_UNIFIED_POLICY.loanCapping,
-    tenureRules: Array.isArray(raw.tenureRules) && raw.tenureRules.length > 0 
-      ? raw.tenureRules.map(row => ({
-          ...row,
-          category: String(row.category || row.tier || 'Standard').trim(),
-          tier: String(row.tier || row.category || 'Standard').trim(),
-          minMonths: row.minMonths ?? 12,
-          maxMonths: row.maxMonths ?? 84,
-          description: row.description || `Up to ${((row.maxMonths ?? 84) / 12).toFixed(1)} Years`
-        }))
-      : DEFAULT_UNIFIED_POLICY.tenureRules,
-    foirMultiplier: Array.isArray(raw.foirMultiplier) && raw.foirMultiplier.length > 0 
-      ? raw.foirMultiplier.map(row => ({
-          ...row,
-          category: String(row.category || row.tier || 'Standard').trim(),
-          tier: String(row.tier || row.category || 'Standard').trim(),
-          slab1Foir: row.slab1Foir ?? (row.maxFoir ? Math.max(40, row.maxFoir - 20) : 55),
-          slab2Foir: row.slab2Foir ?? (row.maxFoir ? Math.max(50, row.maxFoir - 10) : 65),
-          maxFoir: row.maxFoir ?? 75,
-          multiplierBelow75k: row.multiplierBelow75k ?? (row.category === 'C' ? 21 : 20),
-          multiplier75kTo125k: row.multiplier75kTo125k ?? (row.category === 'C' ? 21 : 25),
-          multiplierAbove125k: row.multiplierAbove125k ?? (row.category === 'C' ? 21 : 30),
-          multiplier: row.multiplier ?? 30,
-          ccObligation: row.ccObligation ?? 5
-        }))
-      : DEFAULT_UNIFIED_POLICY.foirMultiplier,
-    demographics: {
-      ...DEFAULT_DEMOGRAPHIC_RULES,
-      ...(raw.demographics || {})
-    },
-    etcCustomerSlabs: Array.isArray(raw.etcCustomerSlabs) && raw.etcCustomerSlabs.length > 0
-      ? raw.etcCustomerSlabs
-      : (raw.etcCustomerSlabs || [
-          { nmiSlab: 'INR 20K - <50K', minIncome: 20000, maxIncome: 49999, foirP1: 60, multP1: 18, capP1: 5.0, foirP0: 50, multP0: 11, capP0: 5.0 },
-          { nmiSlab: 'INR 50K - <75K', minIncome: 50000, maxIncome: 74999, foirP1: 65, multP1: 20, capP1: 15.0, foirP0: 60, multP0: 15, capP0: 7.5 },
-          { nmiSlab: 'INR 75K - <100K', minIncome: 75000, maxIncome: 99999, foirP1: 70, multP1: 22, capP1: 15.0, foirP0: 65, multP0: 18, capP0: 10.0 },
-          { nmiSlab: '>= INR 100K', minIncome: 100000, maxIncome: Infinity, foirP1: 75, multP1: 24, capP1: 15.0, foirP0: 70, multP0: 20, capP0: 10.0 }
-        ]),
-    salaryFoirSlabs: Array.isArray(raw.salaryFoirSlabs) && raw.salaryFoirSlabs.length > 0
-      ? raw.salaryFoirSlabs
-      : (raw.salaryFoirSlabs || [
-          { salarySlab: '15K - 20K', minSalary: 15000, maxSalary: 20000, baseFoir: 40, aaBonusFoir: 5, maxFoir: 45, ccObligation: 5 },
-          { salarySlab: '20K - 30K', minSalary: 20001, maxSalary: 30000, baseFoir: 50, aaBonusFoir: 5, maxFoir: 55, ccObligation: 5 },
-          { salarySlab: '30K - 40K', minSalary: 30001, maxSalary: 40000, baseFoir: 60, aaBonusFoir: 5, maxFoir: 65, ccObligation: 5 },
-          { salarySlab: '> 40K', minSalary: 40001, maxSalary: Infinity, baseFoir: 65, aaBonusFoir: 5, maxFoir: 70, ccObligation: 5 }
-        ]),
-    salaryMultiplierSlabs: Array.isArray(raw.salaryMultiplierSlabs) && raw.salaryMultiplierSlabs.length > 0
-      ? raw.salaryMultiplierSlabs
-      : (raw.salaryMultiplierSlabs || [
-          { label: '< 50K (30K - <50K)', minSalary: 30000, maxSalary: 49999, foir: 70, multiplier: 24, ccObligation: 5 },
-          { label: '50K TO 75K', minSalary: 50000, maxSalary: 74999, foir: 70, multiplier: 26, ccObligation: 5 },
-          { label: '75K TO 1 LAC', minSalary: 75000, maxSalary: 99999, foir: 65, multiplier: 28, ccObligation: 5 },
-          { label: '1 LAC ABOVE', minSalary: 100000, maxSalary: Infinity, foir: 60, multiplier: 30, ccObligation: 5 }
-        ]),
-    companies: Array.isArray(raw.companies) && raw.companies.length > 0 
-      ? raw.companies 
-      : DEFAULT_UNIFIED_POLICY.companies,
-    // Finnable Specific Editable Policy Objects
-    finnableOverview: raw.finnableOverview || {
-      minLoanAmount: 50000, maxLoanAmount: 1500000, minRoi: 22.0, maxRoi: 36.0,
-      minPf: 2.0, maxPf: 6.0, minTenureMonths: 12, maxTenureMonths: 60, minAge: 21,
-      maxAgeLogin: 55, maxAgeMaturity: 60, ccObligationPercent: 5, goldLoanObligationPercent: 5,
-      kccObligationPercent: 5, minSalaryTier1: 20000, minSalaryTier2: 15000, minWorkExperienceMonths: 6
-    },
-    finnableRiskMatrix: raw.finnableRiskMatrix || {
-      cibil700Plus: { minLoanAmount: 50000, maxLoanAmount: 1500000, minTenureMonths: 6, maxTenureMonths: 60, minAge: 21, maxAgeLogin: 55, maxAgeMaturity: 60, minSalaryTier1: 20000, minSalaryTier2: 15000, form16Threshold: 500000 },
-      ntcMinusOne: { finnableScoreMin: 600, minLoanAmount: 50000, maxLoanAmount: 400000, minTenureMonths: 6, maxTenureMonths: 36, minAge: 21, maxAgeLogin: 55, maxAgeMaturity: 60, minSalaryTier1: 20000, minSalaryTier2: 15000, form16Threshold: 500000 }
-    },
-    finnableTenureMatrix: raw.finnableTenureMatrix || [
-      { segment: 'CIBIL Score 700+', minTenure: 6, maxTenure: 60, notes: 'Standard maximum tenure window' },
-      { segment: 'NTC (-1 or below 700)', minTenure: 6, maxTenure: 36, notes: 'Capped to 36 Months for new-to-credit' }
-    ],
-    finnableEmploymentRules: raw.finnableEmploymentRules || [
-      { companyType: 'Pvt Ltd / Public Ltd / LLP', pfStatus: 'With PF', salaryRequirement: '3 salary credits from 2 different companies allowed (PF must be validated for both companies)', restrictions: 'No Zone restriction' },
-      { companyType: 'Pvt Ltd / Public Ltd / LLP', pfStatus: 'Without PF', salaryRequirement: '3 salary credits from the same company mandatory', restrictions: 'No Zone restriction' },
-      { companyType: 'Sole Proprietorship / Partnership / HUF', pfStatus: 'With PF', salaryRequirement: '3 salary credits from the same company mandatory', restrictions: 'Sole Proprietorship allowed in West and South zones only' },
-      { companyType: 'Sole Proprietorship / Partnership', pfStatus: 'Without PF', salaryRequirement: '6 salary credits from the same company mandatory', restrictions: 'Sole Proprietorship allowed in West and South zones only' },
-      { companyType: 'Schools, Colleges, Hospital, NGO', pfStatus: 'With PF', salaryRequirement: 'Standard 3 salary credits', restrictions: 'Allowed with PF deduction' }
-    ],
-    finnableNegativeProfiles: raw.finnableNegativeProfiles || [
-      'Army', 'Bar Manager', 'Bishop', 'Border Security Force', 'Court Assistant', 'CRPF', 
-      'Delivery Boy', 'Delivery Executive', 'Delivery Partner', 'Diamond Cutter', 'Fitness Coach', 
-      'Fitness Manager', 'Fitness Trainee', 'Freelancer', 'Granthi', 'Gurudwara Manager', 'Gym Owner', 
-      'Gym Trainer', 'Helper', 'Imam', 'Indian Navy', 'Jeweler', 'Jewelry Consultant', 'Labor', 
-      'Lawyer', 'Lineman', 'Majdoor', 'Media', 'Missionary', 'Mufti', 'OWN BUSINESS', 'OWNER', 
-      'Pandit', 'Pastor', 'Police', 'Political Parties', 'Porter', 'Priest', 'PROPRIETOR', 
-      'Purohit', 'Self Employed', 'Trackman', 'Security Guard', 'Safai KaramChari', 'PEON & other 4th grade designations'
-    ],
-    finnableTier1Cities: raw.finnableTier1Cities || [
-      'Delhi/NCR: Delhi, Delhi NCR, East Delhi, Gautam Buddh Nagar, Gurugram, New Delhi, Noida',
-      'Mumbai Region: Dombivli, Kalyan, Karjat, Mira Bhayandar, Mumbai, Navi Mumbai, Panvel',
-      'South/Others: Bangalore, Bangalore Rural, Bengaluru, Chennai, Hyderabad, Secunderabad'
-    ],
-    finnableNegativeIndustries: raw.finnableNegativeIndustries || [
-      'Bars, Event management company, SPA & Saloon (except listed ones), Media Industry (except Digital marketing)'
-    ],
-    // ABFL Specific Editable Policy Objects
-    abflTenureRules: raw.abflTenureRules || [
-      { categorisation: 'EMERGING / ELITE', tenureRange: '<= 60 Months', eligibilityFormula: 'Actual Tenure minus 12 Months', minTenure: 12, maxTenureTL: 84, maxTenureOD: 96 },
-      { categorisation: 'ELITE', tenureRange: '61 - 72 Months', eligibilityFormula: 'Policy eligibility rules apply', minTenure: 12, maxTenureTL: 84, maxTenureOD: 96 },
-      { categorisation: 'ELITE', tenureRange: '73 - 84 Months', eligibilityFormula: '84 Months applied is eligible for 72 Months', minTenure: 12, maxTenureTL: 84, maxTenureOD: 96 }
-    ],
-    abflDemographics: raw.abflDemographics || {
-      minAge: 21, maxAge: 60, retirementAge: 60, minSalaryTier1: 40000, minSalaryTier2: 35000,
-      minSalaryTier3: 25000, minSalaryTier4: 20000, minWorkExperienceMonths: 12, ccObligationPercent: 5,
-      ccBtAllowedCount: 5, maxCcBtSalaryMultiplier: 6, minLoanAmount: 100000
-    },
-    enhancedMaxLoanRule: raw.enhancedMaxLoanRule || {
-      maxAmount: 6500000, minIncome: 250000, minCibil: 755
-    },
-    // SMFG Specific Editable FOIR & Multipliers Slabs
-    salaryBandsFoirAndMultiplier: Array.isArray(raw.salaryBandsFoirAndMultiplier) && raw.salaryBandsFoirAndMultiplier.length > 0
-      ? raw.salaryBandsFoirAndMultiplier
-      : BANK_EXCEL_POLICIES['smfg']?.salaryBandsFoirAndMultiplier,
-    // IDFC Specific Editable Tables 1 to 6
-    idfcFoirMatrix: Array.isArray(raw.idfcFoirMatrix) && raw.idfcFoirMatrix.length > 0 ? raw.idfcFoirMatrix : BANK_EXCEL_POLICIES['idfc']?.idfcFoirMatrix,
-    idfcMultiplierMatrix: Array.isArray(raw.idfcMultiplierMatrix) && raw.idfcMultiplierMatrix.length > 0 ? raw.idfcMultiplierMatrix : BANK_EXCEL_POLICIES['idfc']?.idfcMultiplierMatrix,
-    idfcBaseRoiMatrix: Array.isArray(raw.idfcBaseRoiMatrix) && raw.idfcBaseRoiMatrix.length > 0 ? raw.idfcBaseRoiMatrix : BANK_EXCEL_POLICIES['idfc']?.idfcBaseRoiMatrix,
-    idfcNonBtCatCdRoiMatrix: Array.isArray(raw.idfcNonBtCatCdRoiMatrix) && raw.idfcNonBtCatCdRoiMatrix.length > 0 ? raw.idfcNonBtCatCdRoiMatrix : BANK_EXCEL_POLICIES['idfc']?.idfcNonBtCatCdRoiMatrix,
-    idfcNonBtCatAceRoiMatrix: Array.isArray(raw.idfcNonBtCatAceRoiMatrix) && raw.idfcNonBtCatAceRoiMatrix.length > 0 ? raw.idfcNonBtCatAceRoiMatrix : BANK_EXCEL_POLICIES['idfc']?.idfcNonBtCatAceRoiMatrix,
-    idfcBtMinRoiMatrix: Array.isArray(raw.idfcBtMinRoiMatrix) && raw.idfcBtMinRoiMatrix.length > 0 ? raw.idfcBtMinRoiMatrix : BANK_EXCEL_POLICIES['idfc']?.idfcBtMinRoiMatrix
-  };
-};
+
+/** Editable ROI grid: rows = CIBIL bands, columns = loan-amount slabs. Used by ICICI. */
+const RoiGridEditor = ({ title, note, rows, columns, onChange, minSalary, onMinSalary, labelKey = 'scoreBand', labelHeader = 'CIBIL' }) => (
+  <div style={{ background: 'rgba(15, 23, 42, 0.75)', border: '1px solid rgba(56, 189, 248, 0.25)', borderRadius: '8px', padding: '14px 16px', marginTop: '14px' }}>
+    <div style={{ fontWeight: 700, color: '#38bdf8', fontSize: '0.9rem', marginBottom: '4px' }}>{title}</div>
+    {onMinSalary && (
+      <div style={{ fontSize: '0.84rem', color: '#e2e8f0', margin: '4px 0 8px' }}>
+        This table applies when net salary ≥ ₹<input type="number" step="1000" value={minSalary ?? ''} onChange={(e) => onMinSalary(e.target.value === '' ? null : Number(e.target.value))}
+          style={{ width: '90px', background: 'rgba(15, 23, 42, 0.85)', border: '1px solid rgba(56, 189, 248, 0.4)', borderRadius: '4px', color: '#38bdf8', padding: '3px 6px', fontWeight: 700, textAlign: 'center' }} />
+        <span style={{ color: '#94a3b8' }}> (ROI condition — minimum salary for eligibility is separate)</span>
+      </div>
+    )}
+    {note && <div style={{ fontSize: '0.8rem', color: '#94a3b8', marginBottom: '8px' }}>{note}</div>}
+    <div style={{ overflowX: 'auto' }}>
+      <table style={{ width: '100%', fontSize: '0.84rem', borderCollapse: 'collapse', textAlign: 'center' }}>
+        <thead>
+          <tr style={{ borderBottom: '1px solid rgba(148, 163, 184, 0.2)', color: '#94a3b8' }}>
+            <th style={{ padding: '6px 10px', textAlign: 'left' }}>{labelHeader}</th>
+            {columns.map(c => <th key={c.key} style={{ padding: '6px 10px' }}>{c.label}</th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {(rows || []).map((row, rIdx) => (
+            <tr key={rIdx} style={{ borderBottom: '1px solid rgba(148, 163, 184, 0.1)' }}>
+              <td style={{ padding: '6px 10px', textAlign: 'left', fontWeight: 700, color: '#fbbf24' }}>{row[labelKey]}</td>
+              {columns.map(c => (
+                <td key={c.key} style={{ padding: '6px 10px' }}>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
+                    <input
+                      type="number"
+                      step="0.01"
+                      style={{ width: '70px', background: 'rgba(15, 23, 42, 0.85)', border: '1px solid rgba(56, 189, 248, 0.35)', borderRadius: '4px', color: '#38bdf8', padding: '4px 6px', fontSize: '0.84rem', textAlign: 'center', fontWeight: 700 }}
+                      value={row[c.key] ?? ''}
+                      onChange={(e) => {
+                        const updated = JSON.parse(JSON.stringify(rows));
+                        updated[rIdx][c.key] = e.target.value === '' ? null : Number(e.target.value);
+                        onChange(updated);
+                      }}
+                    />
+                    <span style={{ color: '#94a3b8' }}>%</span>
+                  </div>
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  </div>
+);
 
 const UnifiedBankPolicyManager = () => {
   // Location Selection State
@@ -637,6 +329,19 @@ const UnifiedBankPolicyManager = () => {
     }
   };
 
+  // Load saved policies + on/off status from Firestore once
+  const [policiesReady, setPoliciesReady] = useState(false);
+  useEffect(() => {
+    loadBankPolicies(true).then(() => {
+      setBanks(prev => prev.map(b => ({ ...b, enabled: isLenderEnabled(b.id) })));
+      setPoliciesReady(true);
+    });
+  }, []);
+  useEffect(() => {
+    if (activeConfigBank) handleOpenConfig(activeConfigBank, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [policiesReady, selectedState, selectedCity]);
+
   // 1. Suspend / Activate Bank Policy
   const handleToggleSuspendBank = (bank) => {
     const newStatus = !bank.enabled;
@@ -644,15 +349,25 @@ const UnifiedBankPolicyManager = () => {
     if (window.confirm(`Are you sure you want to ${action} ${bank.name}?\n\n${newStatus ? 'Customers will now see pre-approved offers from this bank.' : 'This will temporarily stop this bank from being shown in customer loan calculations.'}`)) {
       const updated = banks.map(b => b.id === bank.id ? { ...b, enabled: newStatus } : b);
       persistBanks(updated);
+      setLenderEnabled(bank.id, newStatus).catch(err => alert('Could not update ' + bank.name + ' for customers: ' + err.message));
     }
   };
 
   // 2. Delete Bank Policy
-  const handleDeleteBank = (bank) => {
-    if (window.confirm(`⚠️ PERMANENT DELETE WARNING\n\nAre you sure you want to delete policy configuration for ${bank.name} in ${selectedCity}, ${selectedState}?\n\nThis will reset or remove custom parameters for this institution.`)) {
-      const updated = banks.map(b => b.id === bank.id ? { ...b, enabled: false, minRate: 12.0, maxLoan: 2500000 } : b);
-      persistBanks(updated);
-      alert(`Policy record for ${bank.name} has been reset / purged successfully.`);
+  // Owner 2026-11-26: Delete = reset this bank's saved policy for the selected location back to its Excel defaults.
+  // It does not suspend the bank (Suspend does that) and does not touch other locations.
+  const handleDeleteBank = async (bank) => {
+    const isNational = (!selectedCity || /all cities/i.test(selectedCity)) && (!selectedState || /all india/i.test(selectedState));
+    const where = isNational ? 'All India' : `${selectedCity}, ${selectedState}`;
+    if (!window.confirm(`Reset ${bank.name} policy for ${where} to the Excel defaults?\n\nThe policy saved from this dashboard for ${where} will be removed and customers will get the bank's built-in (Excel) policy again. Active / Suspended status does not change.`)) return;
+    try {
+      await resetBankPolicy(bank.id, { state: selectedState, city: selectedCity });
+      if (activeConfigBank?.id === bank.id) {
+        setPolicyData(sanitizePolicyData(getSavedOrDefaultPolicy(bank.id, { state: selectedState, city: selectedCity })));
+      }
+      alert(`${bank.name} policy for ${where} has been reset to the Excel defaults.`);
+    } catch (err) {
+      alert('Could not reset ' + bank.name + ': ' + err.message);
     }
   };
 
@@ -670,147 +385,8 @@ const UnifiedBankPolicyManager = () => {
       );
     }
 
-    // Load any existing custom config from localStorage or cloud-synced service
-    const locationKey = `${selectedState}-${selectedCity}`;
-    const stored = localStorage.getItem(`policy_config_${bank.id}_${locationKey}`) || localStorage.getItem(`policy_config_${bank.id}`);
-
-    // Direct Master Policy from Excel for ALL institutions (registered in bankPolicyRegistry.js)
-    const masterBase = getExcelPolicyForBank(bank.id, bank.name);
-    if (masterBase) {
-      let merged = { ...masterBase };
-      if (stored) {
-        try {
-          const parsed = JSON.parse(stored);
-          const isIciciBank = bank.id === 'icici' || bank.name?.toLowerCase().includes('icici');
-          const hasMatchingCategories = isIciciBank
-            ? Array.isArray(parsed.interestRates) && parsed.interestRates.some(r => r.category === 'Super Prime' || r.category === 'Army Profile')
-            : true;
-          const isLntBank = bank.id === 'lnt' || bank.name?.toLowerCase().includes('lnt') || bank.name?.toLowerCase().includes('l&t');
-          const isFreshLnt = isLntBank && Array.isArray(parsed.interestRates) && parsed.interestRates.some(r => r.specialRate === 10.99);
-          const isPiramalBank = bank.id === 'piramal' || bank.name?.toLowerCase().includes('piramal');
-          const isFreshPiramal = isPiramalBank && Array.isArray(parsed.interestRates) && parsed.interestRates.some(r => r.minRoi === 11.99 && r.maxRoi === 28.00);
-          const isSmfgBank = bank.id === 'smfg' || bank.name?.toLowerCase().includes('smfg');
-          const isFreshSmfg = isSmfgBank && 
-            Array.isArray(parsed.loanCapping) && 
-            parsed.loanCapping.some(r => r.maxLoan === 3000000) &&
-            Array.isArray(parsed.interestRates) && 
-            parsed.interestRates.some(r => r.roi25kTo30k !== undefined || r.roiBelow25k !== undefined) &&
-            parsed.demographics?.retirementSalaried === 65 &&
-            parsed.demographics?.minExperienceCurrent === 24;
-          const isCholaBank = bank.id === 'cholamandalam' || bank.id === 'chola' || bank.name?.toLowerCase().includes('chola');
-          const isFreshChola = isCholaBank &&
-            Array.isArray(parsed.loanCapping) &&
-            parsed.loanCapping.some(r => (r.tier === 'Super A' || r.category === 'Super A') && r.maxLoan === 3000000) &&
-            parsed.demographics?.coAppAgeLimit === 23 &&
-            parsed.demographics?.minSalaryBankNbfc === 30000;
-
-          const isKotakBank = bank.id === 'kotak' || bank.name?.toLowerCase().includes('kotak');
-          const isFreshKotak = isKotakBank &&
-            Array.isArray(parsed.loanCapping) &&
-            parsed.loanCapping.some(r => (r.tier === 'Super A' || r.category === 'Super A') && r.maxLoan === 10000000) &&
-            Array.isArray(parsed.loanCapping) &&
-            parsed.loanCapping.some(r => (r.tier === 'B' || r.category === 'B') && r.maxLoan === 10000000) &&
-            parsed.demographics?.allowCcBt === false;
-
-          const isBandhanBank = bank.id === 'bandhan' || bank.name?.toLowerCase().includes('bandhan');
-          const isFreshBandhan = isBandhanBank &&
-            parsed.demographics?.minSalaryCatD === 40000 &&
-            parsed.demographics?.ccObligationPercent === 3 &&
-            Array.isArray(parsed.interestRates) &&
-            parsed.interestRates.some(r => r.roiAbove50k_750 !== undefined);
-
-          const isBajajBank = bank.id === 'bajaj' || bank.name?.toLowerCase().includes('bajaj');
-          const isFreshBajaj = isBajajBank &&
-            parsed.demographics?.minAge === 23 &&
-            parsed.demographics?.minSalary === 27000 &&
-            Array.isArray(parsed.foirMultiplier) &&
-            parsed.foirMultiplier.some(r => r.multBelow50k !== undefined);
-
-          const isAuBank = bank.id === 'au-bank' || bank.id === 'au' || bank.name?.toLowerCase().includes('au ');
-          const isFreshAu = isAuBank &&
-            parsed.demographics?.minAge === 21 &&
-            parsed.demographics?.maxAge === 57 &&
-            parsed.demographics?.minSalary === 20000 &&
-            Array.isArray(parsed.roiMatrixDetailed) &&
-            parsed.roiMatrixDetailed.length === 18;
-
-          const isTataBank = bank.id === 'tata' || bank.name?.toLowerCase().includes('tata');
-          const isFreshTata = isTataBank &&
-            parsed.demographics?.maxAgeGovt === 60 &&
-            parsed.demographics?.maxAgePvt === 58 &&
-            parsed.demographics?.minLoanAmount === 75000;
-
-          const isAxisFinBank = bank.id === 'axis-fin' || bank.id === 'axis' || bank.id === 'axis_fin' || (bank.name?.toLowerCase().includes('axis') && bank.name?.toLowerCase().includes('fin'));
-          const isFreshAxisFin = isAxisFinBank &&
-            parsed.demographics?.minTotalExperienceMonths === 6 &&
-            parsed.demographics?.minLoanAmount === 100000;
-
-          const isPoonawalaBank = bank.id === 'poonawala' || bank.name?.toLowerCase().includes('poonawala') || bank.name?.toLowerCase().includes('poonawalla');
-          const isFreshPoonawala = isPoonawalaBank &&
-            parsed.isFoirOnly === true &&
-            parsed.demographics?.minTotalExperienceMonths === 24 &&
-            parsed.demographics?.minLoanAmount === 100000;
-
-          const isAbflBank = bank.id === 'abfl' || bank.name?.toLowerCase().includes('abfl') || bank.name?.toLowerCase().includes('aditya');
-          const isFreshAbfl = isAbflBank &&
-            parsed.demographics?.minLoanAmount === 100000 &&
-            parsed.demographics?.minSalaryTier1 === 40000 &&
-            parsed.demographics?.maxTenureMonths === 84;
-
-          const isFinnableBank = bank.id === 'finnable' || bank.name?.toLowerCase().includes('finnable');
-          const isFreshFinnable = isFinnableBank &&
-            parsed.demographics?.minLoanAmount === 50000 &&
-            parsed.demographics?.minSalaryTier1 === 20000 &&
-            parsed.demographics?.maxTenureMonths === 60;
-
-          const isValidRates = Array.isArray(parsed.interestRates) && parsed.interestRates.length > 0 && parsed.interestRates.every(r => r && typeof r === 'object');
-          const isValidCapping = !parsed.loanCapping || (Array.isArray(parsed.loanCapping) && parsed.loanCapping.every(r => r && typeof r === 'object'));
-
-          if (hasMatchingCategories && (!isLntBank || isFreshLnt) && (!isPiramalBank || isFreshPiramal) && (!isSmfgBank || isFreshSmfg) && (!isCholaBank || isFreshChola) && (!isKotakBank || isFreshKotak) && (!isBandhanBank || isFreshBandhan) && (!isBajajBank || isFreshBajaj) && (!isAuBank || isFreshAu) && (!isTataBank || isFreshTata) && (!isAxisFinBank || isFreshAxisFin) && (!isPoonawalaBank || isFreshPoonawala) && (!isAbflBank || isFreshAbfl) && (!isFinnableBank || isFreshFinnable) && isValidRates && isValidCapping) {
-            merged = { ...merged, ...parsed };
-          } else {
-            // Stale cache contains old categories or corrupted data - purge it so user sees pure Bank Policy Excel
-            try {
-              localStorage.removeItem(`policy_config_${bank.id}_${locationKey}`);
-              localStorage.removeItem(`policy_config_${bank.id}`);
-            } catch (err) {}
-          }
-        } catch (e) {
-          try {
-            localStorage.removeItem(`policy_config_${bank.id}_${locationKey}`);
-            localStorage.removeItem(`policy_config_${bank.id}`);
-          } catch (err) {}
-        }
-      }
-      setPolicyData(sanitizePolicyData(merged));
-      return;
-    }
-
-    if (stored) {
-      try {
-        const parsed = JSON.parse(stored);
-        setPolicyData(sanitizePolicyData(parsed));
-        return;
-      } catch (e) {
-        console.error('Error parsing stored policy:', e);
-      }
-    }
-
-    // Cloud Firestore Fallback: check bankConfigService (synced from Firestore)
-    const cloudPolicy = getBankConfig(bank.name, 'unifiedPolicy', locationKey) || getBankConfig(bank.name, 'unifiedPolicy');
-    if (cloudPolicy) {
-      setPolicyData(sanitizePolicyData(cloudPolicy));
-    } else {
-      setPolicyData(sanitizePolicyData({
-        interestRates: [
-          { category: 'Super A', roiAbove15L: bank.minRate || 10.25, roi10Lto15L: (bank.minRate || 10.25) + 0.25, roiBelow10L: (bank.minRate || 10.25) + 0.50, minRoi: bank.minRate || 10.25, maxRoi: (bank.minRate || 10.25) + 0.25, defaultRoi: (bank.minRate || 10.25) + 0.50, minSalary: 100000 },
-          { category: 'A', roiAbove15L: bank.minRate || 10.50, roi10Lto15L: (bank.minRate || 10.50) + 0.25, roiBelow10L: (bank.minRate || 10.50) + 0.75, minRoi: bank.minRate || 10.50, maxRoi: (bank.minRate || 10.50) + 0.25, defaultRoi: (bank.minRate || 10.50) + 0.75, minSalary: 50000 },
-          { category: 'B', roiAbove15L: (bank.minRate || 10.50) + 0.5, roi10Lto15L: (bank.minRate || 10.50) + 0.75, roiBelow10L: (bank.minRate || 10.50) + 1.25, minRoi: (bank.minRate || 10.50) + 0.5, maxRoi: (bank.minRate || 10.50) + 0.75, defaultRoi: (bank.minRate || 10.50) + 1.25, minSalary: 35000 },
-          { category: 'C', roiAbove15L: (bank.minRate || 10.50) + 1.0, roi10Lto15L: (bank.minRate || 10.50) + 1.5, roiBelow10L: (bank.minRate || 10.50) + 2.0, minRoi: (bank.minRate || 10.50) + 1.0, maxRoi: (bank.minRate || 10.50) + 1.5, defaultRoi: (bank.minRate || 10.50) + 2.0, minSalary: 25000 },
-          { category: 'Govt', roiAbove15L: bank.minRate || 10.25, roi10Lto15L: (bank.minRate || 10.25) + 0.25, roiBelow10L: (bank.minRate || 10.25) + 0.50, minRoi: bank.minRate || 10.25, maxRoi: (bank.minRate || 10.25) + 0.25, defaultRoi: (bank.minRate || 10.25) + 0.50, minSalary: 20000 }
-        ]
-      }));
-    }
+    // Same policy the customer site uses: saved for this location → All India → built-in policy file
+    setPolicyData(sanitizePolicyData(getSavedOrDefaultPolicy(bank.id, { state: selectedState, city: selectedCity })));
   };
 
   // Save All Policy Changes
@@ -818,11 +394,9 @@ const UnifiedBankPolicyManager = () => {
     if (!activeConfigBank) return;
     const locationKey = `${selectedState}-${selectedCity}`;
     try {
-      localStorage.setItem(`policy_config_${activeConfigBank.id}_${locationKey}`, JSON.stringify(policyData));
-      localStorage.setItem(`policy_config_${activeConfigBank.id}`, JSON.stringify(policyData));
-      
-      // Also update bankConfigService (which automatically writes to Firebase Firestore)
-      saveBankConfig(activeConfigBank.name, 'unifiedPolicy', policyData, locationKey);
+      // Publish to Firebase Firestore — the customer site reads this exact policy
+      saveBankPolicy(activeConfigBank.id, policyData, { state: selectedState, city: selectedCity })
+        .catch(err => alert('Failed to save policy changes to the cloud: ' + err.message));
 
       // Update quick highlights on the bank card
       const updatedBanks = banks.map(b => {
@@ -1124,14 +698,12 @@ const UnifiedBankPolicyManager = () => {
             (policyData.loanCapping && policyData.loanCapping[policyData.loanCapping.length - 1]) || {
               minLoan: 100000,
               maxLoan: Math.max(1000000, 7500000 - idx * 1250000),
-              bachelorCap: Math.max(1000000, 3000000 - idx * 500000),
               minSalary: Math.max(20000, 100000 - idx * 20000)
             };
           return {
             tier: catName,
             minLoan: baseline.minLoan,
             maxLoan: baseline.maxLoan,
-            bachelorCap: baseline.bachelorCap,
             minSalary: baseline.minSalary
           };
         });
@@ -1185,8 +757,7 @@ const UnifiedBankPolicyManager = () => {
 
         const locationKey = `${selectedState}-${selectedCity}`;
         try {
-          localStorage.setItem(`policy_config_${activeConfigBank.id}_${locationKey}`, JSON.stringify(transformedPolicy));
-          saveBankConfig(activeConfigBank.name, 'unifiedPolicy', transformedPolicy, locationKey);
+          saveBankPolicy(activeConfigBank.id, transformedPolicy, { state: selectedState, city: selectedCity });
         } catch (storageErr) {
           console.warn('Local policy cache warning:', storageErr);
         }
@@ -1283,7 +854,7 @@ const UnifiedBankPolicyManager = () => {
       setLookupResult({
         companyName: match.companyName || match.name,
         category: rawCategory,
-        displayCategory: formatCategoryDisplay(rawCategory),
+        displayCategory: formatCategoryDisplay(rawCategory, activeConfigBank?.id),
         isListed: true,
         isPartial: (match.companyName || match.name).toUpperCase() !== normalizedTarget,
         bankName: activeConfigBank.name
@@ -1509,7 +1080,7 @@ const UnifiedBankPolicyManager = () => {
                     <button 
                       className="btn-card-action btn-delete"
                       onClick={() => handleDeleteBank(bank)}
-                      title="Reset or Delete Bank Policy"
+                      title="Reset this bank policy to the Excel defaults"
                     >
                       <Trash2 size={15} />
                       <span>Delete</span>
@@ -2131,7 +1702,7 @@ const UnifiedBankPolicyManager = () => {
 
             const rawRates = policyData?.interestRates || [];
             // Banks that don't have Cat D in ROI: HDFC, IndusInd, Axis, Tata
-            const displayRates = (isHdfc || isIndusind || isAxis || isTata)
+            const displayRates = (isHdfc || isIndusind || isTata)
               ? rawRates.filter(r => r.category !== 'D')
               : rawRates;
 
@@ -2154,7 +1725,7 @@ const UnifiedBankPolicyManager = () => {
               <div className="tabular-policy-card">
                 <div className="table-card-header">
                   <div>
-                    <h3>Interest Rate Structures & Slabs (By Loan Amount)</h3>
+                    <h3>{isBandhan ? 'Metro Cities — Interest Rates (by Category × Net Income × QC / CIBIL Score)' : 'Interest Rate Structures & Slabs (By Loan Amount)'}</h3>
                     {isKotak && (
                       <p>Kotak Master Policy Slabs (Sheet: KOTAK): <strong>≥ ₹15 Lakh</strong> (9.95%), <strong>₹10L – ₹15L</strong> (10.50%), and <strong>&lt; ₹10 Lakh</strong> (10.99% / Cat C 12.00% / Cat D 13.00%).</p>
                     )}
@@ -2165,7 +1736,7 @@ const UnifiedBankPolicyManager = () => {
                       <p>Bajaj Finance Master Policy Slabs: <strong>≥ ₹10 Lakh</strong> (10.00% Cat A/B), <strong>₹1L – ₹12L Sal Lite</strong> (16.00%), and <strong>Default ROI</strong> (14.00%).</p>
                     )}
                     {isBandhan && (
-                      <p>Bandhan Bank Master Policy (Sheet: BANDHAN BANK - Section 5): Slabs structured by <strong>Net Monthly Income (&gt; ₹50k, ₹25k – ₹50k, &lt; ₹25k)</strong> and <strong>QC / CIBIL Score (&gt; 750, 700–749, 650–699)</strong>. Rates span <strong>12.15% to 16.90% p.a.</strong> across categories.</p>
+                      <p>Bandhan Bank Master Policy (Sheet: BANDHAN BANK - Section 5): table below = <strong>Metro</strong> rates; <strong>Non Metro</strong> table and Metro city list are further down. Slabs structured by <strong>Net Monthly Income (&gt; ₹50k, ₹25k – ₹50k, &lt; ₹25k)</strong> and <strong>QC / CIBIL Score (&gt; 750, 700–749, 650–699)</strong>. Rates span <strong>12.15% to 16.90% p.a.</strong> across categories.</p>
                     )}
                     {isChola && (
                       <p>Cholamandalam Finance Master Policy Slabs (Excel Sheet: CHOLA): <strong>≥ ₹10L & 75K+ Sal</strong> (13.75%), <strong>≥ ₹7.50L & 50K+ Sal</strong> (14.50%), <strong>≥ ₹5L Loan Cases / Cat B</strong> (14.50% – 15.00%), and <strong>Standard / Cat C & D</strong> (15.00%).</p>
@@ -2174,7 +1745,7 @@ const UnifiedBankPolicyManager = () => {
                       <p>Axis Finance Master Policy Slabs: FOIR and Multiplier depend strictly on Salary Slabs (<strong>&lt;₹50k: 70% FOIR / 24x</strong>, <strong>₹50k–₹75k: 70% FOIR / 26x</strong>, <strong>₹75k–₹100k: 65% FOIR / 28x</strong>, <strong>&ge;₹100k: 60% FOIR / 30x</strong>). Min Salary: <strong>₹30,000</strong>. Base ROI: <strong>13.50% – 16.00%</strong> (CC BT: 18.00%).</p>
                     )}
                     {isLnt && (
-                      <p>L&T Finance Master Policy Slabs: <strong>₹20L – ₹30L</strong> (11.50% – 12.50%), <strong>₹10L – ₹20L</strong> (14.00%), and <strong>&lt; ₹10L</strong> (13.00% – 15.00%). Special Rate: <strong>10.99%</strong> for Super A & A with Owned House, ₹1.75L+ Salary & 775+ CIBIL.</p>
+                      <p>L&T Finance (Excel): ROI by loan amount — <strong>₹1L–₹10L</strong> 13–15% (14%), <strong>₹10L–₹20L</strong> 14%, <strong>₹20L–₹30L</strong> 11.5–12.5% (12%). At the <strong>₹30L maximum</strong> the category rate applies: Super A / A 10.99% (owned house), B / Govt 11.50%, C 13.50%. Cat D in a rented house: max ₹20L.</p>
                     )}
                     {isPiramal && (
                       <p>Piramal Finance Master Policy Slabs (from Excel: BANKS POLICYS.xlsx): <strong>11.99% to 28.00% p.a.</strong> across all categories (Super A, A, B, C, D, Govt) — <strong>AS PER VENTILE SCORE</strong>.</p>
@@ -2183,7 +1754,7 @@ const UnifiedBankPolicyManager = () => {
                       <p>Poonawalla Fincorp Master Policy (from Excel: Sheet POONAWALA): New Rate Grid effective starting 1st Aug 2026 across <strong>Super CAT / CAT A / Govt Ratna</strong> (11.99% – 15.00%), <strong>Govt / Cat B / CAT EDU / Defence</strong> (13.50% – 15.50%), <strong>Cat C</strong> (14.00% – 16.00%), <strong>Cat D</strong> (14.74% – 17.24%), and <strong>Cat E</strong> (16.75% – 19.75%).</p>
                     )}
                     {isIcici && (
-                      <p>ICICI Bank Master Policy (from Excel): <strong>CIBIL 775+ & ₹75k+ Sal (≥₹20L)</strong> (9.99%), <strong>CIBIL 750–774 & ₹75k+ Sal</strong> (10.30%), and <strong>Standard ROI</strong> (12.00% to 9.99% / Open Market: 11.00% to 12.80%). Min Ticket in Rajasthan: <strong>₹6.10 Lakhs</strong>.</p>
+                      <p>ICICI Bank Master Policy (from Excel): <strong>CIBIL 775+ & ₹75k+ Sal (≥₹20L)</strong> (9.99%), <strong>CIBIL 750–774 & ₹75k+ Sal</strong> (10.30%), and <strong>Standard ROI</strong> (12.00% to 9.99% / Open Market: 11.00% to 12.80%). Min Ticket (pan-India): <strong>₹6.10 Lakhs</strong>.</p>
                     )}
                     {isAbfl && (
                       <p>ABFL Master Policy Slabs: <strong>≥ ₹15 Lakh</strong> (11.50% – 13.00%), and <strong>&lt; ₹15 Lakh</strong> (12.50% – 14.00%).</p>
@@ -2195,7 +1766,7 @@ const UnifiedBankPolicyManager = () => {
                       <p>AU Small Finance Bank Master Policy Slabs (Sheet: AU BANK - Section 5): Structured by <strong>CIBIL Score (&ge;750, &lt;750, NTC)</strong>, <strong>Loan Bracket (&gt;₹1.50L, ₹50k–₹1.50L, &lt;₹50k)</strong> and Segment (&ge;₹2L vs &lt;₹2L). Rates span <strong>13.00% to 24.00% p.a.</strong> across Super A, A, B, C, D &amp; Others.</p>
                     )}
                     {isIncred && (
-                      <p>InCred Finance Master Policy (Sheet: INCRED): Loan amount <strong>₹50,000 to ₹15 Lakhs (50k to 15 Lac)</strong> has an ROI range of <strong>13.49% to 33.00% p.a.</strong> across all category tiers.</p>
+                      <p>InCred Finance Master Policy (Sheet: INCRED): Loan amount <strong>₹50,000 to ₹15 Lakhs (50k to 15 Lac)</strong> has an ROI range of <strong>13.49% to 33.00% p.a.</strong>; the rate below is set by net salary. Tenure 24–60 months.</p>
                     )}
                     {isAxisFin && (
                       <p>Axis Finance Master Policy Slabs (Sheet: AXIS FINANCE): Base ROI starts from <strong>13.50% to 16.00% p.a.</strong> (Super A / Govt: 13.50%, Cat A: 14.50%, Cat B: 15.00%, Cat C/D: 16.00%). CC BT / App BT ROI is <strong>18.00% p.a.</strong> Minimum salary required is <strong>₹30,000</strong>.</p>
@@ -2213,7 +1784,7 @@ const UnifiedBankPolicyManager = () => {
                     {/* Table 3: Base ROI Structures & Slabs */}
                     <div style={{ background: 'rgba(15, 23, 42, 0.75)', padding: '16px', borderRadius: '8px', border: '1px solid rgba(139, 21, 56, 0.4)' }}>
                       <div style={{ fontWeight: 700, color: '#f43f5e', fontSize: '0.95rem', marginBottom: '10px' }}>
-                        📊 Table 3: Base ROI Structures &amp; Slabs (Editable)
+                        📊 Table 3: Base ROI — Unlisted companies (not in IDFC list) (Editable)
                       </div>
                       <div style={{ overflowX: 'auto' }}>
                         <table style={{ width: '100%', fontSize: '0.84rem', borderCollapse: 'collapse', textAlign: 'center' }}>
@@ -2258,7 +1829,7 @@ const UnifiedBankPolicyManager = () => {
                     {/* Table 4: NON BT - CAT C AND D ROI Matrix */}
                     <div style={{ background: 'rgba(15, 23, 42, 0.75)', padding: '16px', borderRadius: '8px', border: '1px solid rgba(245, 158, 11, 0.4)' }}>
                       <div style={{ fontWeight: 700, color: '#fbbf24', fontSize: '0.95rem', marginBottom: '10px' }}>
-                        📊 Table 4: NON BT - CAT C AND D ROI Matrix (Editable)
+                        📊 Table 4: Fresh loan (non-BT) — Cat C and D (Editable)
                       </div>
                       <div style={{ overflowX: 'auto' }}>
                         <table style={{ width: '100%', fontSize: '0.84rem', borderCollapse: 'collapse', textAlign: 'center' }}>
@@ -2303,7 +1874,7 @@ const UnifiedBankPolicyManager = () => {
                     {/* Table 5: NON BT - CAT ACE ROI Matrix */}
                     <div style={{ background: 'rgba(15, 23, 42, 0.75)', padding: '16px', borderRadius: '8px', border: '1px solid rgba(56, 189, 248, 0.4)' }}>
                       <div style={{ fontWeight: 700, color: '#38bdf8', fontSize: '0.95rem', marginBottom: '10px' }}>
-                        📊 Table 5: NON BT - CAT ACE ROI Matrix (Editable)
+                        📊 Table 5: Fresh loan (non-BT) — Super A, A, B (Cat ACE) (Editable)
                       </div>
                       <div style={{ overflowX: 'auto' }}>
                         <table style={{ width: '100%', fontSize: '0.84rem', borderCollapse: 'collapse', textAlign: 'center' }}>
@@ -2348,7 +1919,7 @@ const UnifiedBankPolicyManager = () => {
                     {/* Table 6: Minimum ROI BT Cases */}
                     <div style={{ background: 'rgba(15, 23, 42, 0.75)', padding: '16px', borderRadius: '8px', border: '1px solid rgba(52, 211, 153, 0.4)' }}>
                       <div style={{ fontWeight: 700, color: '#34d399', fontSize: '0.95rem', marginBottom: '10px' }}>
-                        📊 Table 6: Minimum ROI BT Cases (Editable)
+                        📊 Table 6: Balance Transfer (BT) cases — all categories (Editable)
                       </div>
                       <div style={{ overflowX: 'auto' }}>
                         <table style={{ width: '100%', fontSize: '0.84rem', borderCollapse: 'collapse', textAlign: 'center' }}>
@@ -2514,77 +2085,18 @@ const UnifiedBankPolicyManager = () => {
                       </div>
                     </div>
 
-                    {/* Table 6: PL Progressive Program ROI Matrix (Editable) */}
-                    <div style={{ background: 'rgba(15, 23, 42, 0.75)', padding: '14px', borderRadius: '8px', border: '1px solid rgba(192, 132, 252, 0.3)' }}>
-                      <div style={{ fontWeight: 700, color: '#c084fc', fontSize: '0.92rem', marginBottom: '8px' }}>
-                        📊 Table 6: PL Progressive Program ROI Matrix (Editable)
-                      </div>
-                      <div style={{ overflowX: 'auto' }}>
-                        <table style={{ width: '100%', fontSize: '0.8rem', borderCollapse: 'collapse', textAlign: 'center' }}>
-                          <thead>
-                            <tr style={{ borderBottom: '1px solid rgba(148, 163, 184, 0.2)', color: '#94a3b8' }}>
-                              <th style={{ padding: '5px', textAlign: 'left' }}>Company Category</th>
-                              <th style={{ padding: '5px' }}>Income Range</th>
-                              <th style={{ padding: '5px', color: '#38bdf8' }}>Tier 1/2 (&lt;=4L)</th>
-                              <th style={{ padding: '5px', color: '#4ade80' }}>Tier 1/2 (&gt;4L)</th>
-                              <th style={{ padding: '5px', color: '#fbbf24' }}>Tier 3/4 (&lt;=4L)</th>
-                              <th style={{ padding: '5px', color: '#f87171' }}>Tier 3/4 (&gt;4L)</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {(policyData?.plProgressiveRoiMatrix || [
-                              { category: 'A & B', incomeBand: '<= 25k', tier1or2Below4L: 18.95, tier1or2Above4L: 17.95, tier3or4Below4L: 19.70, tier3or4Above4L: 18.70 },
-                              { category: 'A & B', incomeBand: '25k - 30k', tier1or2Below4L: 18.45, tier1or2Above4L: 17.45, tier3or4Below4L: 19.20, tier3or4Above4L: 18.20 },
-                              { category: 'A & B', incomeBand: '> 30k', tier1or2Below4L: 17.95, tier1or2Above4L: 16.95, tier3or4Below4L: 18.70, tier3or4Above4L: 17.70 },
-                              { category: 'C & D', incomeBand: '<= 25k', tier1or2Below4L: 19.70, tier1or2Above4L: 18.70, tier3or4Below4L: 20.45, tier3or4Above4L: 19.45 },
-                              { category: 'C & D', incomeBand: '25k - 30k', tier1or2Below4L: 19.20, tier1or2Above4L: 18.20, tier3or4Below4L: 19.95, tier3or4Above4L: 18.95 },
-                              { category: 'C & D', incomeBand: '> 30k', tier1or2Below4L: 18.70, tier1or2Above4L: 17.70, tier3or4Below4L: 19.45, tier3or4Above4L: 18.45 },
-                              { category: 'Others', incomeBand: '<= 25k', tier1or2Below4L: 20.30, tier1or2Above4L: 19.30, tier3or4Below4L: 21.05, tier3or4Above4L: 20.05 },
-                              { category: 'Others', incomeBand: '25k - 30k', tier1or2Below4L: 19.80, tier1or2Above4L: 18.80, tier3or4Below4L: 20.55, tier3or4Above4L: 19.55 },
-                              { category: 'Others', incomeBand: '> 30k', tier1or2Below4L: 19.30, tier1or2Above4L: 18.30, tier3or4Below4L: 20.05, tier3or4Above4L: 19.05 }
-                            ]).map((pRow, pIdx) => (
-                              <tr key={pIdx} style={{ borderBottom: '1px solid rgba(148, 163, 184, 0.1)' }}>
-                                <td style={{ padding: '5px', textAlign: 'left', fontWeight: 600, color: '#f8fafc' }}>{pRow.category}</td>
-                                <td style={{ padding: '5px', color: '#cbd5e1', fontWeight: 600 }}>{pRow.incomeBand}</td>
-                                {['tier1or2Below4L', 'tier1or2Above4L', 'tier3or4Below4L', 'tier3or4Above4L'].map((pKey) => (
-                                  <td key={pKey} style={{ padding: '5px' }}>
-                                    <div className="table-input-cell highlight" style={{ minWidth: '65px' }}>
-                                      <input 
-                                        type="number" step="0.05"
-                                        style={{ width: '50px', textAlign: 'center' }}
-                                        value={pRow[pKey]}
-                                        onChange={(e) => {
-                                          const val = Number(e.target.value);
-                                          const currentList = [...(policyData?.plProgressiveRoiMatrix || BANK_EXCEL_POLICIES['abfl'].plProgressiveRoiMatrix)];
-                                          currentList[pIdx] = { ...currentList[pIdx], [pKey]: val };
-                                          setPolicyData({ ...policyData, plProgressiveRoiMatrix: currentList });
-                                        }}
-                                      />
-                                      <span>%</span>
-                                    </div>
-                                  </td>
-                                ))}
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-
                     {/* Table 7: Additional ROI Risk & Booking Add-ons (Editable) */}
                     <div style={{ background: 'rgba(15, 23, 42, 0.75)', padding: '14px', borderRadius: '8px', border: '1px solid rgba(56, 189, 248, 0.3)' }}>
                       <div style={{ fontWeight: 700, color: '#38bdf8', fontSize: '0.92rem', marginBottom: '8px' }}>
-                        🏷️ Table 7: Additional ROI Risk &amp; Booking Add-ons (Editable)
+                        🏷️ Table 6: CIBIL risk premium — added to the ROI above (Editable)
                       </div>
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '12px', fontSize: '0.84rem' }}>
                         {(policyData?.additionalRoiRiskAddons || [
-                          { type: 'Booking Option', condition: 'Hybrid DL OD / DL OD', premium: 1.00 },
-                          { type: 'Booking Option', condition: 'Paperless BT', premium: 1.00 },
                           { type: 'Risk Premium Bureau Band', condition: '810+', premium: 0.00 },
-                          { type: 'Risk Premium Bureau Band', condition: '786 - 810', premium: 0.30 },
-                          { type: 'Risk Premium Bureau Band', condition: '746 - 785', premium: 1.12 },
-                          { type: 'Risk Premium Bureau Band', condition: '701 - 745', premium: 2.30 },
-                          { type: 'Risk Premium Bureau Band', condition: 'LT 700 / NTC', premium: 3.20 }
+                          { type: 'Risk Premium Bureau Band', condition: '786 - 810', premium: 0.60 },
+                          { type: 'Risk Premium Bureau Band', condition: '746 - 785', premium: 1.60 },
+                          { type: 'Risk Premium Bureau Band', condition: '701 - 745', premium: 2.25 },
+                          { type: 'Risk Premium Bureau Band', condition: 'LT 700 / NTC', premium: 3.30 }
                         ]).map((addonRow, aIdx) => (
                           <div key={aIdx} style={{ background: 'rgba(15, 23, 42, 0.6)', padding: '10px', borderRadius: '6px', border: '1px solid rgba(56, 189, 248, 0.2)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                             <div>
@@ -2622,8 +2134,8 @@ const UnifiedBankPolicyManager = () => {
                           <th style={{ color: '#38bdf8' }}>CAT A (%)</th>
                           <th style={{ color: '#fbbf24' }}>CAT B (%)</th>
                           <th style={{ color: '#f87171' }}>CAT C (%)</th>
-                          <th style={{ color: '#a78bfa' }}>CAT D / GOVT (%)</th>
-                          <th style={{ color: '#ec4899' }}>OTHER (%)</th>
+                          <th style={{ color: '#a78bfa' }}>GOVT — AU "Cat D" (%)</th>
+                          <th style={{ color: '#ec4899' }}>OTHERS / private Cat D (%)</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -2683,7 +2195,7 @@ const UnifiedBankPolicyManager = () => {
                       </tbody>
                     </table>
                   </div>
-                ) : (
+                ) : (isPoonawala || isIcici || isPiramal || isIncred) ? null : ( /* Poonawalla / ICICI have their own ROI grids below */
                   <div className="table-responsive">
                     <table className="policy-table">
                     <thead>
@@ -2699,8 +2211,9 @@ const UnifiedBankPolicyManager = () => {
                         )}
                         {isIndusind && (
                           <>
-                            <th>10L Above Cases (Insurance Mandate) (% p.a.)</th>
-                            <th>5L Above Cases (% p.a.)</th>
+                            <th>≥ ₹15 Lakh (% p.a.)</th>
+                            <th>₹10L – ₹15L (% p.a.)</th>
+                            <th>&lt; ₹10 Lakh (% p.a.)</th>
                           </>
                         )}
                         {isAxis && (
@@ -2760,11 +2273,10 @@ const UnifiedBankPolicyManager = () => {
                         )}
                         {isLnt && (
                           <>
-                            <th>₹20L – ₹30L Slabs (% p.a.)</th>
-                            <th>₹10L – ₹20L Slabs (% p.a.)</th>
-                            <th>₹1L – ₹10L Slabs (% p.a.)</th>
-                            <th style={{ color: '#38bdf8' }}>Special Rate (Owned + ₹1.75L+ Sal + 775 CIBIL)</th>
-                            <th>Default ROI (% p.a.)</th>
+                            <th style={{ color: '#34d399' }}>₹30 Lakh (max loan) (% p.a.) <span style={{ fontWeight: 400, color: '#94a3b8' }}>Super A / A: owned house only</span></th>
+                            <th>₹20L – &lt; ₹30L (% p.a.)</th>
+                            <th>₹10L – &lt; ₹20L (% p.a.)</th>
+                            <th>₹1L – &lt; ₹10L (% p.a.)</th>
                           </>
                         )}
                         {isPoonawala && (
@@ -2880,6 +2392,16 @@ const UnifiedBankPolicyManager = () => {
                                     type="number" step="0.01"
                                     value={row.roiAbove15L ?? (row.category === 'C' ? 10.60 : 9.99)}
                                     onChange={(e) => updateRate(row.category, 'roiAbove15L', Number(e.target.value))}
+                                  />
+                                  <span>%</span>
+                                </div>
+                              </td>
+                              <td>
+                                <div className="table-input-cell">
+                                  <input 
+                                    type="number" step="0.01"
+                                    value={row.roi10Lto15L ?? (row.category === 'C' ? 13.00 : 9.99)}
+                                    onChange={(e) => updateRate(row.category, 'roi10Lto15L', Number(e.target.value))}
                                   />
                                   <span>%</span>
                                 </div>
@@ -3224,9 +2746,19 @@ const UnifiedBankPolicyManager = () => {
                             <>
                               <td>
                                 <div className="table-input-cell highlight">
-                                  <input 
+                                  <input
                                     type="number" step="0.01"
-                                    value={row.roi20Lto30L ?? (row.category === 'Super A' || row.category === 'A' || row.category === 'B' || row.category === 'Govt' ? 11.50 : 13.50)}
+                                    value={row.roi30L ?? ''}
+                                    onChange={(e) => updateRate(row.category, 'roi30L', Number(e.target.value))}
+                                  />
+                                  <span>%</span>
+                                </div>
+                              </td>
+                              <td>
+                                <div className="table-input-cell">
+                                  <input
+                                    type="number" step="0.01"
+                                    value={row.roi20Lto30L ?? ''}
                                     onChange={(e) => updateRate(row.category, 'roi20Lto30L', Number(e.target.value))}
                                   />
                                   <span>%</span>
@@ -3234,9 +2766,9 @@ const UnifiedBankPolicyManager = () => {
                               </td>
                               <td>
                                 <div className="table-input-cell">
-                                  <input 
+                                  <input
                                     type="number" step="0.01"
-                                    value={row.roi10Lto20L ?? 14.00}
+                                    value={row.roi10Lto20L ?? ''}
                                     onChange={(e) => updateRate(row.category, 'roi10Lto20L', Number(e.target.value))}
                                   />
                                   <span>%</span>
@@ -3244,40 +2776,10 @@ const UnifiedBankPolicyManager = () => {
                               </td>
                               <td>
                                 <div className="table-input-cell">
-                                  <input 
+                                  <input
                                     type="number" step="0.01"
-                                    value={row.roi1Lto10L ?? row.roiBelow10L ?? (row.category === 'Super A' || row.category === 'A' ? 13.00 : (row.category === 'B' || row.category === 'Govt' ? 13.50 : (row.category === 'C' ? 14.00 : 15.00)))}
-                                    onChange={(e) => {
-                                      updateRate(row.category, 'roi1Lto10L', Number(e.target.value));
-                                      updateRate(row.category, 'roiBelow10L', Number(e.target.value));
-                                    }}
-                                  />
-                                  <span>%</span>
-                                </div>
-                              </td>
-                              <td>
-                                {(row.category === 'Super A' || row.category === 'A') ? (
-                                  <div className="table-input-cell highlight" style={{ background: 'rgba(16, 185, 129, 0.1)', borderColor: 'rgba(16, 185, 129, 0.4)' }}>
-                                    <input 
-                                      type="number" step="0.01"
-                                      value={row.specialRate ?? 10.99}
-                                      onChange={(e) => updateRate(row.category, 'specialRate', Number(e.target.value))}
-                                      style={{ color: '#34d399', fontWeight: 800 }}
-                                    />
-                                    <span style={{ color: '#34d399' }}>% (10.99%)</span>
-                                  </div>
-                                ) : (
-                                  <span className="cat-pill" style={{ background: 'rgba(148, 163, 184, 0.1)', color: '#94a3b8', border: '1px solid rgba(148, 163, 184, 0.2)', fontSize: '0.78rem' }}>
-                                    Standard Matrix
-                                  </span>
-                                )}
-                              </td>
-                              <td>
-                                <div className="table-input-cell">
-                                  <input 
-                                    type="number" step="0.01"
-                                    value={row.defaultRoi ?? (row.category === 'Super A' || row.category === 'A' || row.category === 'Govt' ? 12.50 : (row.category === 'B' ? 13.00 : (row.category === 'C' ? 14.00 : 14.50)))}
-                                    onChange={(e) => updateRate(row.category, 'defaultRoi', Number(e.target.value))}
+                                    value={row.roi1Lto10L ?? ''}
+                                    onChange={(e) => updateRate(row.category, 'roi1Lto10L', Number(e.target.value))}
                                   />
                                   <span>%</span>
                                 </div>
@@ -3574,6 +3076,107 @@ const UnifiedBankPolicyManager = () => {
                     </tbody>
                   </table>
                 </div>
+                )}
+
+                {isIcici && (
+                  <div style={{ marginTop: '20px' }}>
+                    <div style={{ background: 'rgba(15, 23, 42, 0.75)', border: '1px solid rgba(52, 211, 153, 0.35)', borderRadius: '8px', padding: '14px 16px' }}>
+                      <div style={{ fontWeight: 700, color: '#34d399', fontSize: '0.9rem', marginBottom: '8px' }}>📌 ICICI special ROI rules (from Excel notes — applied first)</div>
+                      {(() => {
+                        const n = policyData?.iciciRoiNotes || {};
+                        const setNote = (k, v) => setPolicyData({ ...policyData, iciciRoiNotes: { ...n, [k]: v === '' ? null : Number(v) } });
+                        const box = (k, w = '80px') => (
+                          <input type="number" step="0.01" value={n[k] ?? ''} onChange={(e) => setNote(k, e.target.value)}
+                            style={{ width: w, background: 'rgba(15, 23, 42, 0.85)', border: '1px solid rgba(52, 211, 153, 0.4)', borderRadius: '4px', color: '#34d399', padding: '3px 6px', fontWeight: 700, textAlign: 'center' }} />
+                        );
+                        return (
+                          <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '0.86rem', color: '#e2e8f0', lineHeight: 2 }}>
+                            <li>CIBIL <strong>775+</strong> &amp; salary ≥ ₹{box('minSalary', '90px')} &amp; loan ≥ ₹{box('minLoan', '100px')} → ROI {box('roiCibil775')}%</li>
+                            <li>CIBIL <strong>750 – 774</strong> &amp; same salary &amp; loan → ROI {box('roiCibil750')}%</li>
+                            <li style={{ color: '#94a3b8' }}>All other customers: ROI from the tables below (CIBIL × loan amount). Applies to Super Prime, Preferred, Elite and Govt; Open Market has its own table.</li>
+                          </ul>
+                        );
+                      })()}
+                    </div>
+                    <RoiGridEditor
+                      title="Super Prime / Preferred / Elite (Govt & Army use these rates too) — ROI by CIBIL × loan amount (Excel range 9.99% – 12%)"
+                      note="CIBIL -1 (new to credit) uses the 725 – 749 row."
+                      rows={policyData?.iciciRoiGrid?.main || []}
+                      minSalary={policyData?.iciciRoiGrid?.mainMinSalary}
+                      onMinSalary={(v) => setPolicyData({ ...policyData, iciciRoiGrid: { ...(policyData?.iciciRoiGrid || {}), mainMinSalary: v } })}
+                      columns={[{ key: 'lt5L', label: '< ₹5L' }, { key: 'l5To10L', label: '₹5L – ₹10L' }, { key: 'l10To20L', label: '₹10L – ₹20L' }, { key: 'gte20L', label: '≥ ₹20L' }]}
+                      onChange={(rows) => setPolicyData({ ...policyData, iciciRoiGrid: { ...(policyData?.iciciRoiGrid || {}), main: rows } })}
+                    />
+                    <RoiGridEditor
+                      title="Salary below ₹30K (Govt / Army ₹25K – ₹30K) — ROI by CIBIL × loan amount"
+                      note="Not in Excel — set these rates. Used when salary is below the table above's salary condition."
+                      rows={policyData?.iciciRoiGrid?.mainBelow || []}
+                      columns={[{ key: 'lt5L', label: '< ₹5L' }, { key: 'l5To10L', label: '₹5L – ₹10L' }, { key: 'l10To20L', label: '₹10L – ₹20L' }, { key: 'gte20L', label: '≥ ₹20L' }]}
+                      onChange={(rows) => setPolicyData({ ...policyData, iciciRoiGrid: { ...(policyData?.iciciRoiGrid || {}), mainBelow: rows } })}
+                    />
+                    <RoiGridEditor
+                      title="Open Market — ROI by CIBIL × loan amount (Excel range 11% – 12.80%, CIBIL 750+ required, min salary ₹75K, max ₹15L)"
+                      rows={policyData?.iciciRoiGrid?.openMarket || []}
+                      columns={[{ key: 'lt5L', label: '< ₹5L' }, { key: 'l5To10L', label: '₹5L – ₹10L' }, { key: 'l10To15L', label: '₹10L – ₹15L' }]}
+                      onChange={(rows) => setPolicyData({ ...policyData, iciciRoiGrid: { ...(policyData?.iciciRoiGrid || {}), openMarket: rows } })}
+                    />
+                  </div>
+                )}
+
+                {isBandhan && (
+                  <div style={{ marginTop: '20px' }}>
+                    <div style={{ background: 'rgba(15, 23, 42, 0.75)', border: '1px solid rgba(52, 211, 153, 0.35)', borderRadius: '8px', padding: '14px 16px' }}>
+                      <div style={{ fontWeight: 700, color: '#34d399', fontSize: '0.9rem', marginBottom: '6px' }}>🏙️ Metro cities (customer city in this list → Metro table above; any other city → Non Metro table below)</div>
+                      <textarea
+                        rows={2}
+                        value={(policyData?.metroCities || []).join(', ')}
+                        onChange={(e) => setPolicyData({ ...policyData, metroCities: e.target.value.split(',').map(c => c.trim()).filter(Boolean) })}
+                        style={{ width: '100%', background: 'rgba(15, 23, 42, 0.85)', border: '1px solid rgba(52, 211, 153, 0.4)', borderRadius: '6px', color: '#e2e8f0', padding: '8px', fontSize: '0.86rem' }}
+                      />
+                      <div style={{ fontSize: '0.78rem', color: '#94a3b8', marginTop: '4px' }}>Comma separated. A city matches when its name contains one of these words (e.g. "delhi" matches "New Delhi").</div>
+                    </div>
+                    <RoiGridEditor
+                      title="Non Metro — ROI by category × net income × QC / CIBIL score (Excel Section 5, Non Metro)"
+                      note="Super A and Govt use the CAT A row. CIBIL -1 (new to credit) or blank uses the 650–699 column."
+                      labelKey="category"
+                      labelHeader="Category"
+                      rows={policyData?.interestRatesNonMetro || []}
+                      columns={[
+                        { key: 'roiAbove50k_750', label: '> ₹50K (>750)' }, { key: 'roiAbove50k_700', label: '> ₹50K (700-749)' }, { key: 'roiAbove50k_650', label: '> ₹50K (650-699)' },
+                        { key: 'roi25kTo50k_750', label: '25K–50K (>750)' }, { key: 'roi25kTo50k_700', label: '25K–50K (700-749)' }, { key: 'roi25kTo50k_650', label: '25K–50K (650-699)' },
+                        { key: 'roiBelow25k_750', label: '< 25K (>750)' }, { key: 'roiBelow25k_700', label: '< 25K (700-749)' }, { key: 'roiBelow25k_650', label: '< 25K (650-699)' }
+                      ]}
+                      onChange={(rows) => setPolicyData({ ...policyData, interestRatesNonMetro: rows })}
+                    />
+                  </div>
+                )}
+
+                {isIncred && (
+                  <div style={{ marginTop: '12px' }}>
+                    <RoiGridEditor
+                      title="ROI by loan amount — same for every category and salary (Excel range 13.49% – 33%)"
+                      note="InCred prices on the loan amount. Excel gives only the two ends (₹15L → 13.49%, ₹50K → 33%); the slabs in between are assumed values — change them here."
+                      labelKey="slab"
+                      labelHeader="Loan Amount"
+                      rows={policyData?.roiByLoanAmount || []}
+                      columns={[{ key: 'roi', label: 'ROI' }]}
+                      onChange={(rows) => setPolicyData({ ...policyData, roiByLoanAmount: rows })}
+                    />
+                  </div>
+                )}
+
+                {isPiramal && (
+                  <div style={{ marginTop: '12px' }}>
+                    <RoiGridEditor
+                      title="ROI by Ventile / CIBIL band — same for every category (Excel range 11.99% – 28%)"
+                      note="Ventile bands also set FOIR and multiplier (FOIR & Multipliers tab). CIBIL blank / -1 uses the NTC row."
+                      labelKey="cibilRange"
+                      labelHeader="CIBIL (Ventile)"
+                      rows={policyData?.cibilVentileBands || []}
+                      columns={[{ key: 'roi', label: 'ROI' }]}
+                      onChange={(rows) => setPolicyData({ ...policyData, cibilVentileBands: rows })}
+                    />
+                  </div>
                 )}
 
                 {isPoonawala && (
@@ -3900,35 +3503,16 @@ const UnifiedBankPolicyManager = () => {
 
                     {/* Additional ROI & PF Deviations Matrix */}
                     <div style={{ background: 'rgba(15, 23, 42, 0.75)', border: '1px solid rgba(56, 189, 248, 0.25)', borderRadius: '8px', padding: '14px 16px' }}>
-                      <div style={{ fontWeight: 700, color: '#38bdf8', fontSize: '0.9rem', marginBottom: '8px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
-                        <span>📌 Additional ROI, PF &amp; Minimum Insurance Matrix (Excel Rows 54–68)</span>
-                        <span style={{ fontSize: '0.78rem', color: '#94a3b8' }}>Minimum ROI not applicable for PFL Staff</span>
-                      </div>
-                      <div style={{ overflowX: 'auto' }}>
-                        <table style={{ width: '100%', fontSize: '0.82rem', borderCollapse: 'collapse', textAlign: 'left' }}>
-                          <thead>
-                            <tr style={{ borderBottom: '1px solid rgba(148, 163, 184, 0.2)', color: '#94a3b8' }}>
-                              <th style={{ padding: '7px 10px' }}>Deviation / Risk Scenario</th>
-                              <th style={{ padding: '7px 10px', color: '#38bdf8' }}>Additional ROI</th>
-                              <th style={{ padding: '7px 10px', color: '#fbbf24' }}>Additional PF</th>
-                              <th style={{ padding: '7px 10px', color: '#f87171' }}>Minimum ROI Floor</th>
-                              <th style={{ padding: '7px 10px', color: '#34d399' }}>Minimum Insurance</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            <tr style={{ borderBottom: '1px solid rgba(148, 163, 184, 0.1)' }}><td style={{ padding: '6px 10px' }}>Eligibility as per 5 years with 70% FOIR &amp; Tenure 6 or 7 year</td><td>+0.00%</td><td>+0.00%</td><td>—</td><td style={{ color: '#34d399' }}>1.75%</td></tr>
-                            <tr style={{ borderBottom: '1px solid rgba(148, 163, 184, 0.1)' }}><td style={{ padding: '6px 10px' }}>Eligibility as per 6-year FOIR (up to 70%)</td><td>+0.25%</td><td>+0.25%</td><td>—</td><td style={{ color: '#34d399' }}>1.75%</td></tr>
-                            <tr style={{ borderBottom: '1px solid rgba(148, 163, 184, 0.1)' }}><td style={{ padding: '6px 10px' }}>Eligibility as per 7-year FOIR (up to 70%)</td><td>+0.50%</td><td>+0.25%</td><td>—</td><td style={{ color: '#34d399' }}>2.00%</td></tr>
-                            <tr style={{ borderBottom: '1px solid rgba(148, 163, 184, 0.1)' }}><td style={{ padding: '6px 10px' }}>For FOIR deviation up to 5%</td><td>+0.25%</td><td>+0.25%</td><td>—</td><td style={{ color: '#34d399' }}>1.75%</td></tr>
-                            <tr style={{ borderBottom: '1px solid rgba(148, 163, 184, 0.1)' }}><td style={{ padding: '6px 10px' }}>For FOIR deviation &gt; 5%</td><td>+0.50%</td><td>+0.50%</td><td style={{ color: '#f87171', fontWeight: 600 }}>13.49%</td><td style={{ color: '#34d399' }}>2.00%</td></tr>
-                            <tr style={{ borderBottom: '1px solid rgba(148, 163, 184, 0.1)' }}><td style={{ padding: '6px 10px' }}>For FOIR &gt; 70% (If &gt; 2 CC or App loan BT)</td><td>+1.00%</td><td>+0.50%</td><td>—</td><td style={{ color: '#34d399' }}>1.75%</td></tr>
-                            <tr style={{ borderBottom: '1px solid rgba(148, 163, 184, 0.1)' }}><td style={{ padding: '6px 10px' }}>For CIBIL 0 and -1 (NTC)</td><td>+1.00%</td><td>+1.00%</td><td style={{ color: '#f87171', fontWeight: 600 }}>14.50%</td><td style={{ color: '#34d399' }}>2.50%</td></tr>
-                            <tr style={{ borderBottom: '1px solid rgba(148, 163, 184, 0.1)' }}><td style={{ padding: '6px 10px' }}>For CC / App Loan BT up to 2</td><td>+1.25%</td><td>+0.50%</td><td style={{ color: '#f87171', fontWeight: 600 }}>15.00%</td><td style={{ color: '#34d399' }}>2.25%</td></tr>
-                            <tr style={{ borderBottom: '1px solid rgba(148, 163, 184, 0.1)' }}><td style={{ padding: '6px 10px' }}>For CC / App Loan BT from 3 card to 4 card</td><td>+2.25%</td><td>+1.00%</td><td style={{ color: '#f87171', fontWeight: 600 }}>16.25%</td><td style={{ color: '#34d399' }}>2.50%</td></tr>
-                            <tr><td style={{ padding: '6px 10px' }}>For CC / App Loan BT &gt; 4 card</td><td>+3.35%</td><td>+1.50%</td><td style={{ color: '#f87171', fontWeight: 600 }}>17.25%</td><td style={{ color: '#34d399' }}>3.00%</td></tr>
-                          </tbody>
-                        </table>
-                      </div>
+                      <div style={{ fontWeight: 700, color: '#38bdf8', fontSize: '0.9rem', marginBottom: '8px' }}>📌 Additional ROI rules (applied automatically, not editable)</div>
+                      <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '0.84rem', color: '#e2e8f0', lineHeight: 1.7 }}>
+                        <li>Tenure up to 5 years (eligibility on 5-year FOIR): <strong>+0.00%</strong></li>
+                        <li>Tenure 6 years (eligibility on 6-year FOIR, up to 70%): <strong>+0.25%</strong></li>
+                        <li>Tenure 7 years (eligibility on 7-year FOIR, up to 70%): <strong>+0.50%</strong> — offers show the 7-year maximum; the customer can lower the tenure on the result card</li>
+                        <li>CIBIL 0 / -1 (new to credit): <strong>+1.00%</strong>, minimum ROI 14.50%</li>
+                        <li>Credit card / app-loan BT up to 2: <strong>+1.25%</strong>, minimum ROI 15.00%</li>
+                        <li>Credit card / app-loan BT 3 to 4: <strong>+2.25%</strong>, minimum ROI 16.25%</li>
+                        <li>Credit card / app-loan BT more than 4: <strong>+3.35%</strong>, minimum ROI 17.25%</li>
+                      </ul>
                     </div>
                   </div>
                 )}
@@ -3942,7 +3526,7 @@ const UnifiedBankPolicyManager = () => {
               <div className="table-card-header">
                 <div>
                   <h3>Capital & Sanction Capping Matrix</h3>
-                  <p>Specify minimum and maximum loan limits, along with bachelor residence restrictions.</p>
+                  <p>Specify minimum and maximum loan limits for each category.</p>
                 </div>
               </div>
 
@@ -3960,7 +3544,7 @@ const UnifiedBankPolicyManager = () => {
                   fontSize: '0.88rem'
                 }}>
                   <AlertTriangle size={18} />
-                  <span><strong>ICICI Bank Master Policy (from Excel):</strong> In Rajasthan, minimum loan amount is strictly <strong>₹6.10 Lakhs</strong> across all domestic categories (`IN RAJASTHAN 6.10 LAC`). Standard minimum ticket in other states is ₹1 Lakh. NRI Cases require minimum <strong>₹6 Lakhs</strong>. Maximum loan is <strong>₹1 Crore</strong> (Open Market: ₹15 Lakhs, Army & NRI: ₹10 Lakhs).</span>
+                  <span><strong>ICICI Bank Master Policy (from Excel):</strong> Minimum loan amount is <strong>₹6.10 Lakhs</strong> pan-India across all domestic categories. NRI Cases require minimum <strong>₹6 Lakhs</strong>. Maximum loan is <strong>₹1 Crore</strong> (Open Market: ₹15 Lakhs, Army & NRI: ₹10 Lakhs).</span>
                 </div>
               )}
 
@@ -4012,7 +3596,7 @@ const UnifiedBankPolicyManager = () => {
                   fontSize: '0.88rem'
                 }}>
                   <AlertTriangle size={18} />
-                  <span><strong>L&T Finance Policy (from Bank Policy Excel: BANKS POLICYS.xlsx):</strong> Maximum loan amount is <strong>₹30 Lakhs</strong> across all tiers (Min: ₹1 Lakh). <strong>Category D Rented Limit:</strong> If residing in rented accommodation, Category D is strictly capped at <strong>₹20 Lakhs</strong> (`30LAC/ RENTED -20LAC`).</span>
+                  <span><strong>L&T Finance Policy (from Bank Policy Excel: BANKS POLICYS.xlsx):</strong> Maximum loan amount is <strong>₹30 Lakhs</strong> across all tiers (Min: ₹1 Lakh).</span>
                 </div>
               )}
 
@@ -4066,7 +3650,7 @@ const UnifiedBankPolicyManager = () => {
                   fontSize: '0.88rem'
                 }}>
                   <AlertTriangle size={18} />
-                  <span><strong>Cholamandalam Finance Policy (Excel Sheet: CHOLA):</strong> Maximum loan amount is <strong>₹30 Lakhs</strong> for Super A, A, Govt (Pvt ₹1.5L+ / Govt ₹1L+ salary; <strong>Co-app required above ₹20 Lakhs</strong> for Cat A), and <strong>₹20 Lakhs</strong> for Category B, C, D. Minimum loan amount is <strong>₹1 Lakh</strong> (1 LAC).</span>
+                  <span><strong>Cholamandalam Finance Policy (Excel Sheet: CHOLA):</strong> Maximum loan amount is <strong>₹30 Lakhs</strong> for Super A, A, Govt, and <strong>₹20 Lakhs</strong> for Category B, C, D. Minimum loan amount is <strong>₹1 Lakh</strong> (1 LAC).</span>
                 </div>
               )}
 
@@ -4138,7 +3722,7 @@ const UnifiedBankPolicyManager = () => {
                   fontSize: '0.88rem'
                 }}>
                   <AlertTriangle size={18} />
-                  <span><strong>AU Small Finance Bank Policy (Excel Sheet: AU BANK - Section 3 & Row 36):</strong> Overall maximum loan capping is <strong>₹15 Lakhs (15LAC)</strong> across all categories (Super A, A, B, C, D, Govt; Min loan ₹50,000). <strong>Special Capping Limits:</strong> NTC (-1 CIBIL): <strong>₹3 Lakhs</strong> | Thin CIBIL Cat C/Others: <strong>₹7.50 Lakhs</strong> | Bachelor Capping: <strong>Removed (No Restriction)</strong>.</span>
+                  <span><strong>AU Small Finance Bank Policy (Excel Sheet: AU BANK - Section 3 & Row 36):</strong> Overall maximum loan capping is <strong>₹15 Lakhs (15LAC)</strong> across all categories (Super A, A, B, C, D, Govt; Min loan ₹50,000). <strong>Special Capping Limits:</strong> NTC (-1 CIBIL): <strong>₹3 Lakhs</strong> | Thin CIBIL Cat C/Others: <strong>₹7.50 Lakhs</strong>.</span>
                 </div>
               )}
 
@@ -4598,7 +4182,6 @@ const UnifiedBankPolicyManager = () => {
                         <th>Category Tier</th>
                         <th>Minimum Loan Amount (₹)</th>
                         <th>Absolute Maximum Sanction (₹)</th>
-                        <th>Bachelor Capping Limit (₹)</th>
                         <th>Sanction In Lakhs</th>
                       </tr>
                     </thead>
@@ -4639,11 +4222,6 @@ const UnifiedBankPolicyManager = () => {
                                 }}
                               />
                             </div>
-                          </td>
-                          <td>
-                            <span className="cat-pill" style={{ background: 'rgba(16, 185, 129, 0.1)', color: '#34d399', border: '1px solid rgba(16, 185, 129, 0.3)', fontSize: '0.78rem' }}>
-                              No Restriction
-                            </span>
                           </td>
                           <td>
                             <span className="tag-lakhs">
@@ -5213,7 +4791,7 @@ const UnifiedBankPolicyManager = () => {
                     <div style={{ background: 'rgba(15, 23, 42, 0.65)', padding: '10px 14px', borderRadius: '6px', border: '1px solid rgba(244, 63, 94, 0.2)' }}>
                       <strong style={{ color: '#f43f5e', fontSize: '0.88rem' }}>📌 Multipliers & FOIR Slabs:</strong>
                       <div style={{ marginTop: '5px' }}>• Multipliers: <strong>24x to 36x Net Salary</strong></div>
-                      <div style={{ marginTop: '3px' }}>• FOIR: <strong>55% to 75% Max FOIR</strong> across salary bands</div>
+                      <div style={{ marginTop: '3px' }}>• FOIR (all categories incl. D): <strong>₹25–35K 52.5% · ₹35–40K 60% · ₹40K+ 75%</strong></div>
                       <div style={{ marginTop: '3px' }}>• CC Obligation: <strong>4% of Credit Card limit</strong></div>
                     </div>
                     <div style={{ background: 'rgba(15, 23, 42, 0.65)', padding: '10px 14px', borderRadius: '6px', border: '1px solid rgba(245, 158, 11, 0.2)' }}>
@@ -5246,8 +4824,8 @@ const UnifiedBankPolicyManager = () => {
                       <strong style={{ color: '#38bdf8', fontSize: '0.88rem' }}>📌 FOIR Salary Slabs (Cat A, B, Govt):</strong>
                       <div style={{ marginTop: '5px' }}>• ₹20K – ₹35K Salary: <strong>50% FOIR</strong></div>
                       <div style={{ marginTop: '3px' }}>• ₹35K – ₹50K Salary: <strong>60% FOIR</strong></div>
-                      <div style={{ marginTop: '3px', color: '#86efac' }}>• <strong>₹50K to ₹80K+ (Owned House)</strong>: <strong>70% FOIR</strong></div>
-                      <div style={{ marginTop: '3px', color: '#fde047' }}>• <strong>₹50K to ₹80K+ (Rented House)</strong>: <strong>65% FOIR</strong></div>
+                      <div style={{ marginTop: '3px', color: '#86efac' }}>• <strong>₹50K+ Owned house</strong>: <strong>70% FOIR</strong></div>
+                      <div style={{ marginTop: '3px', color: '#fde047' }}>• <strong>₹50K+ Rented house</strong>: <strong>65% FOIR</strong></div>
                       <div style={{ marginTop: '3px', color: '#f472b6' }}>• <strong>Customer HL / LAP Running</strong>: <strong>Up to 75% FOIR</strong></div>
                     </div>
                     <div style={{ background: 'rgba(15, 23, 42, 0.65)', padding: '10px 14px', borderRadius: '6px', border: '1px solid rgba(245, 158, 11, 0.2)' }}>
@@ -5290,7 +4868,6 @@ const UnifiedBankPolicyManager = () => {
                       <div style={{ marginTop: '5px' }}>• Max Loan Sanction: <strong>₹75 Lakhs</strong> (Min: ₹1 Lakh, all tiers)</div>
                       <div style={{ marginTop: '3px' }}>• Super A, A, B, Govt: <strong>84 Months (7 Years)</strong></div>
                       <div style={{ marginTop: '3px' }}>• Category C: <strong>72 Months (6 Years)</strong> | Category D: <strong>60 Months (5 Years)</strong></div>
-                      <div style={{ marginTop: '3px', color: '#86efac' }}>• Bachelor Capping: <strong>No Restriction (Disabled)</strong></div>
                     </div>
                   </div>
                 </div>
@@ -5388,7 +4965,7 @@ const UnifiedBankPolicyManager = () => {
                       <strong style={{ color: '#f59e0b', fontSize: '0.88rem' }}>📌 Sanction & BT Rules:</strong>
                       <div style={{ marginTop: '5px' }}>• Special ₹50L Slab: <strong>10.99% flat ROI</strong></div>
                       <div style={{ marginTop: '3px', color: '#86efac' }}>• Balance Transfer: <strong>6 CC BT Allowed | 6 PL BT Allowed</strong> (Max 6 in case)</div>
-                      <div style={{ marginTop: '3px' }}>• Tenure: <strong>Up to 84 Months (8 Years)</strong></div>
+                      <div style={{ marginTop: '3px' }}>• Tenure: <strong>Up to 96 Months (8 Years)</strong></div>
                     </div>
                   </div>
                 </div>
@@ -5450,7 +5027,7 @@ const UnifiedBankPolicyManager = () => {
                     </div>
                     <div style={{ background: 'rgba(15, 23, 42, 0.65)', padding: '10px 14px', borderRadius: '6px', border: '1px solid rgba(245, 158, 11, 0.2)' }}>
                       <strong style={{ color: '#f59e0b', fontSize: '0.88rem' }}>📌 FOIR & Balance Transfer:</strong>
-                      <div style={{ marginTop: '5px' }}>• Permitted FOIR: <strong>50% to 65%</strong> based on income</div>
+                      <div style={{ marginTop: '5px' }}>• Permitted FOIR: <strong>50% to 75%</strong> by category group and salary</div>
                       <div style={{ marginTop: '3px', color: '#fca5a5' }}>• Balance Transfer: <strong>3 PL BT Allowed | CC BT Not Allowed</strong> (Cap: 3 in case)</div>
                       <div style={{ marginTop: '3px' }}>• Tenure: Strictly <strong>60 Months (5 Years)</strong></div>
                     </div>
@@ -5546,9 +5123,9 @@ const UnifiedBankPolicyManager = () => {
                     </div>
                     <div style={{ background: 'rgba(15, 23, 42, 0.65)', padding: '10px 14px', borderRadius: '6px', border: '1px solid rgba(239, 68, 68, 0.2)' }}>
                       <strong style={{ color: '#f87171', fontSize: '0.88rem' }}>📌 Eligibility, ROI & Capping:</strong>
-                      <div style={{ marginTop: '5px', color: '#86efac' }}>• <strong>Special 10.99% ROI:</strong> Super A / A with Owned House, ₹1.75L+ Sal & 775+ CIBIL</div>
+                      <div style={{ marginTop: '5px', color: '#86efac' }}>• <strong>At ₹30L (max):</strong> Super A / A 10.99% · B / Govt 11.50% · C 13.50%</div>
                       <div style={{ marginTop: '3px' }}>• <strong>CIBIL & Work Exp:</strong> <strong>720+ CIBIL</strong> | Min <strong>6 Months</strong> Salary Credit</div>
-                      <div style={{ marginTop: '3px' }}>• <strong>Loan Capping:</strong> ₹1L to ₹30L (<strong>Category D Rented Capped at ₹20L</strong>)</div>
+                      <div style={{ marginTop: '3px' }}>• <strong>Loan Capping:</strong> ₹1L to ₹30L</div>
                       <div style={{ marginTop: '3px', color: '#fca5a5' }}>• <strong>BT Restriction:</strong> <strong>6 PL BT Allowed | CC BT Strictly Not Allowed</strong> (Cap: 6 in case)</div>
                     </div>
                   </div>
@@ -5586,9 +5163,9 @@ const UnifiedBankPolicyManager = () => {
                           <tr>
                             <th>CIBIL Score Range</th>
                             <th>Ventile Band</th>
-                            <th style={{ color: '#38bdf8' }}>Low FOIR %</th>
-                            <th style={{ color: '#38bdf8' }}>Medium FOIR %</th>
-                            <th style={{ color: '#4ade80' }}>High FOIR % (Max)</th>
+                            <th style={{ color: '#38bdf8' }}>Low FOIR % (salary &lt; ₹35K)</th>
+                            <th style={{ color: '#38bdf8' }}>Medium FOIR % (₹35K – ₹40K)</th>
+                            <th style={{ color: '#4ade80' }}>High FOIR % (≥ ₹40K)</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -6124,7 +5701,7 @@ const UnifiedBankPolicyManager = () => {
                       {/* Table 2: Cat C */}
                       <div>
                         <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#fbbf24', marginBottom: '6px' }}>
-                          Table 2: Cat C - Salaried (≤50k Salary max tenure 48 Months)
+                          Table 2: Cat C - Salaried
                         </div>
                         <table className="policy-table" style={{ fontSize: '0.80rem' }}>
                           <thead>
@@ -6194,7 +5771,7 @@ const UnifiedBankPolicyManager = () => {
                       {/* Table 3: Cat D */}
                       <div>
                         <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#f87171', marginBottom: '6px' }}>
-                          Table 3: CAT D - Salaried (Maximum Tenure Strictly 48 Months)
+                          Table 3: CAT D - Salaried
                         </div>
                         <table className="policy-table" style={{ fontSize: '0.80rem' }}>
                           <thead>
@@ -6419,15 +5996,14 @@ const UnifiedBankPolicyManager = () => {
                           <tr style={{ borderBottom: '1px solid rgba(148, 163, 184, 0.2)', color: '#94a3b8' }}>
                             <th style={{ padding: '6px 10px', textAlign: 'left' }}>Salary Slab</th>
                             <th style={{ padding: '6px 10px', color: '#38bdf8' }}>Max FOIR (%)</th>
-                            <th style={{ padding: '6px 10px', color: '#fbbf24' }}>Max Unsecured FOIR (%)</th>
                           </tr>
                         </thead>
                         <tbody>
                           {(policyData?.tataFoirSlabs || [
-                            { label: '<= 25K', maxFoir: 50, maxUnsecuredFoir: 40 },
-                            { label: '25K TO 50K', maxFoir: 60, maxUnsecuredFoir: 50 },
-                            { label: '50K TO 75K', maxFoir: 65, maxUnsecuredFoir: 55 },
-                            { label: '> 75K', maxFoir: 75, maxUnsecuredFoir: 65 }
+                            { label: '<= 25K', maxFoir: 45 },
+                            { label: '25K TO 50K', maxFoir: 55 },
+                            { label: '50K TO 75K', maxFoir: 60 },
+                            { label: '> 75K', maxFoir: 70 }
                           ]).map((row, rIdx) => (
                             <tr key={rIdx} style={{ borderBottom: '1px solid rgba(148, 163, 184, 0.1)' }}>
                               <td style={{ padding: '6px 10px', textAlign: 'left', fontWeight: 700, color: '#fbbf24' }}>{row.label}</td>
@@ -6450,45 +6026,13 @@ const UnifiedBankPolicyManager = () => {
                                     onChange={(e) => {
                                       const val = e.target.value === '' ? null : parseFloat(e.target.value);
                                       const current = policyData?.tataFoirSlabs || [
-                                        { label: '<= 25K', maxFoir: 50, maxUnsecuredFoir: 40 },
-                                        { label: '25K TO 50K', maxFoir: 60, maxUnsecuredFoir: 50 },
-                                        { label: '50K TO 75K', maxFoir: 65, maxUnsecuredFoir: 55 },
-                                        { label: '> 75K', maxFoir: 75, maxUnsecuredFoir: 65 }
+                                        { label: '<= 25K', maxFoir: 45 },
+                                        { label: '25K TO 50K', maxFoir: 55 },
+                                        { label: '50K TO 75K', maxFoir: 60 },
+                                        { label: '> 75K', maxFoir: 70 }
                                       ];
                                       const updated = JSON.parse(JSON.stringify(current));
                                       updated[rIdx].maxFoir = val;
-                                      setPolicyData({ ...policyData, tataFoirSlabs: updated });
-                                    }}
-                                  />
-                                  <span style={{ color: '#94a3b8' }}>%</span>
-                                </div>
-                              </td>
-                              <td style={{ padding: '6px 10px' }}>
-                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
-                                  <input
-                                    type="number"
-                                    style={{
-                                      width: '65px',
-                                      background: 'rgba(15, 23, 42, 0.85)',
-                                      border: '1px solid rgba(251, 191, 36, 0.35)',
-                                      borderRadius: '4px',
-                                      color: '#fbbf24',
-                                      padding: '4px 6px',
-                                      fontSize: '0.84rem',
-                                      textAlign: 'center',
-                                      fontWeight: 700
-                                    }}
-                                    value={row.maxUnsecuredFoir ?? ''}
-                                    onChange={(e) => {
-                                      const val = e.target.value === '' ? null : parseFloat(e.target.value);
-                                      const current = policyData?.tataFoirSlabs || [
-                                        { label: '<= 25K', maxFoir: 50, maxUnsecuredFoir: 40 },
-                                        { label: '25K TO 50K', maxFoir: 60, maxUnsecuredFoir: 50 },
-                                        { label: '50K TO 75K', maxFoir: 65, maxUnsecuredFoir: 55 },
-                                        { label: '> 75K', maxFoir: 75, maxUnsecuredFoir: 65 }
-                                      ];
-                                      const updated = JSON.parse(JSON.stringify(current));
-                                      updated[rIdx].maxUnsecuredFoir = val;
                                       setPolicyData({ ...policyData, tataFoirSlabs: updated });
                                     }}
                                   />
@@ -6702,158 +6246,66 @@ const UnifiedBankPolicyManager = () => {
                 </div>
               )}
 
-              {(activeConfigBank?.id === 'au-bank' || activeConfigBank?.id === 'au' || activeConfigBank?.name?.toLowerCase().includes('au ')) && (
-                <div style={{ marginBottom: '24px' }}>
-                  <div style={{
-                    background: 'linear-gradient(135deg, rgba(111, 44, 145, 0.2) 0%, rgba(59, 130, 246, 0.15) 100%)',
-                    border: '1.5px solid rgba(192, 132, 252, 0.35)',
-                    borderRadius: '8px',
-                    padding: '12px 16px',
-                    marginBottom: '16px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '6px'
-                  }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#c084fc', fontWeight: 700, fontSize: '0.98rem' }}>
-                      <CheckCircle2 size={18} />
-                      <span>ETC Customer FOIR, Multipliers &amp; Exposure Capping Matrix — AU Small Finance Bank</span>
+              {(activeConfigBank?.id === 'au-bank' || activeConfigBank?.id === 'au' || activeConfigBank?.name?.toLowerCase().includes('au ')) && (() => {
+                // AU: FOIR and multiplier depend on salary, with one table per category group (Excel AU BANK, rows 40-46).
+                const AU_DEFAULT_SLABS = [
+                  { nmiSlab: 'INR 20K - <50K', minIncome: 20000, maxIncome: 49999, foirP1: 60, multP1: 18, capP1: 5.0, foirP0: 50, multP0: 11, capP0: 5.0 },
+                  { nmiSlab: 'INR 50K - <75K', minIncome: 50000, maxIncome: 74999, foirP1: 65, multP1: 20, capP1: 15.0, foirP0: 60, multP0: 15, capP0: 7.5 },
+                  { nmiSlab: 'INR 75K - <100K', minIncome: 75000, maxIncome: 99999, foirP1: 70, multP1: 22, capP1: 15.0, foirP0: 65, multP0: 18, capP0: 10.0 },
+                  { nmiSlab: '>= INR 100K', minIncome: 100000, maxIncome: Infinity, foirP1: 75, multP1: 24, capP1: 15.0, foirP0: 70, multP0: 20, capP0: 10.0 }
+                ];
+                const auRows = policyData?.etcCustomerSlabs || AU_DEFAULT_SLABS;
+                const setAuCell = (idx, key, raw) => {
+                  const updated = auRows.map(r => ({ ...r }));
+                  updated[idx][key] = raw === '' ? null : Number(raw);
+                  setPolicyData({ ...policyData, etcCustomerSlabs: updated });
+                };
+                const auGroups = [
+                  { title: 'Category Super A, A, B, D (Govt)', color: '#c084fc', foir: 'foirP1', mult: 'multP1', cap: 'capP1' },
+                  { title: 'Category C, Others, Unlisted', color: '#f472b6', foir: 'foirP0', mult: 'multP0', cap: 'capP0' }
+                ];
+                const salaryLabel = (t) => String(t || '').replace(/INR\s*/g, '₹').replace('>= ', '≥ ').replace(' - <', ' – below ₹');
+                return (
+                  <div style={{ marginBottom: '24px' }}>
+                    <div style={{ background: 'linear-gradient(135deg, rgba(111, 44, 145, 0.2) 0%, rgba(59, 130, 246, 0.15) 100%)', border: '1.5px solid rgba(192, 132, 252, 0.35)', borderRadius: '8px', padding: '12px 16px', marginBottom: '16px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#c084fc', fontWeight: 700, fontSize: '0.98rem' }}>
+                        <CheckCircle2 size={18} />
+                        <span>FOIR &amp; Multiplier by Salary — AU Small Finance Bank</span>
+                      </div>
+                      <div style={{ fontSize: '0.85rem', color: '#cbd5e1', marginTop: '6px' }}>
+                        Two category groups, each with its own table. The loan is the lowest of: FOIR amount, salary × multiplier, and the maximum loan for that salary.
+                      </div>
                     </div>
-                    <div style={{ fontSize: '0.85rem', color: '#cbd5e1' }}>
-                      • <strong>Priority 1:</strong> Super Cat A, Cat A, Cat B, Cat D (Govt)<br />
-                      • <strong>Priority 0:</strong> Cat C, Others, Unlisted
-                    </div>
+                    {auGroups.map(g => (
+                      <div className="table-responsive" key={g.title} style={{ marginBottom: '18px' }}>
+                        <table className="policy-table">
+                          <thead>
+                            <tr>
+                              <th style={{ background: 'rgba(111, 44, 145, 0.8)', color: '#fff', textAlign: 'center', fontSize: '0.98rem', letterSpacing: '0.3px' }} colSpan={4}>{g.title}</th>
+                            </tr>
+                            <tr>
+                              <th style={{ color: '#38bdf8', minWidth: '170px' }}>Net Monthly Salary</th>
+                              <th style={{ color: g.color }}>FOIR %</th>
+                              <th style={{ color: g.color }}>Multiplier (× salary)</th>
+                              <th style={{ color: g.color }}>Max Loan (₹ Lakh)</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {auRows.map((row, idx) => (
+                              <tr key={idx}>
+                                <td><strong style={{ color: '#38bdf8' }}>{salaryLabel(row.nmiSlab)}</strong></td>
+                                <td><div className="table-input-cell"><input type="number" value={row[g.foir] ?? ''} onChange={(e) => setAuCell(idx, g.foir, e.target.value)} /><span>%</span></div></td>
+                                <td><div className="table-input-cell highlight"><input type="number" value={row[g.mult] ?? ''} onChange={(e) => setAuCell(idx, g.mult, e.target.value)} /><span>x</span></div></td>
+                                <td><div className="table-input-cell"><input type="number" step="0.5" value={row[g.cap] ?? ''} onChange={(e) => setAuCell(idx, g.cap, e.target.value)} /><span>Lakh</span></div></td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    ))}
                   </div>
-
-                  <div className="table-responsive">
-                    <table className="policy-table">
-                      <thead>
-                        <tr>
-                          <th style={{ background: 'rgba(111, 44, 145, 0.8)', color: '#fff', textTransform: 'uppercase', textAlign: 'center', fontSize: '1rem', letterSpacing: '0.5px' }} colSpan={7}>
-                            ETC Customer Policy Matrix
-                          </th>
-                        </tr>
-                        <tr>
-                          <th style={{ color: '#38bdf8', minWidth: '150px' }}>Net Monthly Income (NMI)</th>
-                          <th style={{ color: '#c084fc' }}>FOIR % - Priority 1</th>
-                          <th style={{ color: '#c084fc' }}>Multiplier on NTH - Priority 1</th>
-                          <th style={{ color: '#c084fc' }}>Exposure Cap (Lakhs) - Priority 1</th>
-                          <th style={{ color: '#f472b6' }}>FOIR % - Priority 0</th>
-                          <th style={{ color: '#f472b6' }}>Multiplier on NTH - Priority 0</th>
-                          <th style={{ color: '#f472b6' }}>Exposure Cap (Lakhs) - Priority 0</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {(policyData?.etcCustomerSlabs || [
-                          { nmiSlab: 'INR 20K - <50K', minIncome: 20000, maxIncome: 49999, foirP1: 60, multP1: 18, capP1: 5.0, foirP0: 50, multP0: 11, capP0: 5.0 },
-                          { nmiSlab: 'INR 50K - <75K', minIncome: 50000, maxIncome: 74999, foirP1: 65, multP1: 20, capP1: 15.0, foirP0: 60, multP0: 15, capP0: 7.5 },
-                          { nmiSlab: 'INR 75K - <100K', minIncome: 75000, maxIncome: 99999, foirP1: 70, multP1: 22, capP1: 15.0, foirP0: 65, multP0: 18, capP0: 10.0 },
-                          { nmiSlab: '>= INR 100K', minIncome: 100000, maxIncome: Infinity, foirP1: 75, multP1: 24, capP1: 15.0, foirP0: 70, multP0: 20, capP0: 10.0 }
-                        ]).map((row, idx) => (
-                          <tr key={idx}>
-                            <td>
-                              <strong style={{ color: '#38bdf8' }}>{row.nmiSlab}</strong>
-                            </td>
-                            <td>
-                              <div className="table-input-cell">
-                                <input 
-                                  type="number"
-                                  value={row.foirP1}
-                                  onChange={(e) => {
-                                    const val = Number(e.target.value);
-                                    const updated = [...(policyData.etcCustomerSlabs || [])];
-                                    updated[idx] = { ...updated[idx], foirP1: val };
-                                    setPolicyData({ ...policyData, etcCustomerSlabs: updated });
-                                  }}
-                                />
-                                <span>%</span>
-                              </div>
-                            </td>
-                            <td>
-                              <div className="table-input-cell highlight">
-                                <input 
-                                  type="number"
-                                  value={row.multP1}
-                                  onChange={(e) => {
-                                    const val = Number(e.target.value);
-                                    const updated = [...(policyData.etcCustomerSlabs || [])];
-                                    updated[idx] = { ...updated[idx], multP1: val };
-                                    setPolicyData({ ...policyData, etcCustomerSlabs: updated });
-                                  }}
-                                />
-                                <span>x</span>
-                              </div>
-                            </td>
-                            <td>
-                              <div className="table-input-cell">
-                                <span>₹</span>
-                                <input 
-                                  type="number"
-                                  value={row.capP1}
-                                  step="0.5"
-                                  onChange={(e) => {
-                                    const val = Number(e.target.value);
-                                    const updated = [...(policyData.etcCustomerSlabs || [])];
-                                    updated[idx] = { ...updated[idx], capP1: val };
-                                    setPolicyData({ ...policyData, etcCustomerSlabs: updated });
-                                  }}
-                                />
-                                <span>Lakhs</span>
-                              </div>
-                            </td>
-                            <td>
-                              <div className="table-input-cell">
-                                <input 
-                                  type="number"
-                                  value={row.foirP0}
-                                  onChange={(e) => {
-                                    const val = Number(e.target.value);
-                                    const updated = [...(policyData.etcCustomerSlabs || [])];
-                                    updated[idx] = { ...updated[idx], foirP0: val };
-                                    setPolicyData({ ...policyData, etcCustomerSlabs: updated });
-                                  }}
-                                />
-                                <span>%</span>
-                              </div>
-                            </td>
-                            <td>
-                              <div className="table-input-cell highlight">
-                                <input 
-                                  type="number"
-                                  value={row.multP0}
-                                  onChange={(e) => {
-                                    const val = Number(e.target.value);
-                                    const updated = [...(policyData.etcCustomerSlabs || [])];
-                                    updated[idx] = { ...updated[idx], multP0: val };
-                                    setPolicyData({ ...policyData, etcCustomerSlabs: updated });
-                                  }}
-                                />
-                                <span>x</span>
-                              </div>
-                            </td>
-                            <td>
-                              <div className="table-input-cell">
-                                <span>₹</span>
-                                <input 
-                                  type="number"
-                                  value={row.capP0}
-                                  step="0.5"
-                                  onChange={(e) => {
-                                    const val = Number(e.target.value);
-                                    const updated = [...(policyData.etcCustomerSlabs || [])];
-                                    updated[idx] = { ...updated[idx], capP0: val };
-                                    setPolicyData({ ...policyData, etcCustomerSlabs: updated });
-                                  }}
-                                />
-                                <span>Lakhs</span>
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
+                );
+              })()}
 
               {(activeConfigBank?.id === 'incred' || activeConfigBank?.name?.toLowerCase().includes('incred')) && (
                 <div style={{ marginBottom: '24px' }}>
@@ -6989,11 +6441,12 @@ const UnifiedBankPolicyManager = () => {
                   }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#c084fc', fontWeight: 700, fontSize: '0.98rem' }}>
                       <CheckCircle2 size={18} />
-                      <span>Axis Finance FOIR &amp; Multiplier Policy Matrix (Salary Slab Dependent)</span>
+                      <span>Axis Finance — FOIR by Company Category · Multiplier by Salary</span>
                     </div>
                     <div style={{ fontSize: '0.85rem', color: '#cbd5e1' }}>
-                      • <strong>Salary Slab Dependency Only:</strong> Both FOIR percentage and Multiplier depend strictly on Net Monthly Salary Slabs.<br />
-                      • <strong>Minimum Salary Threshold:</strong> Minimum net monthly salary required for Axis Finance is <strong>₹30,000</strong>.
+                      • <strong>FOIR</strong> depends on the company category (table 1).<br />
+                      • <strong>Multiplier</strong> depends only on net monthly salary (table 2) and applies to every category except <strong>Cat D</strong>, which is FOIR-only (no multiplier).<br />
+                      • Minimum net monthly salary: <strong>₹30,000</strong> (Demographic Rules). Credit card obligation: Demographic Rules.
                     </div>
                   </div>
 
@@ -7001,72 +6454,65 @@ const UnifiedBankPolicyManager = () => {
                     <table className="policy-table">
                       <thead>
                         <tr>
-                          <th style={{ background: 'rgba(147, 51, 234, 0.85)', color: '#fff', textTransform: 'uppercase', textAlign: 'center', fontSize: '1rem', letterSpacing: '0.5px' }} colSpan={4}>
-                            FOIR &amp; Multiplier Policy (Axis Finance)
-                          </th>
+                          <th style={{ background: 'rgba(147, 51, 234, 0.85)', color: '#fff', textAlign: 'center' }} colSpan={2}>Table 1 — Max FOIR by Company Category</th>
                         </tr>
                         <tr>
-                          <th style={{ color: '#38bdf8', minWidth: '180px' }}>Net Monthly Income (Salary Slab)</th>
-                          <th style={{ color: '#c084fc' }}>FOIR (%)</th>
-                          <th style={{ color: '#34d399' }}>Multiplier (x)</th>
-                          <th style={{ color: '#e2e8f0' }}>Credit Card Obligation (%)</th>
+                          <th style={{ color: '#38bdf8', minWidth: '180px' }}>Category</th>
+                          <th style={{ color: '#c084fc' }}>Max FOIR (%)</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {(policyData?.salaryMultiplierSlabs || [
-                          { label: '< 50K (30K - <50K)', minSalary: 30000, maxSalary: 49999, foir: 70, multiplier: 24, ccObligation: 5 },
-                          { label: '50K TO 75K', minSalary: 50000, maxSalary: 74999, foir: 70, multiplier: 26, ccObligation: 5 },
-                          { label: '75K TO 1 LAC', minSalary: 75000, maxSalary: 99999, foir: 65, multiplier: 28, ccObligation: 5 },
-                          { label: '1 LAC ABOVE', minSalary: 100000, maxSalary: Infinity, foir: 60, multiplier: 30, ccObligation: 5 }
-                        ]).map((row, idx) => (
+                        {(policyData?.foirMultiplier || []).map((row, idx) => (
                           <tr key={idx}>
-                            <td>
-                              <strong style={{ color: '#38bdf8', fontSize: '0.92rem' }}>{row.label || row.salarySlab}</strong>
-                            </td>
+                            <td><span className={`cat-pill cat-${getSafeCatClass(row.category)}`}>{row.category}</span></td>
                             <td>
                               <div className="table-input-cell">
-                                <input 
+                                <input
                                   type="number"
-                                  value={row.foir ?? (idx === 0 ? 70 : (idx === 1 ? 70 : (idx === 2 ? 65 : 60)))}
+                                  value={row.maxFoir ?? ''}
                                   onChange={(e) => {
-                                    const val = Number(e.target.value);
-                                    const updated = [...(policyData.salaryMultiplierSlabs || [])];
-                                    updated[idx] = { ...updated[idx], foir: val };
-                                    setPolicyData({ ...policyData, salaryMultiplierSlabs: updated });
+                                    const updated = [...(policyData.foirMultiplier || [])];
+                                    updated[idx] = { ...updated[idx], maxFoir: e.target.value === '' ? null : Number(e.target.value) };
+                                    setPolicyData({ ...policyData, foirMultiplier: updated });
                                   }}
                                 />
                                 <span>%</span>
                               </div>
                             </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div className="table-responsive" style={{ marginTop: '18px' }}>
+                    <table className="policy-table">
+                      <thead>
+                        <tr>
+                          <th style={{ background: 'rgba(16, 185, 129, 0.75)', color: '#fff', textAlign: 'center' }} colSpan={2}>Table 2 — Multiplier by Net Monthly Salary (not for Cat D)</th>
+                        </tr>
+                        <tr>
+                          <th style={{ color: '#38bdf8', minWidth: '180px' }}>Net Monthly Salary</th>
+                          <th style={{ color: '#34d399' }}>Multiplier (x)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(policyData?.salaryMultiplierSlabs || []).map((row, idx) => (
+                          <tr key={idx}>
+                            <td><strong style={{ color: '#38bdf8', fontSize: '0.92rem' }}>{row.label}</strong></td>
                             <td>
                               <div className="table-input-cell highlight" style={{ background: 'rgba(52, 211, 153, 0.1)', border: '1px solid rgba(52, 211, 153, 0.4)' }}>
-                                <input 
+                                <input
                                   type="number"
                                   style={{ color: '#34d399', fontWeight: 800 }}
-                                  value={row.multiplier ?? (idx === 0 ? 24 : (idx === 1 ? 26 : (idx === 2 ? 28 : 30)))}
+                                  value={row.multiplier ?? ''}
                                   onChange={(e) => {
-                                    const val = Number(e.target.value);
                                     const updated = [...(policyData.salaryMultiplierSlabs || [])];
-                                    updated[idx] = { ...updated[idx], multiplier: val };
+                                    updated[idx] = { ...updated[idx], multiplier: e.target.value === '' ? null : Number(e.target.value) };
                                     setPolicyData({ ...policyData, salaryMultiplierSlabs: updated });
                                   }}
                                 />
                                 <span>x</span>
-                              </div>
-                            </td>
-                            <td>
-                              <div className="table-input-cell">
-                                <input 
-                                  type="number"
-                                  value={row.ccObligation ?? 5}
-                                  onChange={(e) => {
-                                    const val = Number(e.target.value);
-                                    const updated = [...(policyData.salaryMultiplierSlabs || [])];
-                                    updated[idx] = { ...updated[idx], ccObligation: val };
-                                    setPolicyData({ ...policyData, salaryMultiplierSlabs: updated });
-                                  }}
-                                />
-                                <span>%</span>
                               </div>
                             </td>
                           </tr>
@@ -7563,7 +7009,7 @@ const UnifiedBankPolicyManager = () => {
                 </div>
               )}
 
-              {!(activeConfigBank?.id === 'smfg' || activeConfigBank?.name?.toLowerCase().includes('smfg') || activeConfigBank?.id === 'piramal' || activeConfigBank?.name?.toLowerCase().includes('piramal') || activeConfigBank?.id === 'bandhan' || activeConfigBank?.name?.toLowerCase().includes('bandhan') || activeConfigBank?.id === 'incred' || activeConfigBank?.name?.toLowerCase().includes('incred') || activeConfigBank?.id === 'axis-fin' || activeConfigBank?.id === 'axis_fin' || activeConfigBank?.id === 'poonawala' || activeConfigBank?.name?.toLowerCase().includes('poonawala') || activeConfigBank?.id === 'tata' || activeConfigBank?.name?.toLowerCase().includes('tata') || (activeConfigBank?.name?.toLowerCase().includes('axis') && activeConfigBank?.name?.toLowerCase().includes('fin')) || activeConfigBank?.id === 'idfc' || activeConfigBank?.name?.toLowerCase().includes('idfc') || activeConfigBank?.id === 'abfl' || activeConfigBank?.name?.toLowerCase().includes('aditya') || activeConfigBank?.name?.toLowerCase().includes('abfl') || activeConfigBank?.id === 'finnable' || activeConfigBank?.name?.toLowerCase().includes('finnable')) && (
+              {!(activeConfigBank?.id === 'au-bank' || activeConfigBank?.id === 'au' || activeConfigBank?.id === 'smfg' || activeConfigBank?.name?.toLowerCase().includes('smfg') || activeConfigBank?.id === 'piramal' || activeConfigBank?.name?.toLowerCase().includes('piramal') || activeConfigBank?.id === 'bandhan' || activeConfigBank?.name?.toLowerCase().includes('bandhan') || activeConfigBank?.id === 'incred' || activeConfigBank?.name?.toLowerCase().includes('incred') || activeConfigBank?.id === 'axis-fin' || activeConfigBank?.id === 'axis_fin' || activeConfigBank?.id === 'poonawala' || activeConfigBank?.name?.toLowerCase().includes('poonawala') || activeConfigBank?.id === 'tata' || activeConfigBank?.name?.toLowerCase().includes('tata') || (activeConfigBank?.name?.toLowerCase().includes('axis') && activeConfigBank?.name?.toLowerCase().includes('fin')) || activeConfigBank?.id === 'idfc' || activeConfigBank?.name?.toLowerCase().includes('idfc') || activeConfigBank?.id === 'abfl' || activeConfigBank?.name?.toLowerCase().includes('aditya') || activeConfigBank?.name?.toLowerCase().includes('abfl') || activeConfigBank?.id === 'finnable' || activeConfigBank?.name?.toLowerCase().includes('finnable')) && (
                 <div className="table-responsive">
                 <table className="policy-table">
                   <thead>
@@ -7591,7 +7037,7 @@ const UnifiedBankPolicyManager = () => {
                           <th style={{ color: '#38bdf8' }}>₹30k–₹35k (65% FOIR)</th>
                           <th style={{ color: '#38bdf8' }}>₹35k+ (70% Max FOIR)</th>
                           <th style={{ color: '#38bdf8' }}>Profile Multiplier (12x to 30x)</th>
-                          <th>Credit Card Obligation (Max 2 CC BT)</th>
+                          <th>Credit Card Obligation (% of outstanding)</th>
                         </>
                       ) : (activeConfigBank?.id === 'cholamandalam' || activeConfigBank?.id === 'chola' || activeConfigBank?.name?.toLowerCase().includes('chola')) ? (
                         <>
@@ -7599,7 +7045,7 @@ const UnifiedBankPolicyManager = () => {
                           <th style={{ color: '#fb923c' }}>₹30k+ (Max FOIR %)</th>
                           <th style={{ color: '#fb923c' }}>25k–30k Multiplier</th>
                           <th style={{ color: '#fb923c' }}>30k+ Multiplier (25x–35x)</th>
-                          <th>Credit Card Obligation (Max 6 CC BT)</th>
+                          <th>Credit Card Obligation (% of outstanding)</th>
                         </>
                       ) : (activeConfigBank?.id === 'bajaj' || activeConfigBank?.name?.toLowerCase().includes('bajaj')) ? (
                         <>
@@ -7609,7 +7055,7 @@ const UnifiedBankPolicyManager = () => {
                           <th style={{ color: '#38bdf8' }}>₹75K – ₹2L Mult</th>
                           <th style={{ color: '#38bdf8' }}>&ge; ₹2L Mult</th>
                           <th style={{ color: '#38bdf8' }}>FOIR (&lt;50k / &ge;50k)</th>
-                          <th>CC Obligation (Max 6x Sal)</th>
+                          <th>Credit Card Obligation (% of outstanding)</th>
                         </>
                       ) : (activeConfigBank?.id === 'au-bank' || activeConfigBank?.id === 'au' || activeConfigBank?.name?.toLowerCase().includes('au ')) ? (
                         <>
@@ -7617,7 +7063,7 @@ const UnifiedBankPolicyManager = () => {
                           <th style={{ color: '#c084fc' }}>₹50k – &lt;₹75k (FOIR / Mult)</th>
                           <th style={{ color: '#c084fc' }}>₹75k – &lt;₹100k (FOIR / Mult)</th>
                           <th style={{ color: '#c084fc' }}>&ge; ₹100k (FOIR / Mult)</th>
-                          <th>Credit Card Obligation (ONLY PL BT)</th>
+                          <th>Credit Card Obligation (% of outstanding)</th>
                         </>
                       ) : (activeConfigBank?.id === 'hdfc' || activeConfigBank?.name?.toLowerCase().includes('hdfc')) ? (
                         <>
@@ -7636,19 +7082,20 @@ const UnifiedBankPolicyManager = () => {
                         </>
                       ) : (activeConfigBank?.id === 'icici' || activeConfigBank?.name?.toLowerCase().includes('icici')) ? (
                         <>
-                          <th style={{ color: '#38bdf8' }}>CIBIL &amp; Salary Criteria (Excel)</th>
-                          <th style={{ color: '#38bdf8' }}>Standard Base FOIR (%)</th>
-                          <th style={{ color: '#38bdf8' }}>Standard Max FOIR (%)</th>
-                          <th style={{ color: '#34d399' }}>HL Running Bonus FOIR (+5%)</th>
+                          <th style={{ color: '#38bdf8' }}>Base FOIR — salary &lt; ₹30K (%)</th>
+                          <th style={{ color: '#38bdf8' }}>Max FOIR — salary ≥ ₹50K (%) <span style={{ fontWeight: 400, color: '#94a3b8' }}>(₹30K–₹50K: 55%, Open Market 50%)</span></th>
+                          <th style={{ color: '#34d399' }}>Home Loan running FOIR — any salary (%)</th>
                           <th>Credit Card Obligation (5%)</th>
                         </>
                       ) : (
                         <>
                           <th>{activeConfigBank?.id === 'icici' ? 'Standard Base FOIR (45%)' : (activeConfigBank?.id === 'indusind' ? '₹20K – ₹35K FOIR' : (activeConfigBank?.id === 'bandhan' ? '≤ ₹30K Salary FOIR' : '₹25K – ₹35K Salary FOIR'))}</th>
                           <th>{activeConfigBank?.id === 'icici' ? 'Standard Max FOIR (55%–65%)' : (activeConfigBank?.id === 'indusind' ? '₹35K – ₹50K FOIR' : (activeConfigBank?.id === 'bandhan' ? '₹30K – ₹50K FOIR' : '₹35K – ₹40K Salary FOIR'))}</th>
-                          <th>{activeConfigBank?.id === 'icici' ? 'HL Running FOIR (70%)' : (activeConfigBank?.id === 'indusind' ? '≥ ₹50K Max FOIR (Owned/HL)' : (activeConfigBank?.id === 'bandhan' ? '> ₹75K Max FOIR' : '₹40K+ Salary Max FOIR'))}</th>
+                          <th>{activeConfigBank?.id === 'icici' ? 'HL Running FOIR (70%)' : (activeConfigBank?.id === 'indusind' ? '≥ ₹50K FOIR (Owned house)' : (activeConfigBank?.id === 'bandhan' ? '> ₹75K Max FOIR' : '₹40K+ Salary Max FOIR'))}</th>
                           {activeConfigBank?.id === 'indusind' ? (
                             <>
+                              <th style={{ color: '#fde047' }}>≥ ₹50K FOIR (Rented house)</th>
+                              <th style={{ color: '#34d399' }}>HL / LAP running FOIR (≥ ₹50K)</th>
                               <th style={{ color: '#38bdf8', whiteSpace: 'nowrap', borderBottom: '2px solid rgba(56, 189, 248, 0.5)' }}>&lt; ₹75K Multiplier</th>
                               <th style={{ color: '#38bdf8', whiteSpace: 'nowrap', borderBottom: '2px solid rgba(56, 189, 248, 0.5)' }}>₹75K–₹1.25L Multiplier</th>
                               <th style={{ color: '#38bdf8', whiteSpace: 'nowrap', borderBottom: '2px solid rgba(56, 189, 248, 0.5)' }}>≥ ₹1.25L Multiplier</th>
@@ -7689,9 +7136,11 @@ const UnifiedBankPolicyManager = () => {
                                 <div className="table-input-cell" style={{ width: '75px' }}>
                                   <input 
                                     type="number"
-                                    value={row.mult1 ?? (row.category === 'D' ? 14 : (row.category === 'C' ? 16 : 18))}
+                                    value={row.mult1 === null ? '' : (row.mult1 ?? (row.category === 'D' ? 14 : (row.category === 'C' ? 16 : 18)))}
+                                    placeholder="FOIR only"
+                                    title="Leave empty for FOIR only (no multiplier)"
                                     onChange={(e) => {
-                                      const val = Number(e.target.value);
+                                      const val = e.target.value === '' ? null : Number(e.target.value);
                                       const updated = [...policyData.foirMultiplier];
                                       updated[idx].mult1 = val;
                                       setPolicyData({ ...policyData, foirMultiplier: updated });
@@ -7719,9 +7168,11 @@ const UnifiedBankPolicyManager = () => {
                                 <div className="table-input-cell" style={{ width: '75px' }}>
                                   <input 
                                     type="number"
-                                    value={row.mult2 ?? (row.category === 'D' ? 15 : (row.category === 'C' ? 18 : 20))}
+                                    value={row.mult2 === null ? '' : (row.mult2 ?? (row.category === 'D' ? 15 : (row.category === 'C' ? 18 : 20)))}
+                                    placeholder="FOIR only"
+                                    title="Leave empty for FOIR only (no multiplier)"
                                     onChange={(e) => {
-                                      const val = Number(e.target.value);
+                                      const val = e.target.value === '' ? null : Number(e.target.value);
                                       const updated = [...policyData.foirMultiplier];
                                       updated[idx].mult2 = val;
                                       setPolicyData({ ...policyData, foirMultiplier: updated });
@@ -7749,9 +7200,11 @@ const UnifiedBankPolicyManager = () => {
                                 <div className="table-input-cell" style={{ width: '75px' }}>
                                   <input 
                                     type="number"
-                                    value={row.mult3 ?? (row.category === 'D' ? 16 : (row.category === 'C' ? 20 : 24))}
+                                    value={row.mult3 === null ? '' : (row.mult3 ?? (row.category === 'D' ? 16 : (row.category === 'C' ? 20 : 24)))}
+                                    placeholder="FOIR only"
+                                    title="Leave empty for FOIR only (no multiplier)"
                                     onChange={(e) => {
-                                      const val = Number(e.target.value);
+                                      const val = e.target.value === '' ? null : Number(e.target.value);
                                       const updated = [...policyData.foirMultiplier];
                                       updated[idx].mult3 = val;
                                       setPolicyData({ ...policyData, foirMultiplier: updated });
@@ -7779,9 +7232,11 @@ const UnifiedBankPolicyManager = () => {
                                 <div className="table-input-cell highlight" style={{ width: '75px' }}>
                                   <input 
                                     type="number"
-                                    value={row.mult4 ?? row.multiplier ?? (row.category === 'D' ? 16 : (row.category === 'C' ? 20 : 24))}
+                                    value={row.mult4 === null ? '' : (row.mult4 ?? row.multiplier ?? (row.category === 'D' ? 16 : (row.category === 'C' ? 20 : 24)))}
+                                    placeholder="FOIR only"
+                                    title="Leave empty for FOIR only (no multiplier)"
                                     onChange={(e) => {
-                                      const val = Number(e.target.value);
+                                      const val = e.target.value === '' ? null : Number(e.target.value);
                                       const updated = [...policyData.foirMultiplier];
                                       updated[idx].mult4 = val;
                                       updated[idx].multiplier = val;
@@ -7804,7 +7259,7 @@ const UnifiedBankPolicyManager = () => {
                                     setPolicyData({ ...policyData, foirMultiplier: updated });
                                   }}
                                 />
-                                <span>% (BT Not Allowed)</span>
+                                <span>% of card outstanding</span>
                               </div>
                             </td>
                           </>
@@ -7882,7 +7337,7 @@ const UnifiedBankPolicyManager = () => {
                                     setPolicyData({ ...policyData, foirMultiplier: updated });
                                   }}
                                 />
-                                <span>% (2 CC BT w/ 1 PL)</span>
+                                <span>% of card outstanding</span>
                               </div>
                             </td>
                           </>
@@ -7960,7 +7415,7 @@ const UnifiedBankPolicyManager = () => {
                                     setPolicyData({ ...policyData, foirMultiplier: updated });
                                   }}
                                 />
-                                <span>% (Max 2 CC BT)</span>
+                                <span>% of card outstanding</span>
                               </div>
                             </td>
                           </>
@@ -8039,7 +7494,7 @@ const UnifiedBankPolicyManager = () => {
                                     setPolicyData({ ...policyData, foirMultiplier: updated });
                                   }}
                                 />
-                                <span>% (Max 6 CC BT)</span>
+                                <span>% of card outstanding</span>
                               </div>
                             </td>
                           </>
@@ -8153,7 +7608,7 @@ const UnifiedBankPolicyManager = () => {
                                     setPolicyData({ ...policyData, foirMultiplier: updated });
                                   }}
                                 />
-                                <span>% (Max 6x Sal)</span>
+                                <span>% of card outstanding</span>
                               </div>
                             </td>
                           </>
@@ -8292,7 +7747,7 @@ const UnifiedBankPolicyManager = () => {
                                     setPolicyData({ ...policyData, foirMultiplier: updated });
                                   }}
                                 />
-                                <span>% (ONLY PL BT)</span>
+                                <span>% of card outstanding</span>
                               </div>
                             </td>
                           </>
@@ -8334,18 +7789,18 @@ const UnifiedBankPolicyManager = () => {
                                 <div className="table-input-cell" style={{ width: '85px' }}>
                                   <input 
                                     type="number"
-                                    value={row.slab1Foir ?? ((row.category === 'C' || row.category === 'D') ? 40 : 50)}
+                                    value={row.slab35kFoir ?? row.slab1Foir ?? ''}
                                     onChange={(e) => {
                                       const val = Number(e.target.value);
                                       const updated = [...policyData.foirMultiplier];
-                                      updated[idx].slab1Foir = val;
+                                      updated[idx].slab35kFoir = val; // ₹35K–₹50K has its own FOIR
                                       setPolicyData({ ...policyData, foirMultiplier: updated });
                                     }}
                                   />
                                   <span>%</span>
                                 </div>
                                 <div className="table-input-cell" style={{ width: '75px', background: '#0b1329', border: '1.5px solid rgba(56, 189, 248, 0.45)' }}>
-                                  <input 
+                                  <input
                                     type="number"
                                     style={{ color: '#38bdf8', fontWeight: 800 }}
                                     value={row.mult1_35k ?? ((row.category === 'C' || row.category === 'D') ? 15 : (row.category === 'B' ? 18 : 22))}
@@ -8554,11 +8009,6 @@ const UnifiedBankPolicyManager = () => {
                         ) : (activeConfigBank?.id === 'icici' || activeConfigBank?.name?.toLowerCase().includes('icici')) ? (
                           <>
                             <td>
-                              <span style={{ color: '#cbd5e1', fontSize: '0.8rem', fontWeight: 600 }}>
-                                {row.criteria || (row.category === 'Govt' ? 'CIBIL 725-775 + 25K+ Sal' : (row.category === 'Open Market' ? 'CIBIL 750+ + 50K+ Sal' : 'CIBIL 725-775 + 30K+ Sal'))}
-                              </span>
-                            </td>
-                            <td>
                               <div className="table-input-cell">
                                 <input 
                                   type="number"
@@ -8674,11 +8124,41 @@ const UnifiedBankPolicyManager = () => {
                                     setPolicyData({ ...policyData, foirMultiplier: updated });
                                   }}
                                 />
-                                <span>% {activeConfigBank?.id === 'icici' ? '(HL: 70%)' : (activeConfigBank?.id === 'indusind' ? '(70–75%)' : '(Up to 75%)')}</span>
+                                <span>% {activeConfigBank?.id === 'icici' ? '(HL: 70%)' : (activeConfigBank?.id === 'indusind' ? '' : '(Up to 75%)')}</span>
                               </div>
                             </td>
                             {activeConfigBank?.id === 'indusind' ? (
                               <>
+                                <td>
+                                  <div className="table-input-cell">
+                                    <input
+                                      type="number"
+                                      value={row.rentedFoir ?? ''}
+                                      placeholder="—"
+                                      onChange={(e) => {
+                                        const updated = [...policyData.foirMultiplier];
+                                        updated[idx] = { ...updated[idx], rentedFoir: e.target.value === '' ? null : Number(e.target.value) };
+                                        setPolicyData({ ...policyData, foirMultiplier: updated });
+                                      }}
+                                    />
+                                    <span>%</span>
+                                  </div>
+                                </td>
+                                <td>
+                                  <div className="table-input-cell">
+                                    <input
+                                      type="number"
+                                      value={row.hlLapFoir ?? ''}
+                                      placeholder="—"
+                                      onChange={(e) => {
+                                        const updated = [...policyData.foirMultiplier];
+                                        updated[idx] = { ...updated[idx], hlLapFoir: e.target.value === '' ? null : Number(e.target.value) };
+                                        setPolicyData({ ...policyData, foirMultiplier: updated });
+                                      }}
+                                    />
+                                    <span>%</span>
+                                  </div>
+                                </td>
                                 <td>
                                   <div className="table-input-cell" style={{ background: '#0b1329', border: '1.5px solid rgba(56, 189, 248, 0.45)', minWidth: '95px' }}>
                                     <input 
@@ -8942,7 +8422,7 @@ const UnifiedBankPolicyManager = () => {
                       <div style={{ marginTop: '5px' }}>• Min Applicant Age: <strong>21 Years</strong> (`21`)</div>
                       <div style={{ marginTop: '3px' }}>• Max Age at Loan Time: <strong>Private: 60 Years / Govt: 65 Years (Pensioner Profile)</strong> (`PVT 60 AND GOVT 65(PENSIONER PROFILE)`)</div>
                       <div style={{ marginTop: '3px' }}>• Retirement Age: <strong>65 Years</strong> (`65`)</div>
-                      <div style={{ marginTop: '3px', color: '#86efac' }}>• Work Experience: <strong>Current Company 2 Years</strong> (`CURRENT COM 2 YEARS`)</div>
+                      <div style={{ marginTop: '3px', color: '#86efac' }}>• Work Experience: <strong>Total work experience (all jobs): Govt 3 Months · Private Cat Super A / A 12 Months · Private Cat B / C / D 24 Months</strong></div>
                     </div>
                     <div style={{ background: 'rgba(15, 23, 42, 0.65)', padding: '10px 14px', borderRadius: '6px', border: '1px solid rgba(249, 115, 22, 0.25)' }}>
                       <strong style={{ color: '#fdba74', fontSize: '0.88rem' }}>📌 Financial & Credit Criteria:</strong>
@@ -8974,7 +8454,7 @@ const UnifiedBankPolicyManager = () => {
                       <strong style={{ color: '#fb923c', fontSize: '0.88rem' }}>📌 Age & Experience Requirements:</strong>
                       <div style={{ marginTop: '5px' }}>• Min Applicant Age: <strong>21 Years</strong> | Co-Applicant Age: <strong>23 Years</strong></div>
                       <div style={{ marginTop: '3px' }}>• Max Age at Loan Time: <strong>60 Years</strong> | Retirement Age: <strong>60 Years</strong></div>
-                      <div style={{ marginTop: '3px', color: '#86efac' }}>• Work Experience: <strong>Total 1 Year (12M) &amp; Current Company 6 Months</strong></div>
+                      <div style={{ marginTop: '3px', color: '#86efac' }}>• Work Experience: <strong>12 Months total work experience (all jobs)</strong></div>
                     </div>
                     <div style={{ background: 'rgba(15, 23, 42, 0.65)', padding: '10px 14px', borderRadius: '6px', border: '1px solid rgba(56, 189, 248, 0.25)' }}>
                       <strong style={{ color: '#38bdf8', fontSize: '0.88rem' }}>📌 Financial & Credit Card Rules:</strong>
@@ -9006,7 +8486,7 @@ const UnifiedBankPolicyManager = () => {
                       <strong style={{ color: '#f87171', fontSize: '0.88rem' }}>📌 Age &amp; Experience Requirements:</strong>
                       <div style={{ marginTop: '5px' }}>• Min Applicant Age: <strong>21 Years</strong> | Max Age at Loan Maturity: <strong>60 Years</strong></div>
                       <div style={{ marginTop: '3px' }}>• Retirement Age: <strong>60 Years</strong></div>
-                      <div style={{ marginTop: '3px', color: '#86efac' }}>• Work Experience: <strong>1 Month in Current Company</strong> (`1 Month`)</div>
+                      <div style={{ marginTop: '3px', color: '#86efac' }}>• Work Experience: <strong>1 Month total work experience (all jobs)</strong></div>
                     </div>
                     <div style={{ background: 'rgba(15, 23, 42, 0.65)', padding: '10px 14px', borderRadius: '6px', border: '1px solid rgba(56, 189, 248, 0.25)' }}>
                       <strong style={{ color: '#38bdf8', fontSize: '0.88rem' }}>📌 Financial &amp; Credit Card Rules:</strong>
@@ -9038,7 +8518,7 @@ const UnifiedBankPolicyManager = () => {
                       <strong style={{ color: '#f87171', fontSize: '0.88rem' }}>📌 Age &amp; Experience Requirements:</strong>
                       <div style={{ marginTop: '5px' }}>• Min Applicant Age: <strong>21 Years</strong> | Max Age at Loan Maturity: <strong>60 Years</strong></div>
                       <div style={{ marginTop: '3px' }}>• Retirement Age: <strong>60 Years</strong></div>
-                      <div style={{ marginTop: '3px', color: '#86efac' }}>• Work Experience: <strong>1 Month in Current Company &amp; Overall 1 Year</strong> (`1 MONTHS CURRENT COM AND OVERALL 1YEARS`)</div>
+                      <div style={{ marginTop: '3px', color: '#86efac' }}>• Work Experience: <strong>12 Months total work experience (all jobs)</strong></div>
                     </div>
                     <div style={{ background: 'rgba(15, 23, 42, 0.65)', padding: '10px 14px', borderRadius: '6px', border: '1px solid rgba(245, 158, 11, 0.25)' }}>
                       <strong style={{ color: '#f59e0b', fontSize: '0.88rem' }}>📌 Financial &amp; Special Obligation Rules:</strong>
@@ -9110,12 +8590,11 @@ const UnifiedBankPolicyManager = () => {
                     <div style={{ background: 'rgba(15, 23, 42, 0.65)', padding: '10px 14px', borderRadius: '6px', border: '1px solid rgba(245, 158, 11, 0.25)' }}>
                       <strong style={{ color: '#f59e0b', fontSize: '0.88rem' }}>📌 Financial, NMI &amp; Salary Criteria:</strong>
                       <div style={{ marginTop: '5px' }}>• Min Salary Slabs: <strong>Listed ₹20,000 / Unlisted ₹25,000 / NTC ₹30,000</strong> (Listed &amp; Govt only)</div>
-                      <div style={{ marginTop: '3px', color: '#38bdf8' }}>• Priority 1 NMI (Super A, A, B, D Govt): <strong>Metro: ₹30,000 | Non-Metro: ₹20,000</strong></div>
-                      <div style={{ marginTop: '3px', color: '#fb923c' }}>• Priority 0 NMI (Cat C / Others / Unlisted): <strong>Metro: ₹35,000 | Non-Metro: ₹25,000</strong></div>
+                      <div style={{ marginTop: '3px', color: '#38bdf8' }}>• Min salary — Super A, A, B, D (Govt): <strong>Metro: ₹30,000 | Non-Metro: ₹20,000</strong></div>
+                      <div style={{ marginTop: '3px', color: '#fb923c' }}>• Min salary — Cat C / Others / Unlisted: <strong>Metro: ₹35,000 | Non-Metro: ₹25,000</strong></div>
                       <div style={{ marginTop: '3px', color: '#f472b6' }}>• NTC (-1, 0 CIBIL): <strong>₹30,000 both Metro &amp; Non-Metro</strong> (Allowed ONLY for Super A, Cat A, Cat B &amp; Cat D Govt)</div>
-                      <div style={{ marginTop: '3px', color: '#fca5a5' }}>• Cash Salary: <strong>NOT considered</strong>. Variable pay (Incentives, bonus, 1-time allowances) to be deducted</div>
+                      <div style={{ marginTop: '3px', color: '#fca5a5' }}>• Variable pay (Incentives, bonus, 1-time allowances) to be deducted</div>
                       <div style={{ marginTop: '3px', color: '#f87171' }}>• Balance Transfer (BT): <strong>ONLY Personal Loan BT</strong> (Credit Card BT strictly NOT allowed)</div>
-                      <div style={{ marginTop: '3px', color: '#4ade80' }}>• Bachelor Capping: <strong>Removed (No Restriction as per policy)</strong></div>
                     </div>
                   </div>
                 </div>
@@ -9343,18 +8822,6 @@ const UnifiedBankPolicyManager = () => {
                               }}
                             /><span>CC BT Allowed</span>
                           </div>
-                          <div className="table-input-cell">
-                            <span>Max BT: </span>
-                            <input 
-                              type="number" style={{ width: '45px', textAlign: 'center' }}
-                              value={policyData?.abflDemographics?.maxCcBtSalaryMultiplier ?? 6}
-                              onChange={(e) => {
-                                const val = Number(e.target.value);
-                                const curr = policyData?.abflDemographics || {};
-                                setPolicyData({ ...policyData, abflDemographics: { ...curr, maxCcBtSalaryMultiplier: val } });
-                              }}
-                            /><span>x Salary</span>
-                          </div>
                         </div>
                       </div>
                     </div>
@@ -9396,7 +8863,7 @@ const UnifiedBankPolicyManager = () => {
                       <td>{(activeConfigBank?.id === 'bajaj' || activeConfigBank?.name?.toLowerCase().includes('bajaj')) ? 'Excel Policy: MINIMUM APLICANT AGE: 23 YEARS' : 'Minimum age required at loan application stage'}</td>
                     </tr>
                     <tr>
-                      <td><strong>Maximum Age at Loan Maturity (Private)</strong></td>
+                      <td><strong>Maximum Age at Application</strong></td>
                       <td>
                         <div className="table-input-cell">
                           <input 
@@ -9556,7 +9023,7 @@ const UnifiedBankPolicyManager = () => {
                       </td>
                     </tr>
                     <tr>
-                      <td><strong>{(activeConfigBank?.id === 'smfg' || activeConfigBank?.name?.toLowerCase().includes('smfg')) ? 'Minimum Work Experience (Current Company)' : ((activeConfigBank?.id === 'kotak' || activeConfigBank?.name?.toLowerCase().includes('kotak')) ? 'Minimum Work Experience (Current Company)' : ((activeConfigBank?.id === 'bandhan' || activeConfigBank?.name?.toLowerCase().includes('bandhan')) ? 'Minimum Total Work Experience (Overall)' : 'Minimum Total Work Experience'))}</strong></td>
+                      <td><strong>{(activeConfigBank?.id === 'smfg' || activeConfigBank?.name?.toLowerCase().includes('smfg')) ? 'Minimum Total Work Experience' : ((activeConfigBank?.id === 'kotak' || activeConfigBank?.name?.toLowerCase().includes('kotak')) ? 'Minimum Total Work Experience' : ((activeConfigBank?.id === 'bandhan' || activeConfigBank?.name?.toLowerCase().includes('bandhan')) ? 'Minimum Total Work Experience' : ((activeConfigBank?.id === 'chola' || activeConfigBank?.id === 'cholamandalam') ? 'Minimum Total Work Experience — Private Cat A (Govt 3 months, Cat B/C/D 24 months)' : 'Minimum Total Work Experience')))}</strong></td>
                       <td>
                         <div className="table-input-cell">
                           <input 
@@ -9568,7 +9035,7 @@ const UnifiedBankPolicyManager = () => {
                                 : ((activeConfigBank?.id === 'kotak' || activeConfigBank?.name?.toLowerCase().includes('kotak'))
                                   ? (policyData?.demographics?.minExperienceCurrent ?? 1)
                                   : ((activeConfigBank?.id === 'bandhan' || activeConfigBank?.name?.toLowerCase().includes('bandhan'))
-                                    ? (policyData?.demographics?.minExperienceTotal ?? 12)
+                                    ? (policyData?.demographics?.minExperienceCurrent ?? 12)
                                     : (policyData?.demographics?.minExperienceTotal ?? 12))))}
                             onChange={(e) => {
                               const val = Number(e.target.value);
@@ -9589,13 +9056,13 @@ const UnifiedBankPolicyManager = () => {
                         {(activeConfigBank?.id === 'bajaj' || activeConfigBank?.name?.toLowerCase().includes('bajaj'))
                           ? 'Excel Policy: MINI WORK EXPRINCE: NO REQUIRED'
                           : (activeConfigBank?.id === 'smfg' || activeConfigBank?.name?.toLowerCase().includes('smfg'))
-                            ? 'Excel Policy: CURRENT COM 2 YEARS (Minimum 2 years experience in current employer)'
+                            ? 'Excel Policy: 2 Years (24 Months) total work experience (all jobs)'
                             : (activeConfigBank?.id === 'au-bank' || activeConfigBank?.name?.toLowerCase().includes('au ') || activeConfigBank?.id === 'au')
                               ? 'Excel Policy: MINI WORK EXPRINCE: 1YEARS'
                               : (activeConfigBank?.id === 'kotak' || activeConfigBank?.name?.toLowerCase().includes('kotak'))
-                                ? 'Excel Policy: 1 Month current company experience'
+                                ? 'Excel Policy: 1 Month total work experience (all jobs)'
                                 : (activeConfigBank?.id === 'bandhan' || activeConfigBank?.name?.toLowerCase().includes('bandhan'))
-                                  ? 'Excel Policy: 1 MONTHS CURRENT COM AND OVERALL 1YEARS'
+                                  ? 'Excel Policy: OVERALL 1 YEAR total work experience'
                                   : 'Cumulative work experience across previous employers'}
                       </td>
                     </tr>
@@ -9619,6 +9086,7 @@ const UnifiedBankPolicyManager = () => {
                       <td>650</td>
                       <td>Bureau credit score below which applications are rejected</td>
                     </tr>
+                    {!['kotak', 'icici', 'hdfc', 'chola', 'cholamandalam'].includes(activeConfigBank?.id) && (
                     <tr>
                       <td><strong>Credit Card Obligation Factor</strong></td>
                       <td>
@@ -9639,6 +9107,129 @@ const UnifiedBankPolicyManager = () => {
                       </td>
                       <td>{(activeConfigBank?.id === 'bandhan' || activeConfigBank?.name?.toLowerCase().includes('bandhan')) ? '3%' : '5%'}</td>
                       <td>{(activeConfigBank?.id === 'bandhan' || activeConfigBank?.name?.toLowerCase().includes('bandhan')) ? 'Excel Policy: CC OBLIGATION: 3%' : 'Standard monthly obligation percentage applied against credit card outstanding balance'}</td>
+                    </tr>
+                    )}
+                    <tr>
+                      <td><strong>Incentive Counted as Income</strong></td>
+                      <td>
+                        <div className="table-input-cell">
+                          <input 
+                            type="number"
+                            min="0"
+                            max="100"
+                            value={policyData?.demographics?.incentivePercent ?? 0}
+                            onChange={(e) => {
+                              const val = Number(e.target.value);
+                              setPolicyData(prev => ({
+                                ...prev,
+                                demographics: { ...(prev?.demographics || DEFAULT_DEMOGRAPHIC_RULES), incentivePercent: val }
+                              }));
+                            }}
+                          />
+                          <span>%</span>
+                        </div>
+                      </td>
+                      <td>{Number(policyData?.demographics?.incentivePercent) > 0 ? `${policyData.demographics.incentivePercent}%` : 'No — not counted'}</td>
+                      <td>Share of the customer's average monthly incentive added to salary for eligibility (0% = salary only, 100% = full incentive). Source: AKSHAY BOHRA sheet</td>
+                    </tr>
+                    {/* The cap only makes sense when the bank counts incentive at all (0% = not counted → row hidden) */}
+                    {Number(policyData?.demographics?.incentivePercent) > 0 && (
+                    <tr>
+                      <td><strong>Incentive Max (% of Salary)</strong></td>
+                      <td>
+                        <div className="table-input-cell">
+                          <input type="number" min="0" placeholder="No cap" value={policyData?.demographics?.incentiveMaxPercentOfSalary ?? ''}
+                            onChange={(e) => { const val = e.target.value === '' ? null : Number(e.target.value); setPolicyData(prev => ({ ...prev, demographics: { ...(prev?.demographics || DEFAULT_DEMOGRAPHIC_RULES), incentiveMaxPercentOfSalary: val } })); }} />
+                          <span>%</span>
+                        </div>
+                      </td>
+                      <td>{policyData?.demographics?.incentiveMaxPercentOfSalary ? `${policyData.demographics.incentiveMaxPercentOfSalary}% of salary` : 'No cap — full counted incentive'}</td>
+                      <td>Counted incentive never more than this share of salary (Poonawalla: 25% of salary). Empty = no cap. This row applies only when incentive is counted</td>
+                    </tr>
+                    )}
+                    <tr>
+                      <td><strong>Unlisted Company (not in this bank's list)</strong></td>
+                      <td>
+                        <div className="table-input-cell" style={{ flexWrap: 'wrap', gap: '6px' }}>
+                          <select value={policyData?.demographics?.unlistedAllowed === true ? 'yes' : policyData?.demographics?.unlistedAllowed === false ? 'no' : ''}
+                            onChange={(e) => { const v = e.target.value; setPolicyData(prev => ({ ...prev, demographics: { ...(prev?.demographics || DEFAULT_DEMOGRAPHIC_RULES), unlistedAllowed: v === 'yes' ? true : v === 'no' ? false : null } })); }}>
+                            <option value="">Not set</option>
+                            <option value="yes">Allowed</option>
+                            <option value="no">Not allowed</option>
+                          </select>
+                          <span>Min ₹</span>
+                          <input type="number" style={{ width: '80px' }} placeholder="normal" value={policyData?.demographics?.unlistedMinSalary ?? ''}
+                            onChange={(e) => { const val = e.target.value === '' ? null : Number(e.target.value); setPolicyData(prev => ({ ...prev, demographics: { ...(prev?.demographics || DEFAULT_DEMOGRAPHIC_RULES), unlistedMinSalary: val } })); }} />
+                          <span style={{ background: 'rgba(245, 130, 32, 0.15)', border: '1px solid rgba(245, 130, 32, 0.45)', color: '#fdba74', borderRadius: '6px', padding: '4px 10px', fontWeight: 700, whiteSpace: 'nowrap' }}>{activeConfigBank?.id === 'idfc' ? 'ROI = IDFC Unlisted table (Table 3)' : 'ROI = Cat D rate + 2% (fixed)'}</span>
+                          <span>Max ₹</span>
+                          <input type="number" style={{ width: '90px' }} placeholder="normal" value={policyData?.demographics?.unlistedMaxLoan ?? ''}
+                            onChange={(e) => { const val = e.target.value === '' ? null : Number(e.target.value); setPolicyData(prev => ({ ...prev, demographics: { ...(prev?.demographics || DEFAULT_DEMOGRAPHIC_RULES), unlistedMaxLoan: val } })); }} />
+                        </div>
+                      </td>
+                      <td>{policyData?.demographics?.unlistedAllowed === false ? 'No — not allowed' :policyData?.demographics?.unlistedAllowed === true ? `Allowed · ROI = ${activeConfigBank?.id === 'idfc' ? 'Unlisted table' : 'Cat D + 2%'}${policyData?.demographics?.unlistedMaxLoan ? ` · max ₹${policyData.demographics.unlistedMaxLoan / 100000}L` : ''}` : 'Not set'}</td>
+                      <td>Company not found in this bank's company list. Not allowed → bank rejected; Allowed → minimum salary and maximum loan above (empty = normal rules). ROI (not editable): this bank’s Category D rate + 2%; a bank that has its own unlisted rate table (IDFC) uses that table instead. Source: AKSHAY BOHRA sheet</td>
+                    </tr>
+                    {(activeConfigBank?.id === 'poonawala' || activeConfigBank?.name?.toLowerCase().includes('poonawal')) && (
+                      <>
+                        <tr>
+                          <td><strong>New to Credit (CIBIL 0 / -1) Allowed</strong></td>
+                          <td>
+                            <div className="table-input-cell">
+                              <select
+                                value={policyData?.demographics?.allowNtcInTier1And2AndCatA === false ? 'no' : 'yes'}
+                                onChange={(e) => {
+                                  const val = e.target.value === 'yes';
+                                  setPolicyData(prev => ({ ...prev, demographics: { ...(prev?.demographics || DEFAULT_DEMOGRAPHIC_RULES), allowNtcInTier1And2AndCatA: val } }));
+                                }}
+                              >
+                                <option value="yes">Yes</option>
+                                <option value="no">No</option>
+                              </select>
+                            </div>
+                          </td>
+                          <td>Yes</td>
+                          <td>Only for Category A / Super A companies in Metro, Tier 1 and Tier 2 cities. Minimum CIBIL 700 for everyone else.</td>
+                        </tr>
+                        <tr>
+                          <td><strong>Max Card BT Outstanding (× Salary)</strong></td>
+                          <td>
+                            <div className="table-input-cell">
+                              <input
+                                type="number"
+                                min="0"
+                                value={policyData?.demographics?.maxCcPosMultiplier ?? ''}
+                                onChange={(e) => {
+                                  const val = e.target.value === '' ? null : Number(e.target.value);
+                                  setPolicyData(prev => ({ ...prev, demographics: { ...(prev?.demographics || DEFAULT_DEMOGRAPHIC_RULES), maxCcPosMultiplier: val } }));
+                                }}
+                              />
+                              <span>× Salary</span>
+                            </div>
+                          </td>
+                          <td>4×</td>
+                          <td>Excel: CC POS more than 4 times not allowed — only for card BT: cards selected for BT above this × salary → card BT not allowed (PL BT still allowed)</td>
+                        </tr>
+                      </>
+                    )}
+                    {/* Bachelor (single) maximum loan — every bank */}
+                    <tr>
+                      <td><strong>Bachelor (Single) Max Loan Amount</strong></td>
+                      <td>
+                        <div className="table-input-cell highlight">
+                          <span>₹</span>
+                          <input
+                            type="number"
+                            step="100000"
+                            value={policyData?.demographics?.bachelorMaxLoan ?? 2000000}
+                            onChange={(e) => {
+                              const val = e.target.value === '' ? null : Number(e.target.value);
+                              setPolicyData(prev => ({ ...prev, demographics: { ...(prev?.demographics || DEFAULT_DEMOGRAPHIC_RULES), bachelorMaxLoan: val } }));
+                            }}
+                          />
+                        </div>
+                      </td>
+                      <td>₹20 Lakh</td>
+                      <td>Customer with marital status Single: loan never above this amount, whatever the eligibility (Laxmi Credit rule)</td>
                     </tr>
                     {/* 1. Personal Loan BT Count */}
                     <tr>
@@ -9771,143 +9362,40 @@ const UnifiedBankPolicyManager = () => {
                       </td>
                     </tr>
 
-                    {/* 2b. Max Credit Card BT POS Salary Multiplier */}
+                    {/* 2b. Total BT outstanding as a multiple of salary — only Chola and ABFL (their Excel says so) */}
+                    {['chola', 'cholamandalam', 'abfl'].includes(activeConfigBank?.id) && (
                     <tr>
-                      <td><strong>Max CC BT POS Cap (Salary Multiplier)</strong></td>
+                      <td><strong>Max Total BT Outstanding (× Salary)</strong></td>
                       <td>
                         <div className="table-input-cell highlight">
-                          <input 
+                          <input
                             type="number"
                             step="0.5"
-                            value={policyData?.demographics?.maxCreditCardBTMultiplier ?? (() => {
-                              const bId = activeConfigBank?.id || '';
-                              if (bId === 'poonawala') return 4;
-                              if (bId === 'axis-bank') return 5;
-                              if (bId === 'incred' || bId === 'kotak' || bId === 'bandhan' || bId === 'hdfc' || bId === 'icici' || bId === 'indusind' || bId === 'au' || bId === 'au-bank' || bId === 'lnt') return 0;
-                              return 6;
-                            })()}
+                            placeholder="No limit"
+                            value={policyData?.demographics?.maxBtPosSalaryMultiple ?? ''}
                             onChange={(e) => {
-                              const val = Number(e.target.value);
+                              const val = e.target.value === '' ? null : Number(e.target.value);
                               setPolicyData(prev => ({
                                 ...prev,
-                                demographics: { 
-                                  ...(prev?.demographics || DEFAULT_DEMOGRAPHIC_RULES), 
-                                  maxCreditCardBTMultiplier: val 
-                                }
+                                demographics: { ...(prev?.demographics || DEFAULT_DEMOGRAPHIC_RULES), maxBtPosSalaryMultiple: val }
                               }));
                             }}
                           />
                           <span>x Salary</span>
                         </div>
                       </td>
+                      <td>{policyData?.demographics?.maxBtPosSalaryMultiple ? `${policyData.demographics.maxBtPosSalaryMultiple}x Salary` : 'No limit'}</td>
                       <td>
                         {(() => {
                           const bId = activeConfigBank?.id || '';
-                          if (bId === 'poonawala') return '4x Salary';
-                          if (bId === 'axis-bank') return '5x Salary';
-                          if (bId === 'incred' || bId === 'kotak' || bId === 'bandhan' || bId === 'hdfc' || bId === 'icici' || bId === 'indusind' || bId === 'au' || bId === 'au-bank' || bId === 'lnt') return '0x (No CC BT)';
-                          return '6x Salary';
-                        })()}
-                      </td>
-                      <td>
-                        {(() => {
-                          const bId = activeConfigBank?.id || '';
-                          if (bId === 'abfl') return 'Excel Policy: 6 TIMES SALARY NOT ALLOW FOR CC BT (Capped at 6x net monthly salary)';
-                          if (bId === 'cholamandalam' || bId === 'chola') return 'Excel Policy: 6 TIMES SALARY NOT ALLOW FOR BT (Capped at 6x salary)';
-                          if (bId === 'bajaj') return 'Excel Policy: CC POS <= 6x monthly salary allowed';
-                          if (bId === 'poonawala') return 'Excel Policy: CC POS <= 4x monthly salary allowed';
-                          if (bId === 'axis-bank') return 'Excel Policy: CC POS <= 5x monthly salary allowed';
-                          if (bId === 'incred' || bId === 'kotak' || bId === 'bandhan' || bId === 'hdfc' || bId === 'icici' || bId === 'indusind' || bId === 'au' || bId === 'au-bank' || bId === 'lnt') return 'Excel Policy: CC BT strictly not allowed';
-                          return 'Excel Policy: Maximum permissible credit card POS multiple of monthly income';
+                          if (bId === 'abfl') return 'Excel: SALARY 6 TIME BT ALLOW — total outstanding of all loans and cards selected for BT allowed up to 6× (7× not allowed)';
+                          if (bId === 'cholamandalam' || bId === 'chola') return 'Excel: 6 TIME NOT ALLOW FOR BT — total outstanding of all loans and cards selected for BT allowed up to 5×';
+                          return 'Not in this bank’s Excel: only the BT counts above apply (leave empty)';
                         })()}
                       </td>
                     </tr>
-
-                    {/* 3. Total Combined BT Case Cap */}
-                    <tr>
-                      <td><strong>Total Combined BT Limit (Case Cap)</strong></td>
-                      <td>
-                        <div className="table-input-cell">
-                          <input 
-                            type="number"
-                            value={policyData?.demographics?.totalBtCaseCap ?? (() => {
-                              const bId = activeConfigBank?.id || '';
-                              if (bId === 'kotak' || bId === 'smfg') return 999;
-                              if (bId === 'poonawala') return 8;
-                              if (bId === 'axis-fin' || bId === 'axis') return 7;
-                              if (bId === 'tata' || bId === 'cholamandalam' || bId === 'chola' || bId === 'idfc' || bId === 'abfl' || bId === 'lnt') return 6;
-                              if (bId === 'axis-bank' || bId === 'indusind') return 5;
-                              if (bId === 'incred') return 0;
-                              return 3;
-                            })()}
-                            onChange={(e) => {
-                              const val = Number(e.target.value);
-                              setPolicyData(prev => ({
-                                ...prev,
-                                demographics: { 
-                                  ...(prev?.demographics || DEFAULT_DEMOGRAPHIC_RULES), 
-                                  totalBtCaseCap: val 
-                                }
-                              }));
-                            }}
-                          />
-                          <span>Debts</span>
-                        </div>
-                      </td>
-                      <td>
-                        {(() => {
-                          const bId = activeConfigBank?.id || '';
-                          if (bId === 'kotak' || bId === 'smfg') return 'Unlimited';
-                          if (bId === 'poonawala') return '8 Debts';
-                          if (bId === 'axis-fin' || bId === 'axis') return '7 Debts';
-                          if (bId === 'tata' || bId === 'cholamandalam' || bId === 'chola' || bId === 'idfc' || bId === 'abfl' || bId === 'lnt') return '6 Debts';
-                          if (bId === 'axis-bank' || bId === 'indusind') return '5 Debts';
-                          if (bId === 'incred') return '0 (Fresh Only)';
-                          return '3 Debts';
-                        })()}
-                      </td>
-                      <td>
-                        {(() => {
-                          const bId = activeConfigBank?.id || '';
-                          if (bId === 'incred') return 'Excel Policy: ONLY FRESH FUNDING';
-                          if (bId === 'poonawala') return 'Excel Policy: 8 BT ALLOW IN CASE (Comb: 3 App, 6 CC, 5 PL)';
-                          if (bId === 'axis-fin' || bId === 'axis') return 'Excel Policy: 7 BT ALLOW IN CASE';
-                          if (bId === 'tata') return 'Excel Policy: 6 BT ALLOW IN CASE';
-                          if (bId === 'cholamandalam' || bId === 'chola') return 'Excel Policy: 6 BT ALLOW IN CASE';
-                          if (bId === 'idfc') return 'Excel Policy: 3 CC BT + 3 PL BT ALLOW IN CASE (Max 6)';
-                          if (bId === 'abfl') return 'Excel Policy: 6 BT ALLOW IN CASE';
-                          if (bId === 'lnt') return 'Excel Policy: 6 PL BT ALLOW';
-                          if (bId === 'axis-bank') return 'Excel Policy: DEPEND ON CASE (Cap: 5)';
-                          if (bId === 'indusind') return 'Excel Policy: 5 PL BT ALLOW';
-                          if (bId === 'piramal') return 'Excel Policy: 3 BT ALLOW IN A CASE';
-                          if (bId === 'hdfc' || bId === 'icici' || bId === 'bandhan' || bId === 'au-bank' || bId === 'au') return 'Excel Policy: 3 PL BT ALLOW IN CASE';
-                          return 'Maximum combined liabilities allowed to balance transfer in a single case';
-                        })()}
-                      </td>
-                    </tr>
-                    {(activeConfigBank?.id === 'cholamandalam' || activeConfigBank?.id === 'chola' || activeConfigBank?.name?.toLowerCase().includes('chola')) && (
-                      <tr>
-                        <td><strong>Minimum Co-Applicant Age</strong></td>
-                        <td>
-                          <div className="table-input-cell highlight">
-                            <input 
-                              type="number"
-                              value={policyData?.demographics?.minCoApplicantAge ?? 23}
-                              onChange={(e) => {
-                                const val = Number(e.target.value);
-                                setPolicyData(prev => ({
-                                  ...prev,
-                                  demographics: { ...(prev?.demographics || DEFAULT_DEMOGRAPHIC_RULES), minCoApplicantAge: val }
-                                }));
-                              }}
-                            />
-                            <span>Years</span>
-                          </div>
-                        </td>
-                        <td style={{ color: '#fb923c', fontWeight: 600 }}>23 Years</td>
-                        <td>Excel Policy: CO APPLICANT AGE: 23 (Mandatory for loans above ₹20 Lakhs in Cat A)</td>
-                      </tr>
                     )}
+
                     {(activeConfigBank?.id === 'finnable' || activeConfigBank?.name?.toLowerCase().includes('finnable')) && (
                       <>
                         <tr>
@@ -10285,7 +9773,7 @@ const UnifiedBankPolicyManager = () => {
                 {lookupResult && (
                   <div className={`lookup-result-card ${lookupResult.isListed ? 'found' : 'fallback'}`}>
                     <div className="result-card-left">
-                      <div className={`category-display-badge ${getCategoryBadgeClass(lookupResult.category)}`}>
+                      <div className={`category-display-badge ${getCategoryBadgeClass(lookupResult.category, activeConfigBank?.id)}`}>
                         <span className="badge-tier-label">ASSIGNED TIER</span>
                         <span className="badge-tier-value">{lookupResult.displayCategory}</span>
                       </div>
@@ -10490,8 +9978,8 @@ const UnifiedBankPolicyManager = () => {
                     </div>
                     <div className="staged-cat-badges">
                       {stagedFile.distinctCategories.map(cat => (
-                        <span key={cat} className={`cat-pill ${getCategoryBadgeClass(cat)}`}>
-                          {formatCategoryDisplay(cat)}
+                        <span key={cat} className={`cat-pill ${getCategoryBadgeClass(cat, activeConfigBank?.id)}`}>
+                          {formatCategoryDisplay(cat, activeConfigBank?.id)}
                         </span>
                       ))}
                     </div>
@@ -10538,8 +10026,8 @@ const UnifiedBankPolicyManager = () => {
                             <td>{i + 1}</td>
                             <td className="comp-name-cell">{r.companyName}</td>
                             <td>
-                              <span className={`cat-pill ${getCategoryBadgeClass(r.category)}`}>
-                                {formatCategoryDisplay(r.category)}
+                              <span className={`cat-pill ${getCategoryBadgeClass(r.category, activeConfigBank?.id)}`}>
+                                {formatCategoryDisplay(r.category, activeConfigBank?.id)}
                               </span>
                             </td>
                           </tr>

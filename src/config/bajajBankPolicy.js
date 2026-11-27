@@ -13,12 +13,12 @@ export const BAJAJ_BANK_EXCEL_POLICY = {
 
   // Section 5: MINIMUM LOAN AMOUNT AND MAX LOAN AMOUNT
   loanCapping: [
-    { tier: 'Super A', minLoan: 100000, maxLoan: 5000000, unlistedMaxLoan: 2800000, salLiteMaxLoan: 1400000, bachelorCap: null, minSalary: 27000 },
-    { tier: 'A', minLoan: 100000, maxLoan: 5000000, unlistedMaxLoan: 2800000, salLiteMaxLoan: 1400000, bachelorCap: null, minSalary: 27000 },
-    { tier: 'B', minLoan: 100000, maxLoan: 5000000, unlistedMaxLoan: 2800000, salLiteMaxLoan: 1400000, bachelorCap: null, minSalary: 27000 },
-    { tier: 'C', minLoan: 100000, maxLoan: 5000000, unlistedMaxLoan: 2800000, salLiteMaxLoan: 1400000, bachelorCap: null, minSalary: 30000 },
-    { tier: 'D', minLoan: 100000, maxLoan: 5000000, unlistedMaxLoan: 2800000, salLiteMaxLoan: 1400000, bachelorCap: null, minSalary: 30000 },
-    { tier: 'Govt', minLoan: 100000, maxLoan: 5000000, unlistedMaxLoan: 2800000, salLiteMaxLoan: 1400000, bachelorCap: null, minSalary: 27000 }
+    { tier: 'Super A', minLoan: 100000, maxLoan: 5000000, unlistedMaxLoan: 2800000, salLiteMaxLoan: 1400000, minSalary: 27000 },
+    { tier: 'A', minLoan: 100000, maxLoan: 5000000, unlistedMaxLoan: 2800000, salLiteMaxLoan: 1400000, minSalary: 27000 },
+    { tier: 'B', minLoan: 100000, maxLoan: 5000000, unlistedMaxLoan: 2800000, salLiteMaxLoan: 1400000, minSalary: 27000 },
+    { tier: 'C', minLoan: 100000, maxLoan: 5000000, unlistedMaxLoan: 2800000, salLiteMaxLoan: 1400000, minSalary: 30000 },
+    { tier: 'D', minLoan: 100000, maxLoan: 5000000, unlistedMaxLoan: 2800000, salLiteMaxLoan: 1400000, minSalary: 30000 },
+    { tier: 'Govt', minLoan: 100000, maxLoan: 5000000, unlistedMaxLoan: 2800000, salLiteMaxLoan: 1400000, minSalary: 27000 }
   ],
 
   // Section 4: TENURE AND REPAYMENT WINDOWS

@@ -1,0 +1,686 @@
+{
+  "id": "indusind",
+  "name": "IndusInd Bank",
+  "codeFile": "src/banks/indusind/calculator.js",
+  "policyFile": "src/config/indusindBankPolicy.js",
+  "overview": "IndusInd uses the engine's standard order. FOIR is picked by income (below ₹35K, ₹35K to below ₹50K, ₹50K or more; capped at 65% if the customer lives in a rented house). The multiplier is picked separately by income (below ₹75K, ₹75K to below ₹1.25L, ₹1.25L or more). ROI has only two amount slabs (below ₹10L, ₹10L or more). Category D, a running IndusInd loan and credit-card BT are rejected. NTC customers get at most 48 months. Same-bank rule (owner 2026-11-26): if the customer already has a running personal loan with this lender, this lender's card shows a TOP-UP (capacity minus that loan's outstanding; needs 6-12 EMIs paid) instead of a fresh or BT offer - in fresh-loan and BT requests alike. OD limits are a separate product and are not affected. BT type not allowed (owner 2026-11-27): when the customer selects a BT type this lender does not take (count 0 on the dashboard, e.g. credit-card BT), the lender is still shown in the results, marked not allowed with the reason - it is no longer hidden. Card dues that are NOT transferred always count as an obligation (card obligation % of outstanding), whether or not the lender allows card BT.",
+  "flowchart": [
+    {
+      "type": "start",
+      "text": "Customer details received"
+    },
+    {
+      "type": "decision",
+      "text": "Government employee?",
+      "no": "Look up company in IndusInd list (exact name); found → map its label, else customer pick or B",
+      "yes": "Category = Govt (no list lookup)"
+    },
+    {
+      "type": "decision",
+      "text": "Category is not Caution? · list label CAT G = Govt",
+      "no": "Reject: company on caution / negative list"
+    },
+    {
+      "type": "decision",
+      "text": "If BT list has a IndusInd loan: this card becomes a Top-up from IndusInd (EMIs paid 6–12+?)",
+      "no": "Yes but EMIs < 6–12 → Top-up card: not eligible. Top-up cards are shown last",
+      "yes": "No IndusInd loan in BT → continue"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has credit cards: is card BT allowed? (dashboard CC BT 0 = No)",
+      "no": "IndusInd not shown in results"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has personal loans: PL ≤ 5 (dashboard PL BT 5)?",
+      "no": "Reject: max 5 PL BT"
+    },
+    {
+      "type": "decision",
+      "text": "Age between 21 and 60? (no CIBIL minimum, min score 0)",
+      "no": "Reject: age outside 21–60"
+    },
+    {
+      "type": "decision",
+      "text": "Basic salary ≥ ₹25,000?",
+      "no": "Reject: below minimum salary"
+    },
+    {
+      "type": "decision",
+      "text": "Company not in indusind list (unlisted): min ₹30K, max ₹10L; ROI = Cat D rate + 2%; FOIR, multiplier, tenure & caps from Cat C row (no D row); shown as \"Unlisted\"?",
+      "no": "Reject: below unlisted minimum salary"
+    },
+    {
+      "type": "decision",
+      "text": "Category has a FOIR row (SA, A, B, C, Govt)?",
+      "no": "Reject: Cat D not funded"
+    },
+    {
+      "type": "decision",
+      "text": "Total experience ≥ 12 months? (total experience not checked)",
+      "no": "Reject: not enough experience"
+    },
+    {
+      "type": "process",
+      "text": "Income = basic salary + 100% of incentive"
+    },
+    {
+      "type": "process",
+      "text": "FOIR: <35K 50% · 35K–<50K 60% · ≥50K: HL or LAP running (A/B/Govt) 75%, else owned house 70% / rented 65% (C 60%)"
+    },
+    {
+      "type": "process",
+      "text": "Multiplier: A/B/Govt <75K 20× (assumed) · 75K–<1.25L 25× · ≥1.25L 30×; C 21× at any salary"
+    },
+    {
+      "type": "process",
+      "text": "Obligations = running EMIs (no gold/KCC rule) + 5% of card outstanding (category row)"
+    },
+    {
+      "type": "decision",
+      "text": "EMI room = income × FOIR − obligations > 0?",
+      "no": "Reject: existing EMIs use up FOIR"
+    },
+    {
+      "type": "process",
+      "text": "Tenure = 84 months; NTC (CIBIL −1/0) max 48 (code); not above retirement months or requested tenure"
+    },
+    {
+      "type": "decision",
+      "text": "Months to retirement = (60 − age) × 12 ≥ 12?",
+      "no": "Reject: less than a year to retirement"
+    },
+    {
+      "type": "process",
+      "text": "Cap by category: SA/A/B/Govt ₹75L, C ₹15L; marital status Single (bachelor) → max ₹20L"
+    },
+    {
+      "type": "process",
+      "text": "ROI: A/B/Govt ≥10L 9.99%, below 12%; C ≥15L 10.60%, below 13% (below 5L = 5L+ rate, assumed)"
+    },
+    {
+      "type": "process",
+      "text": "Max eligible = min(FOIR capacity at ROI & tenure, (income − obligations) × multiplier, cap); ROI re-picked, up to 6 passes"
+    },
+    {
+      "type": "decision",
+      "text": "Max eligible ≥ min loan ₹1,00,000?",
+      "no": "Reject: below minimum loan"
+    },
+    {
+      "type": "process",
+      "text": "Offer = max amount at max tenure, EMI at ROI & tenure"
+    },
+    {
+      "type": "decision",
+      "text": "BT: max eligible ≥ total BT outstanding?",
+      "no": "Reject: eligible amount below balance to transfer"
+    },
+    {
+      "type": "end",
+      "text": "Offer: amount, ROI, tenure, EMI"
+    }
+  ],
+  "steps": [
+    {
+      "no": 1,
+      "title": "Company category",
+      "dependsOn": [
+        "Company name",
+        "Employment type",
+        "Customer-picked category (only when not found)"
+      ],
+      "source": "IndusInd list public/data/indusind_companies.json: 72,316 companies, 6 distinct raw labels. Hint: Company Category List tab.",
+      "code": "calculateLoanEligibility realLoanService.js:427-447; mapCategoryToConfigKey companyDatabaseService.js:464; rowForCategory policyHelpers.js:51",
+      "how": "Government employees: the list is not searched, category = Govt. Others: exact name match (after cleaning, or after removing PVT / LTD etc.), never partial. Raw labels are made upper-case and mapped. 'CAT A' = A, 'CAT B' / 'Cat B' = B, 'CAT C1000' = C (only the letters are compared, so the digits are ignored), 'A+' = Super A. 'CAT G' matches no rule and falls back to B. Not found: the customer-picked category is used, else B. No label maps to Caution or D. A category-D customer can only come from the customer's own pick when the company is not in the list.",
+      "table": {
+        "headers": [
+          "Category the code uses",
+          "Raw labels (number of companies)"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "A+ (287)"
+          ],
+          [
+            "A",
+            "CAT A (5381)"
+          ],
+          [
+            "B",
+            "Cat B (42137), CAT B (11723), CAT G (2510, default fallback)"
+          ],
+          [
+            "C",
+            "CAT C1000 (10278)"
+          ],
+          [
+            "Govt",
+            "government employees only"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 2,
+      "title": "Basic eligibility checks (age, minimum salary, CIBIL, work experience, lender-specific rejections)",
+      "dependsOn": [
+        "Age",
+        "Basic salary",
+        "CIBIL",
+        "Total work experience",
+        "Category",
+        "Existing loan lenders"
+      ],
+      "source": "policy.demographics minAge, maxAge, minSalary, minCibilScore, minExperienceTotal; foirMultiplier rows; calculator constant. Hint: Demographic & Age Rules tab.",
+      "code": "evaluateLender realLoanService.js:238-289; rules.checkEligibility indusind/calculator.js:34-42",
+      "how": "The checks run in this order. The first failure rejects. (a) Cash salary: no rule, so it is accepted. (b) Age < 21 or > 60 → reject (same for government and private). (c) CIBIL: minimum 0, so there is NO CIBIL gate. (d) Basic salary < ₹25,000 → reject (demographics.minSalary). (e) Category with no FOIR row → reject. Rows exist for Super A, A, B, C and Govt, so D is rejected. (f) A running loan whose lender text (existingLoanBanks, or running loan lender/bank) contains 'indusind' → reject. (g) Total experience < 12 months → reject. Current-company experience is NOT checked (no constant; minExperienceCurrent = 0 is not read). From the form option: below_3m = 2 months (fails), 3m_to_24m = 12 (passes).",
+      "table": {
+        "headers": [
+          "Check",
+          "Value used",
+          "Rejects when",
+          "Read from"
+        ],
+        "rows": [
+          [
+            "Minimum age",
+            "21",
+            "age < 21",
+            "demographics.minAge"
+          ],
+          [
+            "Maximum age",
+            "60",
+            "age > 60",
+            "demographics.maxAge"
+          ],
+          [
+            "Minimum CIBIL",
+            "0 (no gate)",
+            "never",
+            "demographics.minCibilScore"
+          ],
+          [
+            "Minimum basic salary",
+            "₹25,000",
+            "basic < 25,000",
+            "demographics.minSalary"
+          ],
+          [
+            "Category has FOIR row",
+            "Super A, A, B, C, Govt",
+            "D or any other",
+            "foirMultiplier rows"
+          ],
+          [
+            "Running IndusInd loan",
+            "reject",
+            "lender text contains 'indusind'",
+            "constant REJECT_IF_EXISTING_INDUSIND_LOAN (calculator.js:26)"
+          ],
+          [
+            "Total experience",
+            "12 months",
+            "total < 12",
+            "demographics.minExperienceTotal"
+          ],
+          [
+            "Current-company experience",
+            "not checked",
+            "-",
+            "-"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 3,
+      "title": "Balance-transfer checks (only when customer wants BT)",
+      "dependsOn": [
+        "BT items: type, lender, outstanding"
+      ],
+      "source": "policy.demographics plBtAllowedCount = 5, ccBtAllowedCount = 0, totalBtCaseCap = 5. Hint: Demographic & Age Rules tab.",
+      "code": "evaluateLender realLoanService.js:244-271; dashboardRules.btLimits policyHelpers.js:185-194",
+      "how": "These run before age and salary. (1) A BT item whose lender contains 'indusind' → reject (same lender). (2) Any credit-card item (type has 'card' / 'cc' / 'credit') → reject 'does not allow credit-card balance transfer', because the card count is 0. (3) More than 5 PL items → reject. (4) App loans have no own limit. (5) More than 5 items in total → reject. (6) The card-outstanding multiple (6×) can never apply, because cards are already rejected. At the end: reject if max eligible < total BT outstanding.",
+      "table": {
+        "headers": [
+          "BT rule",
+          "Value used",
+          "Rejects when"
+        ],
+        "rows": [
+          [
+            "PL BT count",
+            "5",
+            "PL items > 5"
+          ],
+          [
+            "Card BT count",
+            "0",
+            "any card item"
+          ],
+          [
+            "Total items",
+            "5",
+            "items > 5"
+          ],
+          [
+            "Same lender",
+            "IndusInd",
+            "lender contains 'indusind'"
+          ],
+          [
+            "Eligible vs outstanding",
+            "-",
+            "max eligible < BT outstanding"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 4,
+      "title": "Income counted (salary + incentive %)",
+      "dependsOn": [
+        "Basic salary",
+        "Average incentive"
+      ],
+      "source": "policy.demographics.incentivePercent = 100.",
+      "code": "realLoanService.js:292-295",
+      "how": "Income = basic salary + 100% of average incentive. This income decides the FOIR slab, the multiplier slab, the FOIR limit and the multiplier amount. The minimum-salary check uses basic salary only.",
+      "table": {
+        "headers": [
+          "Item",
+          "Value"
+        ],
+        "rows": [
+          [
+            "Incentive counted",
+            "100%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 5,
+      "title": "FOIR",
+      "dependsOn": [
+        "Category",
+        "Income",
+        "Living status (rented or not)"
+      ],
+      "source": "policy.foirMultiplier row slab1Foir, slab2Foir, maxFoir + constant RENTED_FOIR. Hint: FOIR & Multipliers tab.",
+      "code": "rules.foirAndMultiplier indusind/calculator.js:44-55 (constants lines 16-22)",
+      "how": "Income < 35,000 → slab1Foir. 35,000 ≤ income < 50,000 → slab2Foir. Income ≥ 50,000 → maxFoir. But if living status contains 'rent', FOIR = the smaller of 65 and maxFoir. The rented rule applies ONLY in the ≥ 50,000 slab. Tested: 34,999 → 50%, 35,000 → 60%, 50,000 owned → 70%, 50,000 rented → 65%.",
+      "table": {
+        "headers": [
+          "Category",
+          "Income < 35,000",
+          "35,000 – < 50,000",
+          "≥ 50,000 (owned / other)",
+          "≥ 50,000 rented"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "50%",
+            "60%",
+            "70%",
+            "65%"
+          ],
+          [
+            "A",
+            "50%",
+            "60%",
+            "70%",
+            "65%"
+          ],
+          [
+            "B",
+            "50%",
+            "60%",
+            "70%",
+            "65%"
+          ],
+          [
+            "C",
+            "50%",
+            "60%",
+            "60%",
+            "60%"
+          ],
+          [
+            "Govt",
+            "50%",
+            "60%",
+            "70%",
+            "65%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 6,
+      "title": "Multiplier",
+      "dependsOn": [
+        "Category",
+        "Income",
+        "Total obligations"
+      ],
+      "source": "policy.foirMultiplier row multiplierBelow75k, multiplier75kTo125k, multiplierAbove125k. Hint: FOIR & Multipliers tab.",
+      "code": "rules.foirAndMultiplier indusind/calculator.js:51-53; realLoanService.js:324",
+      "how": "Income ≥ 1,25,000 → multiplierAbove125k. 75,000 ≤ income < 1,25,000 → multiplier75kTo125k. Below 75,000 → multiplierBelow75k. The single 'multiplier' column (B row shows 25) is NOT read. Multiplier amount = (income − total obligations) × multiplier.",
+      "table": {
+        "headers": [
+          "Category",
+          "Income < 75,000",
+          "75,000 – < 1,25,000",
+          "≥ 1,25,000"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "20",
+            "25",
+            "30"
+          ],
+          [
+            "A",
+            "20",
+            "25",
+            "30"
+          ],
+          [
+            "B",
+            "20",
+            "25",
+            "30"
+          ],
+          [
+            "C",
+            "21",
+            "21",
+            "21"
+          ],
+          [
+            "Govt",
+            "20",
+            "25",
+            "30"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 7,
+      "title": "Existing obligations (EMIs, credit-card %, gold loan / KCC)",
+      "dependsOn": [
+        "Running loan EMIs",
+        "Form EMI",
+        "Card outstanding (not under BT)"
+      ],
+      "source": "policy.foirMultiplier row ccObligation = 5 (fallback demographics.ccObligationPercent).",
+      "code": "ccObligationFromFoirRow policyHelpers.js:210; standardRules.loanObligations realLoanService.js:64; realLoanService.js:302-310",
+      "how": "Card obligation = round(card outstanding × 5%). Loan obligation = the EMIs of itemised running loans not under BT, or (if none are itemised) form EMI minus BT EMIs. Gold loans and KCC have no special rule; their full EMI counts. EMI room = income × FOIR − total. Reject if ≤ 0.",
+      "table": {
+        "headers": [
+          "Obligation",
+          "How counted"
+        ],
+        "rows": [
+          [
+            "Credit card",
+            "5% of outstanding"
+          ],
+          [
+            "Running loans (incl. gold / KCC)",
+            "full EMI"
+          ],
+          [
+            "Loans under BT",
+            "not counted"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 8,
+      "title": "Tenure",
+      "dependsOn": [
+        "Category",
+        "CIBIL (NTC or not)",
+        "Age",
+        "Requested tenure"
+      ],
+      "source": "policy.tenureRules maxMonths + constant NTC_MAX_TENURE_MONTHS; demographics retirement 60/60. Hint: Tenure Optimization tab.",
+      "code": "rules.maxTenureMonths indusind/calculator.js:64-68; realLoanService.js:313-321",
+      "how": "Max = 84 months for every category. If the customer is NTC (CIBIL entered as -1 or 0), max = the smaller of 84 and 48, so 48. A blank CIBIL is NOT treated as NTC. Then retirement: floor((60 − age) × 12); below 12 → reject; otherwise the smaller value is used. A smaller requested tenure is used if given.",
+      "table": {
+        "headers": [
+          "Case",
+          "Max months"
+        ],
+        "rows": [
+          [
+            "All categories, normal CIBIL",
+            "84"
+          ],
+          [
+            "NTC (CIBIL -1 or 0)",
+            "48"
+          ],
+          [
+            "Retirement age (govt and private)",
+            "60"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 9,
+      "title": "Loan limits (maximum cap, minimum loan)",
+      "dependsOn": [
+        "Category"
+      ],
+      "source": "policy.loanCapping maxLoan / minLoan. Hint: Capital Capping tab.",
+      "code": "dashboardRules.maxLoan / minLoan policyHelpers.js:195-200; realLoanService.js:325, 339-342",
+      "how": "Cap by category. Reject if max eligible < ₹1,00,000. A requested amount below min loan is NOT rejected; it is offered as asked.",
+      "table": {
+        "headers": [
+          "Category",
+          "Min loan",
+          "Max loan"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "₹1,00,000",
+            "₹75,00,000"
+          ],
+          [
+            "A",
+            "₹1,00,000",
+            "₹75,00,000"
+          ],
+          [
+            "B",
+            "₹1,00,000",
+            "₹75,00,000"
+          ],
+          [
+            "C",
+            "₹1,00,000",
+            "₹15,00,000"
+          ],
+          [
+            "Govt",
+            "₹1,00,000",
+            "₹75,00,000"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 10,
+      "title": "Interest rate (ROI)",
+      "dependsOn": [
+        "Category",
+        "Loan amount"
+      ],
+      "source": "policy.interestRates row: roiAbove15L (used for ≥ ₹10L) and roiBelow10L. Hint: Interest Rates tab.",
+      "code": "rules.interestRate indusind/calculator.js:57-62 (constant ROI_HIGH_FROM = 10,00,000 line 15)",
+      "how": "Amount ≥ ₹10,00,000 → the value in field roiAbove15L (despite the name, the code uses it from 10 lakh). Amount < ₹10,00,000 → roiBelow10L. The roi10Lto15L field is NOT read. For C it holds 13%, which is never used. defaultRoi / minRoi / maxRoi are not read.",
+      "table": {
+        "headers": [
+          "Category",
+          "< ₹10L (roiBelow10L)",
+          "≥ ₹10L (roiAbove15L field)",
+          "roi10Lto15L (ignored)"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "12.00%",
+            "9.99%",
+            "9.99%"
+          ],
+          [
+            "A",
+            "12.00%",
+            "9.99%",
+            "9.99%"
+          ],
+          [
+            "B",
+            "12.00%",
+            "9.99%",
+            "9.99%"
+          ],
+          [
+            "C",
+            "13.00%",
+            "10.60%",
+            "13.00%"
+          ],
+          [
+            "Govt",
+            "12.00%",
+            "9.99%",
+            "9.99%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 11,
+      "title": "Final eligible amount and EMI",
+      "dependsOn": [
+        "EMI room",
+        "ROI",
+        "Tenure",
+        "Multiplier amount",
+        "Cap",
+        "Requested amount"
+      ],
+      "source": "Engine logic.",
+      "code": "evaluateLender realLoanService.js:323-355",
+      "how": "(1) The first ROI is picked for the smaller of cap and multiplier amount. (2) FOIR amount = the largest loan whose EMI fits in EMI room at that ROI and tenure. (3) Max eligible = the smallest of FOIR amount, multiplier amount and cap. ROI is re-picked for it; if it changed, this repeats (up to 6 times). (4) Rounded down. Reject if below ₹1,00,000. (5) A smaller requested amount is offered, with ROI re-picked for it (below ₹10L the rate jumps to 12% / 13%). (6) EMI at the final ROI. (7) BT: reject if max eligible < BT outstanding. Because the rate drops at exactly ₹10L, an eligible amount just above ₹10L gets 9.99%, while just below gets 12%.",
+      "table": null,
+      "notOnDashboard": false
+    }
+  ],
+  "example": {
+    "profile": "Company in list as 'CAT A'. Basic salary ₹80,000, age 30, CIBIL 760, experience above 24 months, living status not given. Form EMI ₹10,000, card outstanding ₹40,000. No BT.",
+    "walkthrough": [
+      "Step 1: CAT A → A.",
+      "Step 2: age OK, 80,000 ≥ 25,000, row A exists, no IndusInd loan, experience 25 ≥ 12. Passes.",
+      "Step 4: income ₹80,000.",
+      "Step 5: ≥ 50,000 and not rented → maxFoir 70%. FOIR limit ₹56,000.",
+      "Step 6: 75,000 ≤ 80,000 < 1,25,000 → multiplier 25.",
+      "Step 7: ₹10,000 + 5% × 40,000 = ₹2,000. Total ₹12,000. EMI room ₹44,000.",
+      "Step 8: 84 months.",
+      "Step 9: cap ₹75,00,000.",
+      "Step 10/11: multiplier amount = (80,000 − 12,000) × 25 = ₹17,00,000, so ROI 9.99% (≥ 10L). FOIR amount at 9.99% / 84 months on ₹44,000 = ₹26,51,238. Smallest = ₹17,00,000."
+    ],
+    "result": "Max eligible ₹17,00,000 at 9.99% for 84 months, EMI ₹28,213 (limited by salary multiplier 25×). Output of running the code."
+  },
+  "example2": {
+    "profile": "Company in list as 'CAT C1000' (category C). Basic salary ₹90,000, age 30, CIBIL 760, no obligations.",
+    "walkthrough": [
+      "Step 1: CAT C1000 → C.",
+      "Step 5: ≥ 50,000 → C maxFoir 60%. EMI room ₹54,000.",
+      "Step 6: C multiplier 21 in every slab. Multiplier amount ₹18,90,000.",
+      "Step 9: C cap ₹15,00,000.",
+      "Step 10/11: ROI for ₹15,00,000 (≥ 10L) = 10.60%. FOIR amount ₹31,92,840. Smallest = cap ₹15,00,000."
+    ],
+    "result": "Max eligible ₹15,00,000 at 10.6% for 84 months, EMI ₹25,369 (limited by lender maximum loan cap). Other runs: A 30k NTC (CIBIL -1, 3m-24m experience) gets 48 months, FOIR 50%, ₹5,70,000 at 12%, EMI ₹15,000 (limited by FOIR). B 50k rented gets FOIR 65% instead of 70%, but the amount is still ₹10,00,000 (multiplier-limited). Any credit-card BT is rejected."
+  },
+  "codeOnlyRules": [
+    {
+      "rule": "FOIR for income ≥ ₹50,000 living in a rented house",
+      "value": "65% (or maxFoir if lower)",
+      "where": "calculator.js constant RENTED_FOIR",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Max tenure for NTC (CIBIL -1 / 0)",
+      "value": "48 months",
+      "where": "calculator.js constant NTC_MAX_TENURE_MONTHS",
+      "dashboardStatus": "shown as text on dashboard (tenure description 'CIBIL -1 capped to 48M'); editing the text changes nothing"
+    },
+    {
+      "rule": "Running IndusInd loan → reject",
+      "value": "on",
+      "where": "calculator.js constant REJECT_IF_EXISTING_INDUSIND_LOAN",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "ROI amount boundary",
+      "value": "₹10,00,000",
+      "where": "calculator.js constant ROI_HIGH_FROM",
+      "dashboardStatus": "column label only"
+    },
+    {
+      "rule": "FOIR income boundaries",
+      "value": "₹35,000 / ₹50,000",
+      "where": "calculator.js constants FOIR_SLAB2_FROM, FOIR_MAX_FROM",
+      "dashboardStatus": "column labels only"
+    },
+    {
+      "rule": "Multiplier income boundaries",
+      "value": "₹75,000 / ₹1,25,000",
+      "where": "calculator.js constants MULT_MID_FROM, MULT_TOP_FROM",
+      "dashboardStatus": "column labels only"
+    },
+    {
+      "rule": "Less than 12 months to retirement → reject",
+      "value": "12 months",
+      "where": "realLoanService.js:318",
+      "dashboardStatus": "not on dashboard"
+    }
+  ],
+  "toVerify": [
+    "ROI for ₹10L and above reads the field named roiAbove15L. The roi10Lto15L field is never used: for C it is 13% but the code charges 10.6% from ₹10L. Which rate is right for C between 10L and 15L?",
+    "'CAT G' (2,510 companies) has no mapping and falls back to B. What does CAT G mean for IndusInd?",
+    "'CAT C1000' is treated as C (the digits are ignored). Is there a ₹1,000-related condition behind 'C1000' (for example a salary floor) that should be applied?",
+    "Category B: the single 'multiplier' column is 25, but the code uses 20 / 25 / 30 by income. Which does the bank use?",
+    "The rented-house 65% FOIR applies only at income ≥ ₹50,000. Below that, rented and owned are the same. Correct?",
+    "NTC is only CIBIL -1 or 0. A customer who leaves CIBIL blank gets the full 84 months.",
+    "Current-company experience is not checked at all.",
+    "No CIBIL minimum is applied (minCibilScore = 0). Cash salary is accepted.",
+    "Max age 60 with retirement 60: age 60 is rejected, the oldest workable age is 59 (12 months).",
+    "A requested amount below ₹1,00,000 is offered as asked (not rejected, not raised)."
+  ]
+}

@@ -1,0 +1,697 @@
+{
+  "id": "chola",
+  "name": "Cholamandalam Finance",
+  "codeFile": "src/banks/chola/calculator.js",
+  "policyFile": "src/config/cholaBankPolicy.js",
+  "overview": "Chola uses BOTH FOIR and a multiplier, chosen by category and one income line: below ₹30,000 or ₹30,000 and above. The loan is the lowest of FOIR capacity, multiplier capacity and the category cap. The interest rate depends on loan amount AND income (₹10L+ with ₹75K+ income, ₹7.5L+ with ₹50K+ income, ₹5L+, else default). Same-bank rule (owner 2026-11-26): if the customer already has a running personal loan with this lender, this lender's card shows a TOP-UP (capacity minus that loan's outstanding; needs 6-12 EMIs paid) instead of a fresh or BT offer - in fresh-loan and BT requests alike. OD limits are a separate product and are not affected. BT type not allowed (owner 2026-11-27): when the customer selects a BT type this lender does not take (count 0 on the dashboard, e.g. credit-card BT), the lender is still shown in the results, marked not allowed with the reason - it is no longer hidden. Card dues that are NOT transferred always count as an obligation (card obligation % of outstanding), whether or not the lender allows card BT.",
+  "steps": [
+    {
+      "no": 1,
+      "title": "Company category",
+      "dependsOn": [
+        "Company name",
+        "Employment type",
+        "Category the customer selected (only if not in list)"
+      ],
+      "source": "Chola company list (public/data/chola_companies.json: 39,657 rows, 5 labels). Hint: dashboard → Company Category List.",
+      "code": "realLoanService.js:445, :234; companyDatabaseService.js:464 mapCategoryToConfigKey; policyHelpers.js:51 rowForCategory",
+      "how": "1) Government employee → Govt (no lookup). 2) Otherwise the company is searched in Chola's list; label converted: CATGA → A, CATGB → B, CATGC → C, CATGD → D, GOVT → Govt. 3) Not in list → selected category, else B. The list has no Super A label, so Super A is only reached when the customer selects it. No caution labels in this list.",
+      "table": {
+        "headers": [
+          "Label in Chola list",
+          "Rows",
+          "Code uses row"
+        ],
+        "rows": [
+          [
+            "CATGA",
+            "1,708",
+            "A"
+          ],
+          [
+            "CATGB",
+            "4,010",
+            "B"
+          ],
+          [
+            "CATGC",
+            "16,846",
+            "C"
+          ],
+          [
+            "CATGD",
+            "14,600",
+            "D"
+          ],
+          [
+            "GOVT",
+            "2,493",
+            "Govt"
+          ],
+          [
+            "(government employee)",
+            "-",
+            "Govt"
+          ],
+          [
+            "(not found)",
+            "-",
+            "selected category, else B"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 2,
+      "title": "Basic eligibility checks (age, minimum salary, CIBIL, work experience, any lender-specific rejections)",
+      "dependsOn": [
+        "Age",
+        "Basic salary",
+        "Company name / company type",
+        "Designation",
+        "Employment type",
+        "Total experience",
+        "Requested amount"
+      ],
+      "source": "policy.demographics (minAge, maxAge, minCibilScore, minSalary, minExperienceTotal), policy.loanCapping.minLoan + constants MIN_SALARY_BANK_NBFC, MIN_EXPERIENCE_GOVT_MONTHS, RESTRICTED_DESIGNATIONS",
+      "code": "realLoanService.js:273-289; chola/calculator.js:36 minSalary, :41 checkEligibility, :26 isBankOrNbfc",
+      "how": "In order: (a) cash salary — no rule, not rejected. (b) Age < 21 or > 60 → reject. (c) CIBIL: minCibilScore = 0 → NO CIBIL check. (d) Minimum basic salary: if the company name contains the word 'bank', or 'nbfc', 'finance', 'capital', 'credit', 'lending', or the company type contains 'bank'/'nbfc' → ₹30,000 (code); otherwise ₹25,000 (demographics.minSalary). (e) Designation containing the whole word RM, SM, SO, SFE, Relationship Manager, Sales Manager, Sales Officer or Sales Finance Executive → reject (code list). (f) Total experience: government employee (employment type) needs 3 months (code); everyone else 12 months (demographics.minExperienceTotal). Current-company months are NOT checked. With form choices only 'below 3 months' fails. (g) A requested amount below ₹1,00,000 (loanCapping.minLoan) → reject. (h) No 'existing Chola loan' rule. (i) Age 60 is rejected later by the retirement rule → real max age 59.",
+      "table": {
+        "headers": [
+          "Check",
+          "Rule in code",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Minimum age",
+            "age < value → reject",
+            "21"
+          ],
+          [
+            "Maximum age",
+            "age > value → reject",
+            "60"
+          ],
+          [
+            "Minimum CIBIL",
+            "only if value > 0",
+            "0 → no check"
+          ],
+          [
+            "Min basic salary – bank / NBFC employer",
+            "salary < value → reject",
+            "₹30,000 (code)"
+          ],
+          [
+            "Min basic salary – others",
+            "salary < value → reject",
+            "₹25,000"
+          ],
+          [
+            "Restricted designations",
+            "word match → reject",
+            "RM, SM, SO, SFE, Relationship/Sales Manager, Sales Officer, Sales Finance Executive (code)"
+          ],
+          [
+            "Total experience – govt employee",
+            "months < value → reject",
+            "3 (code)"
+          ],
+          [
+            "Total experience – others",
+            "months < value → reject",
+            "12"
+          ],
+          [
+            "Requested amount",
+            "below min loan → reject",
+            "₹1,00,000"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 3,
+      "title": "Balance-transfer checks (only when customer wants BT)",
+      "dependsOn": [
+        "Loans/cards selected for BT",
+        "Basic salary"
+      ],
+      "source": "policy.demographics (plBtAllowedCount, ccBtAllowedCount, totalBtCaseCap, maxCreditCardBTMultiplier)",
+      "code": "realLoanService.js:243-271, :405; policyHelpers.js:185 btLimits",
+      "how": "Only when BT is chosen. (1) BT loan whose lender name contains 'cholamandalam' → reject (same lender). A lender written only as 'Chola' is NOT caught. (2) Cards > 6 → reject. (3) Personal loans > 4 → reject. (4) App loans: no own limit. (5) Total items > 6 → reject. (6) If any card is in BT and total card outstanding > 6 × basic salary → reject. BT EMIs are removed from obligations. At the end, max eligible < total BT outstanding → reject.",
+      "table": {
+        "headers": [
+          "BT rule",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Personal-loan BT (max)",
+            "4"
+          ],
+          [
+            "Credit-card BT (max)",
+            "6"
+          ],
+          [
+            "Total BT items (max)",
+            "6"
+          ],
+          [
+            "Card BT outstanding ≤ × basic salary",
+            "6"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 4,
+      "title": "Income counted (salary + incentive %)",
+      "dependsOn": [
+        "Basic salary",
+        "Average incentive"
+      ],
+      "source": "policy.demographics.incentivePercent = 0",
+      "code": "realLoanService.js:291-295",
+      "how": "Incentive counted 0% → income = basic salary.",
+      "table": {
+        "headers": [
+          "Item",
+          "Value"
+        ],
+        "rows": [
+          [
+            "Incentive counted",
+            "0%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 5,
+      "title": "FOIR",
+      "dependsOn": [
+        "Category",
+        "Income"
+      ],
+      "source": "policy.foirMultiplier[row of category]: slab1Foir, slab2Foir",
+      "code": "chola/calculator.js:57 foirAndMultiplier (constant FOIR_SLAB2_FROM = 30000, line 17)",
+      "how": "Income ≥ ₹30,000 → slab2Foir; below ₹30,000 → slab1Foir. Exactly ₹30,000 gets the higher one. The maxFoir column is not read.",
+      "table": {
+        "headers": [
+          "Category",
+          "Income < ₹30,000 (slab1Foir)",
+          "Income ≥ ₹30,000 (slab2Foir)"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "65%",
+            "70%"
+          ],
+          [
+            "A",
+            "65%",
+            "70%"
+          ],
+          [
+            "B",
+            "65%",
+            "70%"
+          ],
+          [
+            "C",
+            "55%",
+            "65%"
+          ],
+          [
+            "D",
+            "55%",
+            "65%"
+          ],
+          [
+            "Govt",
+            "65%",
+            "70%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 6,
+      "title": "Multiplier",
+      "dependsOn": [
+        "Category",
+        "Income",
+        "Obligations"
+      ],
+      "source": "policy.foirMultiplier[row of category]: multiplierSlab1, multiplier",
+      "code": "chola/calculator.js:57 foirAndMultiplier; realLoanService.js:324",
+      "how": "Income ≥ ₹30,000 → 'multiplier'; below → 'multiplierSlab1'. Multiplier capacity = (income − total obligations) × multiplier. Columns multiplierBelow75k / 75kTo125k / Above125k are not read.",
+      "table": {
+        "headers": [
+          "Category",
+          "Income < ₹30,000 (multiplierSlab1)",
+          "Income ≥ ₹30,000 (multiplier)"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "30×",
+            "35×"
+          ],
+          [
+            "A",
+            "24×",
+            "28×"
+          ],
+          [
+            "B",
+            "24×",
+            "28×"
+          ],
+          [
+            "C",
+            "20×",
+            "25×"
+          ],
+          [
+            "D",
+            "20×",
+            "25×"
+          ],
+          [
+            "Govt",
+            "30×",
+            "35×"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 7,
+      "title": "Existing obligations (EMIs, credit-card %)",
+      "dependsOn": [
+        "Existing EMIs",
+        "Card outstanding",
+        "Category"
+      ],
+      "source": "policy.foirMultiplier[row of category].ccObligation (fallback demographics.ccObligationPercent)",
+      "code": "policyHelpers.js:210 ccObligationFromFoirRow; realLoanService.js:301-310",
+      "how": "Loan obligation = EMIs of running non-BT loans (or typed EMI minus BT EMIs). All loan types count. Card obligation = round(non-BT card outstanding × 5%). EMI room = income × FOIR − obligations; ≤ 0 → reject.",
+      "table": {
+        "headers": [
+          "Category",
+          "Card outstanding counted"
+        ],
+        "rows": [
+          [
+            "All",
+            "5%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 8,
+      "title": "Tenure",
+      "dependsOn": [
+        "Category",
+        "Age",
+        "Requested tenure"
+      ],
+      "source": "policy.tenureRules[row of category].maxMonths; demographics.retirementSalaried / retirementGovt",
+      "code": "policyHelpers.js:201 maxTenureMonths; realLoanService.js:312-321",
+      "how": "Category maxMonths, then capped by months to retirement = floor((60 − age) × 12) (fewer than 12 → reject), then by requested tenure.",
+      "table": {
+        "headers": [
+          "Category",
+          "Max tenure"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "84 months"
+          ],
+          [
+            "A",
+            "84 months"
+          ],
+          [
+            "B",
+            "84 months"
+          ],
+          [
+            "C",
+            "60 months"
+          ],
+          [
+            "D",
+            "60 months"
+          ],
+          [
+            "Govt",
+            "84 months"
+          ],
+          [
+            "Retirement age",
+            "60"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 9,
+      "title": "Loan limits (maximum cap, minimum loan)",
+      "dependsOn": [
+        "Category"
+      ],
+      "source": "policy.loanCapping[row of category]: maxLoan, minLoan",
+      "code": "policyHelpers.js:195 maxLoan, :198 minLoan; realLoanService.js:339-342; chola/calculator.js:51 (requested amount)",
+      "how": "Cap = maxLoan. Max eligible below minLoan → reject; requested amount below minLoan → reject (step 2). Notes in the policy file (co-applicant above ₹20L for A, 'Govt 1L+ / Pvt 1.5L+ salary' for ₹30L) are NOT applied by the code.",
+      "table": {
+        "headers": [
+          "Category",
+          "Min loan",
+          "Max loan"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "₹1,00,000",
+            "₹30,00,000"
+          ],
+          [
+            "A",
+            "₹1,00,000",
+            "₹30,00,000"
+          ],
+          [
+            "B",
+            "₹1,00,000",
+            "₹20,00,000"
+          ],
+          [
+            "C",
+            "₹1,00,000",
+            "₹20,00,000"
+          ],
+          [
+            "D",
+            "₹1,00,000",
+            "₹20,00,000"
+          ],
+          [
+            "Govt",
+            "₹1,00,000",
+            "₹30,00,000"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 10,
+      "title": "Interest rate (ROI)",
+      "dependsOn": [
+        "Category",
+        "Loan amount",
+        "Income"
+      ],
+      "source": "policy.interestRates[row of category]: roiAbove10L75kSal, roiAbove75L50kSal, roiAbove5L, defaultRoi",
+      "code": "chola/calculator.js:64 interestRate",
+      "how": "Checked top to bottom, first match wins: (1) amount ≥ ₹10,00,000 AND income ≥ ₹75,000 → roiAbove10L75kSal. (2) amount ≥ ₹7,50,000 AND income ≥ ₹50,000 → roiAbove75L50kSal. (3) amount ≥ ₹5,00,000 → roiAbove5L. (4) otherwise (below ₹5L) → defaultRoi. CIBIL does not matter. Columns roiAbove15L, roi10Lto15L, roiBelow10L, minRoi, maxRoi are not read.",
+      "table": {
+        "headers": [
+          "Category",
+          "Below ₹5L (defaultRoi)",
+          "≥ ₹5L (roiAbove5L)",
+          "≥ ₹7.5L & income ≥ ₹50K",
+          "≥ ₹10L & income ≥ ₹75K"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "13.75%",
+            "15.00%",
+            "14.50%",
+            "13.75%"
+          ],
+          [
+            "A",
+            "13.75%",
+            "15.00%",
+            "14.50%",
+            "13.75%"
+          ],
+          [
+            "B",
+            "14.50%",
+            "15.00%",
+            "15.00%",
+            "14.50%"
+          ],
+          [
+            "C",
+            "15.00%",
+            "15.00%",
+            "15.00%",
+            "15.00%"
+          ],
+          [
+            "D",
+            "15.00%",
+            "15.00%",
+            "15.00%",
+            "15.00%"
+          ],
+          [
+            "Govt",
+            "13.75%",
+            "15.00%",
+            "14.50%",
+            "13.75%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 11,
+      "title": "Final eligible amount and EMI",
+      "dependsOn": [
+        "EMI room",
+        "Multiplier capacity",
+        "Cap",
+        "Tenure",
+        "ROI",
+        "Requested amount"
+      ],
+      "source": "Engine (same for all lenders)",
+      "code": "realLoanService.js:323-351, :353",
+      "how": "1) First ROI guess for the smaller of cap and multiplier capacity. 2) FOIR capacity at that ROI and tenure. 3) Max = lowest of FOIR capacity, multiplier capacity, cap. 4) ROI re-picked for that amount; repeat up to 6 times while it changes. 5) Below ₹1L → reject. 6) If a smaller amount was requested, loan = requested and ROI re-picked for it (a ₹4L request gets 13.75%, a ₹6L request gets 15%). 7) EMI = standard EMI.",
+      "table": null,
+      "notOnDashboard": false
+    }
+  ],
+  "example": {
+    "profile": "Company label CATGA, private, age 32, basic salary ₹55,000, experience above 24 months, EMI ₹5,000, card outstanding ₹40,000, Mumbai. Also run with requested ₹6,00,000 and ₹4,00,000.",
+    "walkthrough": [
+      "Step 1: CATGA → A.",
+      "Step 2: age OK; salary ≥ ₹25,000 (not a bank/NBFC); no designation; experience OK → pass.",
+      "Step 4: income ₹55,000.",
+      "Step 5: ≥ ₹30,000 → slab2Foir 70% → ₹38,500.",
+      "Step 7: EMI ₹5,000 + 5% of ₹40,000 = ₹2,000 → ₹7,000 → EMI room ₹31,500.",
+      "Step 6: multiplier 28× → (55,000 − 7,000) × 28 = ₹13,44,000.",
+      "Step 8: A 84 months.",
+      "Step 10: first guess at ₹13,44,000: ≥ ₹10L but income < ₹75K; ≥ ₹7.5L and income ≥ ₹50K → 14.50%.",
+      "Step 11: FOIR capacity at 14.5% / 84 months = ₹16,56,386 → lowest is ₹13,44,000 → 14.50% → stop.",
+      "Requested ₹6,00,000 → ROI for ₹6L = roiAbove5L 15.00%, EMI ₹11,578. Requested ₹4,00,000 → defaultRoi 13.75%, EMI ₹7,441."
+    ],
+    "result": "Max eligible ₹13,44,000 at 14.50% for 84 months, EMI ₹25,559 (limited by salary multiplier 28×)."
+  },
+  "example2": {
+    "profile": "Category Super A (selected), age 32, basic salary ₹25,000, EMI ₹6,900, no cards. Shows a rate-loop problem near ₹5 lakh.",
+    "walkthrough": [
+      "Step 5: income below ₹30,000 → slab1Foir 65% → ₹16,250; EMI room = 16,250 − 6,900 = ₹9,350.",
+      "Step 6: multiplierSlab1 30× → (25,000 − 6,900) × 30 = ₹5,43,000.",
+      "Step 8: 84 months.",
+      "Step 10/11: first guess at ₹5,43,000 → 15%. FOIR capacity at 15% = ₹4,84,537 (below ₹5L) → rate becomes 13.75% → capacity ₹5,02,629 (≥ ₹5L) → rate 15% again … flips 6 times and stops.",
+      "Final: max ₹5,02,629 shown at 15% with EMI ₹9,699, which is MORE than the EMI room ₹9,350."
+    ],
+    "result": "Max eligible ₹5,02,629 at 15.00% for 84 months, EMI ₹9,699 (limited by FOIR 65%) — EMI exceeds FOIR room; see toVerify."
+  },
+  "codeOnlyRules": [
+    {
+      "rule": "Min salary for bank / NBFC employees",
+      "value": "₹30,000 (company name has bank, nbfc, finance, capital, credit, lending)",
+      "where": "chola/calculator.js constant MIN_SALARY_BANK_NBFC (line 20), isBankOrNbfc (line 26)",
+      "dashboardStatus": "not on dashboard (policy field minSalaryBankNbfc not read)"
+    },
+    {
+      "rule": "Govt employee experience",
+      "value": "3 months",
+      "where": "chola/calculator.js constant MIN_EXPERIENCE_GOVT_MONTHS (line 22)",
+      "dashboardStatus": "not on dashboard (policy field minExperienceGovt not read)"
+    },
+    {
+      "rule": "Restricted designations",
+      "value": "RM, SM, SO, SFE, Relationship Manager, Sales Manager, Sales Officer, Sales Finance Executive",
+      "where": "chola/calculator.js constant RESTRICTED_DESIGNATIONS (line 24)",
+      "dashboardStatus": "not on dashboard (policy field restrictedDesignations not read)"
+    },
+    {
+      "rule": "FOIR / multiplier income line",
+      "value": "₹30,000 (≥ → higher slab)",
+      "where": "chola/calculator.js constant FOIR_SLAB2_FROM (line 17)",
+      "dashboardStatus": "fixed in code"
+    },
+    {
+      "rule": "ROI amount / income conditions",
+      "value": "₹10L & ₹75K · ₹7.5L & ₹50K · ₹5L",
+      "where": "chola/calculator.js interestRate (line 64)",
+      "dashboardStatus": "fixed in code (column labels only)"
+    }
+  ],
+  "toVerify": [
+    "Super A / A / Govt: below ₹5L = 13.75%, ₹5L–₹7.5L = 15%, ₹7.5L+ (₹50K income) = 14.5%. A mid-size loan costs more than a small one. Is the default rate meant for below ₹5L?",
+    "Bug near ₹5L: the rate loop can end with a rate that does not match the amount (example2: EMI ₹9,699 vs room ₹9,350).",
+    "No CIBIL check at all (minCibilScore 0).",
+    "Current-company experience (policy says 6 months) is not checked.",
+    "Co-applicant rules (age 21–23, A above ₹20L) and the ₹30L salary condition (Govt ₹1L+, Pvt ₹1.5L+) are not applied by code.",
+    "Same-lender BT only catches lender names containing 'Cholamandalam'; 'Chola Finance' passes.",
+    "Bank/NBFC detection is by company-name words (e.g. any name with 'Capital' or 'Credit' → min ₹30,000). Correct?",
+    "Chola list has no Super A label; Super A only when the customer selects it.",
+    "A company in the list as GOVT gets the Govt row even if the customer is private (experience still 12 months)."
+  ],
+  "flowchart": [
+    {
+      "type": "start",
+      "text": "Customer details received"
+    },
+    {
+      "type": "process",
+      "text": "Category = Poonawalla company list used for Chola (Super A / CAT A–D / GOVT); Govt employee → Govt · company listed twice: negative wins, else the lower category"
+    },
+    {
+      "type": "decision",
+      "text": "If BT list has a Chola loan: this card becomes a Top-up from Chola (EMIs paid 6–12+?)",
+      "no": "Yes but EMIs < 6–12 → Top-up card: not eligible. Top-up cards are shown last",
+      "yes": "No Chola loan in BT → continue"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has credit cards: cards ≤ 6 (dashboard CC BT 6)?",
+      "no": "Reject: max 6 card BT"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has personal loans: PL ≤ 4 (dashboard PL BT 4)?",
+      "no": "Reject: max 4 PL BT"
+    },
+    {
+      "type": "decision",
+      "text": "If BT: total outstanding of all loans + cards selected for BT ≤ 5 × salary? (Excel: 6 times not allowed)",
+      "no": "Reject: BT above 5× salary"
+    },
+    {
+      "type": "decision",
+      "text": "Age 21 to 60?",
+      "no": "Reject: age"
+    },
+    {
+      "type": "decision",
+      "text": "Basic salary ≥ ₹25,000 (no bank/NBFC rule)?",
+      "no": "Reject: minimum salary"
+    },
+    {
+      "type": "decision",
+      "text": "Company not in chola list (unlisted): not funded?",
+      "no": "Reject: unlisted company not funded"
+    },
+    {
+      "type": "decision",
+      "text": "Total experience ≥ 3 months (Govt) / 12 months (private Super A, A) / 24 months (private B, C, D)?",
+      "no": "Reject: experience"
+    },
+    {
+      "type": "decision",
+      "text": "Requested amount blank or ≥ ₹1,00,000?",
+      "no": "Reject: below minimum loan"
+    },
+    {
+      "type": "process",
+      "text": "Income = basic salary + incentive × 60% (no CIBIL check: min CIBIL 0)"
+    },
+    {
+      "type": "process",
+      "text": "FOIR = income ≥ ₹30,000 (code) ? slab2Foir : slab1Foir (category row)"
+    },
+    {
+      "type": "process",
+      "text": "Obligations = non-BT loan EMIs + 5% of non-BT card outstanding"
+    },
+    {
+      "type": "decision",
+      "text": "EMI room = income × FOIR − obligations > 0?",
+      "no": "Reject: EMIs use up FOIR"
+    },
+    {
+      "type": "process",
+      "text": "Max tenure = category maxMonths (A/B/Super A/Govt 84, C/D 60)"
+    },
+    {
+      "type": "decision",
+      "text": "At least 12 months left to retirement age 60?",
+      "no": "Reject: retirement"
+    },
+    {
+      "type": "process",
+      "text": "Tenure = min(max tenure, months to retirement, requested tenure)"
+    },
+    {
+      "type": "process",
+      "text": "Multiplier = income ≥ ₹30,000 ? multiplier (35/28/28/25/25/35) : multiplierSlab1 (25–30K, assumed 30/24/24/20/20/30); capacity = (income − obligations) × multiplier"
+    },
+    {
+      "type": "process",
+      "text": "ROI = amt ≥10L & inc ≥75K ? 13.75 : amt ≥7.5L & inc ≥50K ? 14.50 : amt ≥5L ? 15 : standard 15% (Super A/A/Govt). B 14.75% from 5L, else 15%. C/D 15%"
+    },
+    {
+      "type": "process",
+      "text": "Cap = category maxLoan: Super A/A/Govt 30L, B/C/D 20L (any salary); marital status Single (bachelor) → max ₹20L"
+    },
+    {
+      "type": "process",
+      "text": "Max = min(FOIR capacity at ROI & tenure, multiplier capacity, cap); re-pick ROI for max, repeat up to 6×"
+    },
+    {
+      "type": "decision",
+      "text": "Max ≥ min loan ₹1,00,000?",
+      "no": "Reject: below minimum loan"
+    },
+    {
+      "type": "process",
+      "text": "Offer = max amount at max tenure, EMI at ROI and tenure"
+    },
+    {
+      "type": "decision",
+      "text": "If BT: max ≥ total BT outstanding?",
+      "no": "Reject: cannot cover BT"
+    },
+    {
+      "type": "end",
+      "text": "Offer: amount, ROI, tenure, EMI"
+    }
+  ]
+}

@@ -1,0 +1,681 @@
+{
+  "id": "hdfc",
+  "name": "HDFC Bank",
+  "codeFile": "src/banks/hdfc/calculator.js",
+  "policyFile": "src/config/hdfcBankPolicy.js",
+  "overview": "HDFC uses BOTH a FOIR limit and a salary multiplier. The code picks the FOIR % and the multiplier from the customer's category row and income (4 income slabs: below ₹35K, ₹35K–₹50K, ₹50K–₹75K, ₹75K and above). The loan is the lowest of: FOIR capacity, multiplier capacity and the ₹75 lakh cap. The interest rate depends only on category and loan amount (not on CIBIL or salary). Same-bank rule (owner 2026-11-26): if the customer already has a running personal loan with this lender, this lender's card shows a TOP-UP (capacity minus that loan's outstanding; needs 6-12 EMIs paid) instead of a fresh or BT offer - in fresh-loan and BT requests alike. OD limits are a separate product and are not affected. BT type not allowed (owner 2026-11-27): when the customer selects a BT type this lender does not take (count 0 on the dashboard, e.g. credit-card BT), the lender is still shown in the results, marked not allowed with the reason - it is no longer hidden. Card dues that are NOT transferred always count as an obligation (card obligation % of outstanding), whether or not the lender allows card BT.",
+  "steps": [
+    {
+      "no": 1,
+      "title": "Company category",
+      "dependsOn": [
+        "Company name",
+        "Employment type (government or not)",
+        "Category the customer selected (only if the company is not in the list)"
+      ],
+      "source": "HDFC company list (public/data/hdfc_companies.json: 66,281 companies, 5 labels). Hint: dashboard → Company Category List.",
+      "code": "realLoanService.js:445 (category), companyDatabaseService.js:464 mapCategoryToConfigKey, realLoanService.js:234 (Caution), policyHelpers.js:51 rowForCategory",
+      "how": "1) If employment type is 'government', category = Govt and the list is NOT looked up. 2) Otherwise the company name is searched in HDFC's list (exact name match, after removing Pvt/Ltd/Limited etc.). 3) The label found is converted: SCATA → Super A, CATGA → A, CATGB → B, CATGC → C, UNLISTED → D. 4) If the company is not in the list, the code uses the category the customer selected; if none, it uses B. 5) If the converted category is 'Caution' the customer is rejected (HDFC's list has no caution labels today, so this never happens). 6) Every later table row is found by this category (the raw label is tried first, then the converted one).",
+      "table": {
+        "headers": [
+          "Label in HDFC list",
+          "Companies",
+          "Code uses row"
+        ],
+        "rows": [
+          [
+            "SCATA",
+            "2,914",
+            "Super A"
+          ],
+          [
+            "CATGA",
+            "5,379",
+            "A"
+          ],
+          [
+            "CATGB",
+            "6,461",
+            "B"
+          ],
+          [
+            "CATGC",
+            "48,452",
+            "C"
+          ],
+          [
+            "UNLISTED",
+            "3,075",
+            "D"
+          ],
+          [
+            "(government employee)",
+            "-",
+            "Govt"
+          ],
+          [
+            "(company not found)",
+            "-",
+            "customer-selected category, else B"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 2,
+      "title": "Basic eligibility checks (age, minimum salary, CIBIL, work experience, any lender-specific rejections)",
+      "dependsOn": [
+        "Age",
+        "Basic (net) salary",
+        "CIBIL score",
+        "Total work experience",
+        "Existing loans / loan banks"
+      ],
+      "source": "policy.demographics (minAge, maxAge, minCibilScore, minSalary, minExperienceTotal) + calculator constant REJECT_IF_EXISTING_HDFC_LOAN. Hint: dashboard → Demographic & Age Rules.",
+      "code": "realLoanService.js:273-289; policyHelpers.js:172 dashboardRules.minSalary, :175 ageLimits; hdfc/calculator.js:28 checkEligibility; policyHelpers.js:214 experienceGate, :225 hasLoanWith",
+      "how": "Checks run in this order and stop at the first failure. (a) Cash salary: HDFC has no cash-salary rule, so cash salary is NOT rejected. (b) Age: reject if age < 21 (demographics.minAge) or age > 60 (demographics.maxAge). Same max age for government (maxAgeGovt is not read). (c) CIBIL: demographics.minCibilScore = 0, so the code does NO CIBIL check at all for HDFC (any score, NTC or blank passes). (d) Minimum salary: reject if BASIC salary (incentive not added) < ₹25,000 (demographics.minSalary). Same for every category; the minSalary column in Loan Capping is not read. (e) Existing HDFC loan: if any existing loan bank name or existing loan lender name contains 'hdfc', reject. (f) Experience: reject if total experience < 12 months (demographics.minExperienceTotal). Months in current company are NOT checked. The form gives experience as a choice: 'below 3 months' = 2 months, '3–24 months' = 12, 'above 24 months' = 25, so only 'below 3 months' fails. (g) Retirement (applied later in step 8): at age 60 the customer is rejected, so the real maximum age is 59.",
+      "table": {
+        "headers": [
+          "Check",
+          "Rule in code",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Minimum age",
+            "age < value → reject",
+            "21"
+          ],
+          [
+            "Maximum age",
+            "age > value → reject",
+            "60 (all categories, govt too)"
+          ],
+          [
+            "Minimum CIBIL",
+            "only if value > 0",
+            "0 → no CIBIL check"
+          ],
+          [
+            "Minimum basic salary",
+            "salary < value → reject",
+            "₹25,000 (all categories)"
+          ],
+          [
+            "Total experience",
+            "months < value → reject",
+            "12 months"
+          ],
+          [
+            "Current-company experience",
+            "not checked",
+            "-"
+          ],
+          [
+            "Existing HDFC loan",
+            "bank name contains 'hdfc' → reject",
+            "always on"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 3,
+      "title": "Balance-transfer checks (only when customer wants BT)",
+      "dependsOn": [
+        "Loans selected for BT (type, lender, outstanding, EMI)",
+        "Basic salary"
+      ],
+      "source": "policy.demographics (plBtAllowedCount, ccBtAllowedCount, totalBtCaseCap, maxCreditCardBTMultiplier). Hint: dashboard → Demographic & Age Rules.",
+      "code": "realLoanService.js:243-271 (gates), :405 (final BT check); policyHelpers.js:185 dashboardRules.btLimits",
+      "how": "Runs only when the customer chose BT. A selected loan is a 'card' if its type contains card / cc / credit, an 'app loan' if it contains 'app', otherwise a personal loan. In order: (1) If any BT loan's lender name contains 'hdfc' → reject (same-lender BT). (2) PL BT allowed = 3, card BT allowed = 0. (3) Any card selected → reject ('does not allow credit-card balance transfer'). (4) More than 3 personal loans → reject. (5) App loans have no separate limit. (6) Total loans+cards+app loans > 3 → reject. (7) Card outstanding > 6 × basic salary → reject (never reached because card BT is 0). The flags allowPlBt / allowCcBt are not read; only the counts are. The EMIs of BT loans are removed from the obligations. At the very end, if the max eligible amount is less than the total BT outstanding → reject.",
+      "table": {
+        "headers": [
+          "BT rule",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Personal-loan BT count (max)",
+            "3"
+          ],
+          [
+            "Credit-card BT count (max)",
+            "0 (card BT not allowed)"
+          ],
+          [
+            "App-loan BT count",
+            "no limit of its own"
+          ],
+          [
+            "Total BT items (max)",
+            "3"
+          ],
+          [
+            "Card BT outstanding ≤ × salary",
+            "6 (unused because card BT = 0)"
+          ],
+          [
+            "Eligible amount must be ≥ BT outstanding",
+            "yes"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 4,
+      "title": "Income counted (salary + incentive %)",
+      "dependsOn": [
+        "Basic salary",
+        "Average monthly incentive"
+      ],
+      "source": "policy.demographics.incentivePercent = 50",
+      "code": "realLoanService.js:291-295; policyHelpers.js:179 dashboardRules.incentivePercent",
+      "how": "Income = basic salary + round(average incentive × 50 / 100). This income is used for FOIR, multiplier and the income slabs. The minimum-salary check in step 2 uses basic salary only.",
+      "table": {
+        "headers": [
+          "Item",
+          "Value"
+        ],
+        "rows": [
+          [
+            "Incentive counted",
+            "50%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 5,
+      "title": "FOIR",
+      "dependsOn": [
+        "Category",
+        "Income (step 4)"
+      ],
+      "source": "policy.foirMultiplier[row of category]: slab1Foir, slab2Foir, maxFoir. Hint: dashboard → FOIR & Multipliers.",
+      "code": "hdfc/calculator.js:35 foirAndMultiplier (constants MULT_35K_FROM=35000, SLAB2_FROM=50000, MAX_FROM=75000 at lines 15-17)",
+      "how": "If income ≥ ₹75,000 → maxFoir. Else if income ≥ ₹50,000 → slab2Foir. Else (any income below ₹50,000, including below ₹35,000) → slab1Foir. Exactly ₹50,000 gets the middle FOIR; exactly ₹75,000 gets the top FOIR. If the FOIR is blank → reject. The separate 'salaryFoirSlabs' table in the policy file is NOT read for HDFC.",
+      "table": {
+        "headers": [
+          "Category",
+          "Income < ₹50,000 (slab1Foir)",
+          "₹50,000 – ₹74,999 (slab2Foir)",
+          "≥ ₹75,000 (maxFoir)"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "50%",
+            "60%",
+            "70%"
+          ],
+          [
+            "A",
+            "50%",
+            "60%",
+            "70%"
+          ],
+          [
+            "B",
+            "50%",
+            "55%",
+            "65%"
+          ],
+          [
+            "C",
+            "40%",
+            "45%",
+            "50%"
+          ],
+          [
+            "D",
+            "40%",
+            "45%",
+            "50%"
+          ],
+          [
+            "Govt",
+            "50%",
+            "60%",
+            "70%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 6,
+      "title": "Multiplier",
+      "dependsOn": [
+        "Category",
+        "Income (step 4)",
+        "Obligations (step 7)"
+      ],
+      "source": "policy.foirMultiplier[row of category]: mult1, mult1_35k, mult2, mult3. Hint: dashboard → FOIR & Multipliers.",
+      "code": "hdfc/calculator.js:35 foirAndMultiplier; realLoanService.js:324 multiplierAmount",
+      "how": "If income ≥ ₹75,000 → mult3. Else if ≥ ₹50,000 → mult2. Else if ≥ ₹35,000 → mult1_35k. Else → mult1. Multiplier capacity = (income − total monthly obligations) × multiplier. Note obligations are subtracted from income BEFORE multiplying. The columns 'multiplier', 'multiplierBelow75k', 'multiplier75kTo125k', 'multiplierAbove125k' in the policy file are NOT read.",
+      "table": {
+        "headers": [
+          "Category",
+          "< ₹35,000 (mult1)",
+          "₹35,000 – ₹49,999 (mult1_35k)",
+          "₹50,000 – ₹74,999 (mult2)",
+          "≥ ₹75,000 (mult3)"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "19×",
+            "22×",
+            "25×",
+            "27×"
+          ],
+          [
+            "A",
+            "19×",
+            "22×",
+            "25×",
+            "27×"
+          ],
+          [
+            "B",
+            "15×",
+            "18×",
+            "22×",
+            "25×"
+          ],
+          [
+            "C",
+            "12×",
+            "15×",
+            "18×",
+            "20×"
+          ],
+          [
+            "D",
+            "12×",
+            "15×",
+            "18×",
+            "20×"
+          ],
+          [
+            "Govt",
+            "19×",
+            "22×",
+            "25×",
+            "27×"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 7,
+      "title": "Existing obligations (EMIs, credit-card %)",
+      "dependsOn": [
+        "Existing loan EMIs",
+        "Credit-card outstanding",
+        "Category"
+      ],
+      "source": "policy.foirMultiplier[row of category].ccObligation (fallback policy.demographics.ccObligationPercent)",
+      "code": "realLoanService.js:144-151 (buildProfile), :301-310; policyHelpers.js:210 ccObligationFromFoirRow",
+      "how": "Loan obligation = sum of EMIs of the customer's listed running loans that are NOT being transferred. If no loan list was entered, it is the EMI typed in the form minus the BT loans' EMIs. All loan types count (home loan, gold loan etc.). Card obligation = round(total outstanding of cards NOT under BT × 5%). Total obligations = loan + card. EMI room = income × FOIR% − total obligations. If EMI room ≤ 0 → reject.",
+      "table": {
+        "headers": [
+          "Category",
+          "Card outstanding counted"
+        ],
+        "rows": [
+          [
+            "All (Super A, A, B, C, D, Govt)",
+            "5% per month"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 8,
+      "title": "Tenure",
+      "dependsOn": [
+        "Category",
+        "Age",
+        "Requested tenure"
+      ],
+      "source": "policy.tenureRules[row of category].maxMonths; policy.demographics.retirementSalaried / retirementGovt. Hint: dashboard → Tenure Optimization.",
+      "code": "realLoanService.js:312-321; policyHelpers.js:201 dashboardRules.maxTenureMonths",
+      "how": "1) Start with the category's maxMonths. 2) Months to retirement = floor((60 − age) × 12) using retirementSalaried = 60 (government employees: retirementGovt = 60). If less than 12 → reject. Tenure = smaller of the two. 3) If the customer asked for a tenure (years × 12), the smaller of that and step 2 is used. minMonths (12) is not used.",
+      "table": {
+        "headers": [
+          "Category",
+          "Max tenure"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "84 months"
+          ],
+          [
+            "A",
+            "84 months"
+          ],
+          [
+            "B",
+            "84 months"
+          ],
+          [
+            "C",
+            "72 months"
+          ],
+          [
+            "D",
+            "60 months"
+          ],
+          [
+            "Govt",
+            "84 months"
+          ],
+          [
+            "Retirement age (all)",
+            "60 years"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 9,
+      "title": "Loan limits (maximum cap, minimum loan)",
+      "dependsOn": [
+        "Category"
+      ],
+      "source": "policy.loanCapping[row of category]: maxLoan, minLoan. Hint: dashboard → Capital Capping.",
+      "code": "policyHelpers.js:195 maxLoan, :198 minLoan; realLoanService.js:339-342",
+      "how": "Cap = maxLoan. Minimum = minLoan: if the max eligible amount is below it → reject. A REQUESTED amount below the minimum is not rejected — the customer is offered the requested amount (e.g. ₹50,000).",
+      "table": {
+        "headers": [
+          "Category",
+          "Min loan",
+          "Max loan"
+        ],
+        "rows": [
+          [
+            "All (Super A, A, B, C, D, Govt)",
+            "₹1,00,000",
+            "₹75,00,000"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 10,
+      "title": "Interest rate (ROI)",
+      "dependsOn": [
+        "Category",
+        "Loan amount"
+      ],
+      "source": "policy.interestRates[row of category]: roiAbove20L, roi15Lto20L, roi10Lto15L, roi5Lto10L. Category D: calculator constant CAT_D_ROI. Hint: dashboard → Interest Rates.",
+      "code": "hdfc/calculator.js:44 interestRate; constant CAT_D_ROI line 20",
+      "how": "Amount ≥ ₹20,00,000 → roiAbove20L. Else ≥ ₹15,00,000 → roi15Lto20L. Else ≥ ₹10,00,000 → roi10Lto15L. Else (anything below ₹10 lakh, including below ₹5 lakh) → roi5Lto10L. CIBIL and salary do not change the rate. For category D the code IGNORES the D row of the policy and uses the constant CAT_D_ROI (today the numbers are the same). Columns defaultRoi, minRoi, maxRoi are not read.",
+      "table": {
+        "headers": [
+          "Category",
+          "< ₹10L (roi5Lto10L)",
+          "₹10L – < ₹15L (roi10Lto15L)",
+          "₹15L – < ₹20L (roi15Lto20L)",
+          "≥ ₹20L (roiAbove20L)"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "11.50%",
+            "10.50%",
+            "10.15%",
+            "9.99%"
+          ],
+          [
+            "A",
+            "11.50%",
+            "10.50%",
+            "10.15%",
+            "9.99%"
+          ],
+          [
+            "B",
+            "11.50%",
+            "10.50%",
+            "10.15%",
+            "9.99%"
+          ],
+          [
+            "C",
+            "11.50%",
+            "11.00%",
+            "10.50%",
+            "10.25%"
+          ],
+          [
+            "D (code constant)",
+            "11.50%",
+            "11.00%",
+            "10.50%",
+            "10.25%"
+          ],
+          [
+            "Govt",
+            "11.50%",
+            "10.50%",
+            "10.15%",
+            "9.99%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 11,
+      "title": "Final eligible amount and EMI",
+      "dependsOn": [
+        "EMI room (step 7)",
+        "Multiplier capacity (step 6)",
+        "Cap (step 9)",
+        "Tenure (step 8)",
+        "ROI (step 10)",
+        "Requested amount"
+      ],
+      "source": "Engine (same for all lenders)",
+      "code": "realLoanService.js:323-351 (capacity loop, min loan, requested amount), :353-355 (limiting factor), policyHelpers.js:77 emiFor, :86 principalFor",
+      "how": "1) First ROI guess = ROI for the smaller of cap and multiplier capacity. 2) FOIR capacity = largest loan whose EMI (at that ROI, for the tenure) fits in the EMI room. 3) Max eligible = lowest of FOIR capacity, multiplier capacity, cap. 4) ROI is picked again for that amount; if it changed, steps 2-4 repeat (up to 6 times). 5) Rounded down to the rupee. 6) If below min loan → reject. 7) If the customer asked for less than the max, the loan = requested amount and ROI is picked again for that amount (a smaller amount can get a higher ROI). 8) EMI = standard reducing-balance EMI. The 'limited by' label is cap if the max equals the cap, else multiplier if it equals the multiplier capacity, else FOIR.",
+      "table": null,
+      "notOnDashboard": false
+    }
+  ],
+  "example": {
+    "profile": "Private employee, company label CATGA (→ A), age 32, basic salary ₹80,000, average incentive ₹10,000, CIBIL 760, experience above 24 months, running EMI ₹10,000, credit-card outstanding ₹50,000, no requested amount or tenure, Mumbai.",
+    "walkthrough": [
+      "Step 1: CATGA → category A.",
+      "Step 2: age 32 is 21–60; basic ₹80,000 ≥ ₹25,000; no CIBIL check; 25 months ≥ 12; no HDFC loan → pass.",
+      "Step 3: no BT.",
+      "Step 4: income = 80,000 + 50% of 10,000 = ₹85,000.",
+      "Step 5: ₹85,000 ≥ ₹75,000 → FOIR 70% → FOIR limit ₹59,500.",
+      "Step 6: ₹85,000 ≥ ₹75,000 → multiplier 27×.",
+      "Step 7: EMI ₹10,000 + card 5% of ₹50,000 = ₹2,500 → obligations ₹12,500. EMI room = 59,500 − 12,500 = ₹47,000. Multiplier capacity = (85,000 − 12,500) × 27 = ₹19,57,500.",
+      "Step 8: row A 84 months; retirement gives 336 months → 84 months.",
+      "Step 9: cap ₹75,00,000, min ₹1,00,000.",
+      "Step 10: first guess at ₹19,57,500 (≥ ₹15L) → 10.15%.",
+      "Step 11: FOIR capacity at 10.15% for 84 months = ₹28,17,950. Lowest of 28,17,950 / 19,57,500 / 75,00,000 = ₹19,57,500 → ROI still 10.15% → stop."
+    ],
+    "result": "Max eligible ₹19,57,500 at 10.15% for 84 months, EMI ₹32,649 (limited by salary multiplier 27×)."
+  },
+  "example2": {
+    "profile": "Private employee, company label UNLISTED (→ D), age 40, basic salary ₹45,000, no incentive, no EMIs, no cards, CIBIL 760. Second run: same customer asks for 3 years.",
+    "walkthrough": [
+      "Step 1: UNLISTED → category D.",
+      "Step 4: income ₹45,000.",
+      "Step 5: below ₹50,000 → slab1Foir 40% → FOIR limit ₹18,000 = EMI room.",
+      "Step 6: ₹35,000–₹49,999 → mult1_35k 15× → multiplier capacity 45,000 × 15 = ₹6,75,000.",
+      "Step 8: row D 60 months (retirement allows 240).",
+      "Step 10: category D → code constant CAT_D_ROI; amount below ₹10L → 11.50%.",
+      "Step 11: FOIR capacity at 11.5% / 60 months = ₹8,18,457 → max = ₹6,75,000 (multiplier).",
+      "Second run (asks 3 years): tenure 36 months → FOIR capacity ₹5,45,851 is now the lowest → max ₹5,45,851 at 11.50%, EMI ₹18,000 (limited by FOIR 40%)."
+    ],
+    "result": "Max eligible ₹6,75,000 at 11.50% for 60 months, EMI ₹14,845 (limited by salary multiplier 15×). With a 3-year request: ₹5,45,851, EMI ₹18,000 (limited by FOIR)."
+  },
+  "codeOnlyRules": [
+    {
+      "rule": "Category D interest rates",
+      "value": "≥20L 10.25% · 15L+ 10.50% · 10–15L 11.00% · below 10L 11.50%",
+      "where": "hdfc/calculator.js constant CAT_D_ROI (line 20)",
+      "dashboardStatus": "not on dashboard (policy D row is ignored by code)"
+    },
+    {
+      "rule": "Existing HDFC loan customer is rejected",
+      "value": "on",
+      "where": "hdfc/calculator.js constant REJECT_IF_EXISTING_HDFC_LOAN (line 22)",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "FOIR / multiplier income slab boundaries",
+      "value": "₹35,000 · ₹50,000 · ₹75,000 (each 'from', i.e. ≥)",
+      "where": "hdfc/calculator.js constants MULT_35K_FROM, SLAB2_FROM, MAX_FROM (lines 15-17)",
+      "dashboardStatus": "fixed in code (column labels only)"
+    },
+    {
+      "rule": "ROI amount slab boundaries",
+      "value": "₹10L · ₹15L · ₹20L (≥)",
+      "where": "hdfc/calculator.js interestRate (line 44)",
+      "dashboardStatus": "fixed in code"
+    },
+    {
+      "rule": "Experience choice → months",
+      "value": "below 3m = 2, 3–24m = 12, above 24m = 25",
+      "where": "realLoanService.js experienceMonths (line 128)",
+      "dashboardStatus": "not on dashboard"
+    }
+  ],
+  "toVerify": [
+    "No CIBIL check at all for HDFC (minCibilScore = 0). Is that intended?",
+    "Income below ₹35,000 and ₹35,000–₹49,999 share the same FOIR (slab1Foir). Only the multiplier differs. Correct?",
+    "A loan below ₹5 lakh gets the '5–10 lakh' rate (11.50%). Is there a separate rate for under ₹5 lakh?",
+    "A requested amount below ₹1 lakh is still offered (e.g. ₹50,000 at 11.50%). Should it be rejected?",
+    "Months in current company are not checked (minExperienceCurrent = 0 in policy and not read).",
+    "Age 60 is allowed by the age check but rejected by the retirement check (less than 12 months left). Real max age is 59.",
+    "Card BT is not allowed (count 0). Correct for HDFC?",
+    "Category D row on the dashboard ROI tab is not used; the code constant is used instead. If you change D rates on the dashboard, nothing changes."
+  ],
+  "flowchart": [
+    {
+      "type": "start",
+      "text": "Customer details received"
+    },
+    {
+      "type": "process",
+      "text": "Category = ICICI company list used for HDFC (Superprime → Super A, Preferred → A, Elite → B, Open Market → C, Government → Govt); Govt employee → Govt · company listed twice: negative wins, else the lower category"
+    },
+    {
+      "type": "decision",
+      "text": "If BT list has a HDFC loan: this card becomes a Top-up from HDFC (EMIs paid 6–12+?)",
+      "no": "Yes but EMIs < 6–12 → Top-up card: not eligible. Top-up cards are shown last",
+      "yes": "No HDFC loan in BT → continue"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has credit cards: is card BT allowed? (dashboard CC BT 0 = No)",
+      "no": "HDFC not shown in results"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has personal loans: PL ≤ 3 (dashboard PL BT 3)?",
+      "no": "Reject: max 3 PL BT"
+    },
+    {
+      "type": "decision",
+      "text": "Age 21 to 60?",
+      "no": "Reject: age"
+    },
+    {
+      "type": "decision",
+      "text": "Basic salary ≥ ₹25,000? (no CIBIL check: min CIBIL 0)",
+      "no": "Reject: minimum salary"
+    },
+    {
+      "type": "decision",
+      "text": "Company not in hdfc list (unlisted): not funded?",
+      "no": "Reject: unlisted company not funded"
+    },
+    {
+      "type": "decision",
+      "text": "Experience ≥ 12 months (form: 1–2 years or more)?",
+      "no": "Reject: experience"
+    },
+    {
+      "type": "process",
+      "text": "Income = basic salary + 50% of average incentive"
+    },
+    {
+      "type": "process",
+      "text": "FOIR by salary slab (category row): <35K slab1Foir · 35–50K slab35kFoir · 50–75K slab2Foir · 75K+ maxFoir"
+    },
+    {
+      "type": "process",
+      "text": "Multiplier by salary slab: <35K mult1 · 35–50K mult1_35k · 50–75K mult2 · 75K+ mult3 (Cat B 24.5×)"
+    },
+    {
+      "type": "process",
+      "text": "Obligations = non-BT loan EMIs + 5% of non-BT card outstanding"
+    },
+    {
+      "type": "decision",
+      "text": "EMI room = income × FOIR − obligations > 0?",
+      "no": "Reject: EMIs use up FOIR"
+    },
+    {
+      "type": "process",
+      "text": "Max tenure = category maxMonths (Super A/A/B/Govt 84, C 72, D 60)"
+    },
+    {
+      "type": "decision",
+      "text": "At least 12 months left to retirement age 60?",
+      "no": "Reject: retirement"
+    },
+    {
+      "type": "process",
+      "text": "Tenure = min(max tenure, months to retirement, requested tenure)"
+    },
+    {
+      "type": "process",
+      "text": "Multiplier capacity = (income − obligations) × multiplier; cap ₹75L; marital status Single (bachelor) → max ₹20L"
+    },
+    {
+      "type": "process",
+      "text": "ROI (Excel midpoints): ≥20L 9.99 · 15–20L 10.15 · 10–15L 11.00 · <10L 12.25; C 10.25/10.75/11.50/12.25; D = C + 0.50 (code)"
+    },
+    {
+      "type": "process",
+      "text": "Max = min(FOIR capacity at ROI & tenure, multiplier capacity, cap); re-pick ROI for max, repeat up to 6×"
+    },
+    {
+      "type": "decision",
+      "text": "Max ≥ min loan ₹1,00,000?",
+      "no": "Reject: below minimum loan"
+    },
+    {
+      "type": "process",
+      "text": "Loan = requested if smaller than max (ROI re-picked for it), else max; EMI at ROI and tenure"
+    },
+    {
+      "type": "decision",
+      "text": "If BT: max ≥ total BT outstanding?",
+      "no": "Reject: cannot cover BT"
+    },
+    {
+      "type": "end",
+      "text": "Offer: amount, ROI, tenure, EMI"
+    }
+  ]
+}

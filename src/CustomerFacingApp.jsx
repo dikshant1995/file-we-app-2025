@@ -1,25 +1,39 @@
 import React, { useState, useRef } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+// SiteShell first: its design stylesheet must load before the page components' own stylesheets.
+import SiteShell, { SITE_ROUTES } from './site/SiteShell.jsx';
 import CustomerLoanForm from './components/CustomerLoanForm.jsx';
 import CustomerResultsDisplay from './components/CustomerResultsDisplay.jsx';
-import FuturisticLanding from './components/FuturisticLanding.jsx';
 // import NeuralChatBot from './components/NeuralChatBot.jsx';
 import { calculateLoanEligibility } from './services/realLoanService.js';
-import { calculateBTWithCreditCards } from './services/btLoanService.js';
 import { calculateTopUpEligibility } from './services/topUpService.js';
 import { calculateODLimitEligibility } from './services/odLimitService.js';
 import { saveLead } from './services/leadService.js';
-import { aiPredictionService } from './services/aiPredictionService.js';
-import { neuralExplainerService } from './services/neuralExplainerService.js';
-import { syncAllBankConfigsFromCloud } from './services/bankConfigService.js';
-import { Routes, Route, useNavigate } from 'react-router-dom';
-import Navbar from './components/Navbar.jsx';
+import { loadBankPolicies } from './services/policyStore.js';
+import { Routes, Route, Link, useNavigate, useLocation } from 'react-router-dom';
 import BlogHome from './components/BlogHome.jsx';
 import BlogArticle from './components/BlogArticle.jsx';
-import MainMasterPortal from './components/MainMasterPortal.jsx';
-import AdminPortalApp from './AdminPortalApp.jsx';
+import { HomePage, ProductPage, LegalPage } from './site/SitePages.jsx';
 import './CustomerFacingApp.css';
-import { useLocation } from 'react-router-dom';
+
+function NotFoundPage() {
+  return (
+    <div style={{ minHeight: '60vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '48px 16px', textAlign: 'center' }}>
+      <h1 style={{ fontSize: '2rem', marginBottom: '8px' }}>Page not found</h1>
+      <p style={{ color: '#64748b', marginBottom: '24px' }}>The page you are looking for does not exist or has moved.</p>
+      <Link to="/" style={{ padding: '10px 24px', background: '#F58220', color: '#fff', borderRadius: '8px', fontWeight: 700, textDecoration: 'none' }}>Go to Home</Link>
+    </div>
+  );
+}
+
+// Routes that open the application form directly (ad and old links keep working).
+const FORM_ROUTES = ['/personal-loan', '/balance-transfer', '/top-up-loan', '/od-limit'];
+
+const FORM_TITLES = {
+  '/personal-loan': 'Personal Loan Eligibility Check',
+  '/balance-transfer': 'Balance Transfer Check',
+  '/top-up-loan': 'Loan Top-Up Check',
+  '/od-limit': 'OD Limit Check'
+};
 
 function CustomerFacingApp() {
   const [results, setResults] = useState(null);
@@ -28,21 +42,22 @@ function CustomerFacingApp() {
   const [error, setError] = useState(null);
 
   const [showForm, setShowForm] = useState(false);
-  const [aiResult, setAiResult] = useState(null);
-  const [aiInsight, setAiInsight] = useState(null);
+  const location = useLocation();
+  const navigate = useNavigate();
   const [savedFormData, setSavedFormData] = useState(() => {
     try {
-      const cached = localStorage.getItem('laxmi_last_form_data');
+      // Clear any PII persisted indefinitely by older versions
+      localStorage.removeItem('laxmi_last_form_data');
+      const cached = sessionStorage.getItem('laxmi_last_form_data');
       return cached ? JSON.parse(cached) : null;
     } catch {
       return null;
     }
   });
 
-  // Initialize AI Brain & Sync Bank Policies from Cloud Firestore
+  // Preload dashboard bank policies so the first eligibility check is fast
   React.useEffect(() => {
-    aiPredictionService.initialize();
-    syncAllBankConfigsFromCloud();
+    loadBankPolicies();
   }, []);
   // Store raw formData so saveLead can access name/mobile/loans
   const lastFormDataRef = useRef(null);
@@ -58,6 +73,8 @@ function CustomerFacingApp() {
       rawFormData?.mode || 
       rawFormData?.productMode || 
       (location.pathname === '/top-up-loan' ? 'topup' : (location.pathname === '/od-limit' ? 'od' : 'pl'));
+    // Balance transfer is its own product page, but the engine runs it as a personal loan with wantsBT.
+    const engineMode = currentMode === 'bt' ? 'pl' : currentMode;
 
     const hasActiveLoans = Boolean(submissionData?.hasExistingLoans ?? rawFormData?.hasExistingLoans);
     const hasActiveCards = Boolean(submissionData?.hasCreditCards ?? rawFormData?.hasCreditCards);
@@ -72,13 +89,16 @@ function CustomerFacingApp() {
       ...(rawFormData || {}),
       ...(submissionData || {}),
       ...(submissionData?._metadata || {}),
-      mode: currentMode,
-      productMode: currentMode,
+      mode: engineMode,
+      productMode: engineMode,
+      // Which of the four product pages the customer came through: 'pl' | 'bt' | 'topup' | 'od' (results page wording).
+      uiMode: rawFormData?.uiMode || submissionData?.uiMode || (location.pathname === '/balance-transfer' ? 'bt' : currentMode),
       customerName: (rawFormData?.customerName || submissionData?.customerName || submissionData?._metadata?.customerName || '').trim(),
       mobileNumber: (rawFormData?.mobileNumber || submissionData?.mobileNumber || submissionData?._metadata?.mobileNumber || '').trim(),
       companyName: resolvedCompany,
       category: isGovt ? 'GOVT' : (rawFormData?.category || submissionData?.category || submissionData?._metadata?.category || 'B'),
       basicSalary: rawFormData?.basicSalary || submissionData?.basicSalary || 0,
+      askedLoanAmount: Number(submissionData?.askedLoanAmount ?? rawFormData?.askedLoanAmount) || null,
       age: rawFormData?.age || submissionData?.age || '',
       city: rawFormData?.city || submissionData?.city || '',
       state: rawFormData?.state || submissionData?.state || '',
@@ -102,7 +122,7 @@ function CustomerFacingApp() {
     setSavedFormData(combinedData);
     lastFormDataRef.current = combinedData;
     try {
-      localStorage.setItem('laxmi_last_form_data', JSON.stringify(combinedData));
+      sessionStorage.setItem('laxmi_last_form_data', JSON.stringify(combinedData));
     } catch (e) {}
 
     try {
@@ -130,10 +150,10 @@ function CustomerFacingApp() {
             ...(submissionData.creditCards || []).map(c => ({ ...c, type: 'Credit Card', outstandingAmount: parseFloat(c.creditLimitUsed || 0) }))
           ];
 
-      if (currentMode === 'topup') {
+      if (engineMode === 'topup') {
         console.log('⚡ TOP-UP LOAN CALCULATION');
         calculationResults = await calculateTopUpEligibility(submissionData);
-      } else if (currentMode === 'od') {
+      } else if (engineMode === 'od') {
         console.log('⚡ OVERDRAFT (OD) LIMIT CALCULATION (5 PARTNER BANKS ONLY)');
         const odBtSubmission = (hasLoansForBT && effectiveBtLoans.length > 0)
           ? {
@@ -145,7 +165,7 @@ function CustomerFacingApp() {
             }
           : submissionData;
         calculationResults = await calculateODLimitEligibility(odBtSubmission);
-      } else if (currentMode === 'pl' && hasLoansForBT && effectiveBtLoans.length > 0) {
+      } else if (engineMode === 'pl' && hasLoansForBT && effectiveBtLoans.length > 0) {
         console.log('🔄 BT MODE DETECTED!');
         const fullBtSubmission = {
           ...submissionData,
@@ -183,25 +203,6 @@ function CustomerFacingApp() {
         window.history.pushState({ view: 'results' }, '', window.location.href);
       } catch (e) {}
 
-      // --- 🧠 AI NEURAL PREDICTION (SAFE WRAPPER) ---
-      try {
-        if (!hasLoansForBT && currentMode === 'pl') {
-          const salary = parseFloat(submissionData.basicSalary) || parseFloat(submissionData.monthlyIncome) || 0;
-          const score = parseInt(submissionData.creditScore) || 700;
-          const tenure = parseInt(submissionData.loanTenure) || 5;
-          
-          const aiPrediction = aiPredictionService.predict(salary, score, tenure);
-          if (aiPrediction) {
-            setAiResult(aiPrediction);
-            const insight = neuralExplainerService.generateInsight(aiPrediction, calculationResults, submissionData);
-            setAiInsight(insight);
-            console.log('🔮 AI Neural Insights generated successfully.');
-          }
-        }
-      } catch (aiErr) {
-        console.warn('⚠️ AI Prediction failed, but calculator is fine:', aiErr);
-      }
-
       setTimeout(() => {
         document.getElementById('results-section')?.scrollIntoView({
           behavior: 'smooth',
@@ -220,8 +221,6 @@ function CustomerFacingApp() {
     setResults(null);
     setMetadata(null);
     setError(null);
-    setAiResult(null);
-    setAiInsight(null);
     setShowForm(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -240,14 +239,18 @@ function CustomerFacingApp() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const location = useLocation();
-  const navigate = useNavigate();
-  const isMasterPortal = location.pathname === '/';
+  // Which kind of screen is showing; the stylesheet reads it (for example the phone tab bar is hidden on form and results).
+  const sitePage = results ? 'results'
+    : FORM_ROUTES.includes(location.pathname) ? 'form'
+    : location.pathname === '/' ? 'home'
+    : Object.values(SITE_ROUTES.product).includes(location.pathname) ? 'product'
+    : Object.values(SITE_ROUTES.legal).includes(location.pathname) ? 'legal'
+    : 'other';
 
   // Automatically scroll to top and open application form directly when visiting loan routes
   React.useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
-    if (['/personal-loan', '/top-up-loan', '/od-limit'].includes(location.pathname)) {
+    if (FORM_ROUTES.includes(location.pathname)) {
       setShowForm(true);
       setResults(null);
       setError(null);
@@ -264,6 +267,16 @@ function CustomerFacingApp() {
     }
   }, [location.pathname]);
 
+  // Keep canonical / og:url in sync with the current route
+  React.useEffect(() => {
+    const url = 'https://laxmicredit.com' + (location.pathname === '/' ? '/' : location.pathname.replace(/\/+$/, ''));
+    document.querySelector('link[rel="canonical"]')?.setAttribute('href', url);
+    document.querySelector('meta[property="og:url"]')?.setAttribute('content', url);
+    // Marketing pages set their own title (SitePages.jsx); the application forms get theirs here.
+    const formTitle = FORM_TITLES[location.pathname];
+    if (formTitle) document.title = formTitle + ' | Laxmi Credit';
+  }, [location.pathname]);
+
   // Handle browser BACK button (from Results to Form)
   React.useEffect(() => {
     const handlePopState = () => {
@@ -275,7 +288,7 @@ function CustomerFacingApp() {
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [results, navigate]);
+  }, [results]);
 
   const renderProductPage = (mode) => (
     <>
@@ -310,8 +323,6 @@ function CustomerFacingApp() {
           <CustomerResultsDisplay
             results={results}
             metadata={metadata}
-            aiResult={aiResult}
-            aiInsight={aiInsight}
             onNewCalculation={handleNewCalculation}
           />
         </div>
@@ -320,22 +331,21 @@ function CustomerFacingApp() {
   );
 
   return (
-    <div className="customer-facing-app">
-      {!isMasterPortal && <Navbar onHomeClick={handleHomeClick} />}
-      {/* <NeuralChatBot aiResult={aiResult} aiInsight={aiInsight} userData={lastFormDataRef.current} /> */}
+    <SiteShell page={sitePage}>
 
       <Routes>
-        <Route path="/" element={<MainMasterPortal />} />
+        <Route path="/" element={<HomePage />} />
+        {Object.entries(SITE_ROUTES.product).map(([key, path]) => <Route key={path} path={path} element={<ProductPage productKey={key} />} />)}
+        {Object.entries(SITE_ROUTES.legal).map(([key, path]) => <Route key={path} path={path} element={<LegalPage legalKey={key} />} />)}
         <Route path="/personal-loan" element={renderProductPage('pl')} />
+        <Route path="/balance-transfer" element={renderProductPage('bt')} />
         <Route path="/top-up-loan" element={renderProductPage('topup')} />
         <Route path="/od-limit" element={renderProductPage('od')} />
         <Route path="/blog" element={<BlogHome />} />
         <Route path="/blog/:slug" element={<BlogArticle />} />
-        <Route path="/admin/*" element={<AdminPortalApp />} />
-        <Route path="/dashboard/*" element={<AdminPortalApp />} />
+        <Route path="*" element={<NotFoundPage />} />
       </Routes>
-
-    </div>
+    </SiteShell>
   );
 }
 

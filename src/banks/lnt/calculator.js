@@ -1,341 +1,78 @@
-import { lntConfig } from './config.js';
-import { getBankConfig, getAllBankConfig } from '../../services/bankConfigService.js';
+/**
+ * L&T Finance — reads only what the dashboard shows for L&T.
+ *
+ * Dashboard fields used
+ *   Interest Rates   roi30L (loan at the ₹30L maximum) · roi20Lto30L · roi10Lto20L · roi1Lto10L
+ *   Loan Capping     minLoan · maxLoan · rentedCap (Cat D rented)      Tenure  maxMonths
+ *   FOIR table       ₹25K–₹50K slab1Foir / mult1 · ₹50K–₹1L slab2Foir / mult2 · ₹1L–₹2L slab3Foir / mult3 ·
+ *                    ≥ ₹2L maxFoir / mult4 · ccObligation
+ *   Demographics     shared table: minCibilScore, minExperienceTotal, BT counts …
+ */
+import { num, firstNum, rowForCategory, catIs, dashboardRules, ccObligationFromFoirRow, experienceGate, hasLoanWith } from '../shared/policyHelpers.js';
 
-// Helper to calculate EMI
-const calculateEMI = (principal, annualInterestRate, tenureInYears) => {
-  if (!principal || principal <= 0) return 0;
-  const monthlyRate = annualInterestRate / 12 / 100;
-  const numberOfMonths = tenureInYears * 12;
+const L = 100000;
+// Income slab boundaries as labelled on the dashboard FOIR table.
+const SLAB2_FROM = 50000;
+const SLAB3_FROM = 100000;
+const SLAB4_FROM = 200000;
 
-  if (monthlyRate === 0) {
-    return Math.round(principal / numberOfMonths);
-  }
+// not on dashboard: new-to-credit (no CIBIL) profiles are not funded.
+const ALLOW_NTC = false;
+// not on dashboard: months salary credit in the current job.
+const MIN_EXPERIENCE_CURRENT_MONTHS = 6;
+// not on dashboard: a running L&T personal loan → not eligible (unless it is being transferred).
+// Owner 2026-11-25: an existing loan with this lender is NOT a reject — its EMI counts as an obligation (BT / top-up handle it separately).
+const REJECT_IF_EXISTING_LNT_LOAN = false;
 
-  const emi = (principal * monthlyRate * Math.pow(1 + monthlyRate, numberOfMonths)) /
-              (Math.pow(1 + monthlyRate, numberOfMonths) - 1);
+// Anything not explicitly 'owned' (rented, or a blank answer) counts as rented for the Cat D rented cap.
+const isRented = (ctx) => !/own/.test(String(ctx.livingStatus || '').toLowerCase());
+// A blank / unknown living status is NOT treated as owned.
+const isOwned = (ctx) => /own/.test(String(ctx.livingStatus || '').toLowerCase());
+// not on dashboard (Excel LNT L16/L17): conditions for the Super A / A 10.99% rate besides the owned house.
+const SUPER_ROI_MIN_INCOME = 175000;
+const SUPER_ROI_MIN_CIBIL = 775;
+const isLntLoan = (b) => b.includes('l&t') || b.includes('l & t') || b.includes('lnt');
 
-  return Math.round(emi);
-};
+export const rules = {
+  ...dashboardRules,
+  ccObligationPercent: ccObligationFromFoirRow,
 
-// Reverse calculation: Calculate principal from available EMI
-const calculatePrincipalFromEMI = (emi, annualInterestRate, tenureInYears) => {
-  if (!emi || emi <= 0) return 0;
-  const monthlyRate = annualInterestRate / 12 / 100;
-  const numberOfMonths = tenureInYears * 12;
-
-  if (monthlyRate === 0) {
-    return Math.round(emi * numberOfMonths);
-  }
-
-  const r = monthlyRate;
-  const n = numberOfMonths;
-  const principal = (emi * (Math.pow(1 + r, n) - 1)) / (r * Math.pow(1 + r, n));
-
-  return Math.round(principal);
-};
-
-// Helper: Determine FOIR and Multiplier for L&T Finance based on Category and Income
-const getLntFoirAndMultiplier = (monthlyIncome, category) => {
-  const catUpper = String(category || '').toUpperCase();
-  const sal = Math.round(monthlyIncome || 0);
-
-  if (catUpper.includes('SUPER') || catUpper === 'A' || catUpper === 'GOVT' || catUpper === 'B') {
-    if (sal >= 200000) return { foir: 0.80, multiplier: 24 };
-    if (sal >= 100000) return { foir: 0.75, multiplier: 24 };
-    if (sal >= 50000) return { foir: 0.70, multiplier: 20 };
-    return { foir: 0.55, multiplier: 18 };
-  } else if (catUpper === 'C') {
-    if (sal >= 200000) return { foir: 0.75, multiplier: 20 };
-    if (sal >= 100000) return { foir: 0.70, multiplier: 20 };
-    if (sal >= 50000) return { foir: 0.60, multiplier: 18 };
-    return { foir: 0.50, multiplier: 16 };
-  } else {
-    // Category D / Unlisted
-    if (sal >= 200000) return { foir: 0.70, multiplier: 16 };
-    if (sal >= 100000) return { foir: 0.65, multiplier: 16 };
-    if (sal >= 50000) return { foir: 0.55, multiplier: 15 };
-    return { foir: 0.50, multiplier: 14 };
-  }
-};
-
-// Helper: Determine ROI for L&T Finance based on Loan Amount & Category
-const getLntInterestRate = (loanAmount, category, creditScore, livingStatus, monthlyIncome) => {
-  const catUpper = String(category || '').toUpperCase();
-  const score = creditScore ? Number(creditScore) : 750;
-  const sal = monthlyIncome || 0;
-  const isOwnedHouse = livingStatus === 'owned' || livingStatus === 'self_owned';
-
-  // Special Rate: 10.99% for Super A/A + Owned House + Salary >= 1.75L + CIBIL >= 775
-  if ((catUpper.includes('SUPER') || catUpper === 'A') && isOwnedHouse && sal >= 175000 && score >= 775) {
-    return 10.99;
-  }
-
-  const amount = loanAmount || 1000000;
-  if (catUpper.includes('SUPER') || catUpper === 'A' || catUpper === 'GOVT' || catUpper === 'B') {
-    if (amount >= 2000000) return 11.50;
-    if (amount >= 1000000) return 14.00;
-    return 13.50;
-  } else if (catUpper === 'C') {
-    if (amount >= 2000000) return 13.50;
-    if (amount >= 1000000) return 14.00;
-    return 14.00;
-  } else {
-    // Category D
-    if (amount >= 2000000) return 14.00;
-    if (amount >= 1000000) return 14.50;
-    return 15.00;
-  }
-};
-
-// Main Eligibility Calculator for L&T Finance
-export const calculateLntEligibility = (userData, adminBankConfig) => {
-  const {
-    desiredLoanAmount,
-    loanTenure,
-    basicSalary,
-    averageIncentive,
-    monthlyIncome,
-    existingEMI = 0,
-    creditCardObligation,
-    category = 'B',
-    creditScore,
-    cibilScore,
-    employmentType = 'salaried',
-    age,
-    totalWorkExperience,
-    currentCompanyExperience,
-    workExperience,
-    livingStatus,
-    residenceType,
-    existingLoanBanks,
-    // Admin Overrides
-    interestRateOverride,
-    foirOverride,
-    multiplierOverride,
-    maxTenureOverride,
-    maxLoanOverride,
-    isGovtEmployee,
-    govtROI,
-    govtFOIR,
-    govtMultiplier,
-    govtMaxTenure,
-    // Balance Transfer fields
-    isBTMode,
-    loansForBT,
-    btTotalEMI,
-    btTotalOutstanding,
-    // Incentive Overrides
-    incentivePercentageOverride,
-    incentiveMonthsOverride
-  } = userData;
-
-  // Retrieve Dynamic Bank Config from Admin Panel
-  const adminConfig = adminBankConfig || getAllBankConfig('L&T Finance', userData.city || userData.state);
-
-  // 1. CREDIT CARD BALANCE TRANSFER RESTRICTION (CC BT NOT ALLOWED)
-  if (isBTMode && Array.isArray(loansForBT)) {
-    const ccBtLoans = loansForBT.filter(l => l.type === 'Credit Card' || l.type === 'credit_card');
-    if (ccBtLoans.length > 0) {
-      return {
-        eligible: false,
-        bankName: 'L&T Finance',
-        reason: 'Credit Card Balance Transfer is not permitted for L&T Finance (Policy: CC BT NOT ALLOWED).',
-        isBTMode: true,
-        btNotAllowed: true
-      };
+  checkEligibility(ctx) {
+    if (!ALLOW_NTC && ctx.isNtc) {
+      return `L&T Finance needs an established credit history (CIBIL ${firstNum(ctx.policy.demographics?.minCibilScore) ?? ''}+); new-to-credit profiles are not funded.`;
     }
-  }
-
-  // 2. CIBIL SCORE CHECK (CIBIL 720+ REQUIRED)
-  const rawCibil = cibilScore ?? creditScore;
-  if (rawCibil !== null && rawCibil !== undefined && rawCibil !== '') {
-    const numCibil = Number(rawCibil);
-    if (numCibil > 0 && numCibil < lntConfig.minCreditScore) {
-      return {
-        eligible: false,
-        reason: `L&T Finance policy strictly requires CIBIL score 720+ (Current CIBIL: ${numCibil}).`
-      };
+    if (REJECT_IF_EXISTING_LNT_LOAN && !ctx.isBTMode && hasLoanWith(ctx, isLntLoan)) {
+      return 'Existing L&T Finance personal-loan customers are not eligible for a new L&T loan.';
     }
+    return experienceGate(ctx, { total: firstNum(ctx.policy.demographics?.minExperienceTotal), current: MIN_EXPERIENCE_CURRENT_MONTHS });
+  },
+
+  foirAndMultiplier(ctx) {
+    const r = rowForCategory(ctx.policy.foirMultiplier, ctx) || {};
+    const income = ctx.income ?? ctx.basicSalary;
+    if (income >= SLAB4_FROM) return { foir: firstNum(r.maxFoir), multiplier: firstNum(r.mult4) };
+    if (income >= SLAB3_FROM) return { foir: firstNum(r.slab3Foir), multiplier: firstNum(r.mult3) };
+    if (income >= SLAB2_FROM) return { foir: firstNum(r.slab2Foir), multiplier: firstNum(r.mult2) };
+    return { foir: firstNum(r.slab1Foir), multiplier: firstNum(r.mult1) };
+  },
+
+  interestRate(ctx, amount) {
+    const r = rowForCategory(ctx.policy.interestRates, ctx) || {};
+    // ₹30L maximum → category rate. Super A / A 10.99% only with an owned house AND salary ≥ ₹1.75L AND CIBIL ≥ 775
+    // (Excel LNT L16/L17 "10.99 (OWNED HOUSE) 1.75K SALARY / 775 CIBIL"); otherwise the 20–30L rate.
+    const premiumOk = isOwned(ctx) && (ctx.income ?? ctx.basicSalary) >= SUPER_ROI_MIN_INCOME && ctx.cibil !== null && ctx.cibil >= SUPER_ROI_MIN_CIBIL;
+    if (amount >= 30 * L && num(r.roi30L) !== null && (!catIs(ctx, 'Super A', 'A') || premiumOk)) return { rate: num(r.roi30L), slab: '₹30L (max loan)' };
+    if (amount >= 20 * L) return { rate: firstNum(r.roi20Lto30L), slab: '₹20L – ₹30L' };
+    if (amount >= 10 * L) return { rate: firstNum(r.roi10Lto20L), slab: '₹10L – ₹20L' };
+    return { rate: firstNum(r.roi1Lto10L), slab: '₹1L – ₹10L' };
+  },
+
+  maxLoan(ctx) {
+    const cap = rowForCategory(ctx.policy.loanCapping, ctx) || {};
+    const max = firstNum(cap.maxLoan);
+    const rented = num(cap.rentedCap);
+    if (rented !== null && isRented(ctx)) return max !== null ? Math.min(max, rented) : rented;
+    return max;
   }
 
-  // 3. WORK EXPERIENCE CHECK (MIN 6 MONTHS SALARY CREDIT REQUIRED)
-  const totalExpMonths = Number(totalWorkExperience || workExperience || currentCompanyExperience || 0);
-  if (totalExpMonths > 0 && totalExpMonths < lntConfig.minWorkExpMonths) {
-    return {
-      eligible: false,
-      reason: `L&T Finance policy requires minimum 6 months salary credit work experience (Current: ${totalExpMonths} months).`
-    };
-  }
-
-  // 4. AGE CHECK (21 TO 60 YEARS)
-  const ageConfig = adminConfig.demographics || adminConfig.ageRules;
-  const minAge = ageConfig?.minAge || lntConfig.minAge;
-  const maxAge = ageConfig?.maxAge || lntConfig.maxAge;
-  if (age !== undefined && age !== null && age > 0) {
-    if (age < minAge || age > maxAge) {
-      return {
-        eligible: false,
-        reason: `Applicant age must be between ${minAge} and ${maxAge} years for L&T Finance (Current: ${age}).`
-      };
-    }
-  }
-
-  // 5. EXISTING LOAN WITH L&T FINANCE CHECK
-  if (existingLoanBanks && Array.isArray(existingLoanBanks)) {
-    const lntNames = ['l&t', 'lnt', 'l&t finance', 'lnt finance'];
-    const hasExistingLnt = existingLoanBanks.some(b =>
-      lntNames.some(name => String(b).toLowerCase().includes(name))
-    );
-    if (hasExistingLnt && !isBTMode) {
-      return {
-        eligible: false,
-        reason: 'As an existing customer of L&T Finance with an active personal loan, you are not eligible for a new loan.'
-      };
-    }
-  }
-
-  let mappedCategory = category === 'A+' ? 'SUPER-A' : category;
-  if (mappedCategory === 'Govt' || employmentType === 'government') mappedCategory = 'GOVT';
-
-  // 6. INCENTIVE & INCOME CALCULATION
-  const effectiveIncentivePercentage = incentivePercentageOverride !== undefined
-    ? incentivePercentageOverride
-    : (lntConfig.incentivePercentage || 1.0);
-
-  const bankIncentiveConsidered = (averageIncentive || 0) * effectiveIncentivePercentage;
-  const baseSalaryVal = (basicSalary !== undefined && basicSalary !== null && basicSalary > 0) ? basicSalary : (monthlyIncome || 0);
-  const actualMonthlyIncome = baseSalaryVal + bankIncentiveConsidered;
-
-  const isBT = isBTMode && loansForBT && loansForBT.length > 0;
-  let adjustedIncome = actualMonthlyIncome;
-  let nonBTLoansEMI = 0;
-
-  if (isBT) {
-    nonBTLoansEMI = existingEMI - (btTotalEMI || 0);
-    const creditCardDeduction = creditCardObligation || 0;
-    adjustedIncome = actualMonthlyIncome - nonBTLoansEMI - creditCardDeduction;
-    if (adjustedIncome <= 0) {
-      return {
-        eligible: false,
-        reason: `After deducting non-BT obligations (₹${(nonBTLoansEMI + creditCardDeduction).toLocaleString()}), no income remains.`
-      };
-    }
-  }
-
-  // 7. MINIMUM SALARY CHECK (₹25,000)
-  const incomeToCheck = isBT ? adjustedIncome : actualMonthlyIncome;
-  if (incomeToCheck < lntConfig.minSalary) {
-    return {
-      eligible: false,
-      reason: `L&T Finance requires minimum monthly salary of ₹${lntConfig.minSalary.toLocaleString()} (Current: ₹${incomeToCheck.toLocaleString()}).`
-    };
-  }
-
-  // 8. DYNAMIC FOIR & MULTIPLIER SELECTION
-  const defaultPolicy = getLntFoirAndMultiplier(incomeToCheck, mappedCategory);
-
-  let foirPercentage = foirOverride !== undefined && foirOverride !== null
-    ? (Number(foirOverride) / (Number(foirOverride) > 1 ? 100 : 1))
-    : (isGovtEmployee && govtFOIR ? (govtFOIR / 100) : defaultPolicy.foir);
-
-  let multiplier = multiplierOverride !== undefined && multiplierOverride !== null
-    ? Number(multiplierOverride)
-    : (isGovtEmployee && govtMultiplier ? govtMultiplier : defaultPolicy.multiplier);
-
-  // 9. TENURE CALCULATION (UP TO 72 MONTHS)
-  let maxTenureMonths = maxTenureOverride !== undefined && maxTenureOverride !== null
-    ? Number(maxTenureOverride)
-    : (isGovtEmployee && govtMaxTenure ? govtMaxTenure : (lntConfig.maxTenureByCategory[mappedCategory] || 72));
-
-  const cappedTenureMonths = maxTenureMonths;
-  const cappedTenureYears = cappedTenureMonths / 12;
-
-  // 10. MULTIPLIER & FOIR ELIGIBILITY AMOUNTS
-  const totalObligations = (existingEMI || 0) + (creditCardObligation || 0);
-  const availableSalary = isBT ? incomeToCheck : (actualMonthlyIncome - totalObligations);
-  const multiplierLoanAmount = availableSalary * multiplier;
-
-  const foirCap = isBT ? (adjustedIncome * foirPercentage) : (actualMonthlyIncome * foirPercentage);
-  const availableEMI = isBT ? foirCap : (foirCap - totalObligations);
-
-  if (availableEMI <= 0) {
-    return {
-      eligible: false,
-      reason: `Existing obligations (₹${totalObligations.toLocaleString()}) exceed FOIR limit of ₹${Math.round(foirCap).toLocaleString()}`
-    };
-  }
-
-  // 11. PASS 1 & PASS 2 INTEREST RATE LOOKUP
-  const preliminaryLoanAmount = Math.min(
-    multiplierLoanAmount,
-    calculatePrincipalFromEMI(availableEMI, lntConfig.interestRate, cappedTenureYears),
-    desiredLoanAmount || Infinity
-  );
-
-  let finalInterestRate = interestRateOverride;
-  if (isGovtEmployee && govtROI) finalInterestRate = govtROI;
-  if (!finalInterestRate) {
-    finalInterestRate = getLntInterestRate(preliminaryLoanAmount, mappedCategory, rawCibil, livingStatus || residenceType, actualMonthlyIncome);
-  }
-
-  const foirLoanAmount = calculatePrincipalFromEMI(availableEMI, finalInterestRate, cappedTenureYears);
-
-  const finalLoanAmount = Math.min(
-    multiplierLoanAmount,
-    foirLoanAmount,
-    desiredLoanAmount || Infinity
-  );
-
-  // 12. CATEGORY D RENTED CAPPING (₹20 LAKHS RENTED CAP VS ₹30 LAKHS REGULAR)
-  let bankMaxCap = maxLoanOverride !== undefined && maxLoanOverride !== null
-    ? Number(maxLoanOverride)
-    : lntConfig.maxLoanAmount;
-
-  const isRented = livingStatus === 'rented' || residenceType === 'rented';
-  if ((mappedCategory === 'D' || category === 'UNLISTED') && isRented) {
-    bankMaxCap = Math.min(bankMaxCap, lntConfig.catDRentedMaxLoanAmount);
-  }
-
-  const cappedFinalLoan = Math.min(finalLoanAmount, bankMaxCap);
-  const loanCapped = finalLoanAmount > bankMaxCap;
-
-  if (cappedFinalLoan < lntConfig.minLoanAmount) {
-    return {
-      eligible: false,
-      reason: `Calculated loan amount (₹${Math.round(cappedFinalLoan).toLocaleString()}) is below L&T Finance minimum loan threshold of ₹${lntConfig.minLoanAmount.toLocaleString()}`
-    };
-  }
-
-  const monthlyEMI = calculateEMI(cappedFinalLoan, finalInterestRate, cappedTenureYears);
-
-  return {
-    eligible: true,
-    bankId: lntConfig.id,
-    bankName: lntConfig.name,
-    loanAmount: Math.round(cappedFinalLoan),
-    maxLoanCap: bankMaxCap,
-    loanCappedByBank: loanCapped,
-    interestRate: finalInterestRate,
-    loanTenure: cappedTenureYears,
-    loanTenureMonths: cappedTenureMonths,
-    maxTenure: Math.round(cappedTenureMonths / 12),
-    maxTenureMonths: cappedTenureMonths,
-    monthlyEMI: Math.round(monthlyEMI),
-    multiplier: multiplier,
-    foirPercentage: foirPercentage,
-    category: mappedCategory,
-    availableEMI: Math.round(availableEMI),
-    foirLoanAmount: Math.round(foirLoanAmount),
-    multiplierLoanAmount: Math.round(multiplierLoanAmount),
-    calculationMethod: 'Combined (Dual)',
-    details: {
-      multiplier: multiplier + 'x',
-      foirPercentage: (foirPercentage * 100).toFixed(0) + '%',
-      foirCap: Math.round(foirCap),
-      availableEMI: Math.round(availableEMI),
-      existingEMI: Math.round(existingEMI || 0),
-      creditCardObligation: Math.round(creditCardObligation || 0),
-      totalObligations: Math.round(totalObligations)
-    }
-  };
 };

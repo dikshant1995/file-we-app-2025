@@ -1,0 +1,675 @@
+{
+  "id": "icici",
+  "name": "ICICI Bank",
+  "codeFile": "src/banks/icici/calculator.js",
+  "policyFile": "src/config/iciciBankPolicy.js",
+  "overview": "ICICI is a FOIR-only lender (no multiplier). Label from ICICI list → FOIR by income slab (or HL FOIR) → loan = min(FOIR capacity, label cap). ROI (Excel): note rule first (non-Open-Market, salary ≥ ₹75K, loan ≥ ₹20L: CIBIL 775+ 9.99%, 750–774 10.30%), else base grid by CIBIL band × loan amount (separate Open Market grid). Open Market needs CIBIL 750+. Same-bank rule (owner 2026-11-26): if the customer already has a running personal loan with this lender, this lender's card shows a TOP-UP (capacity minus that loan's outstanding; needs 6-12 EMIs paid) instead of a fresh or BT offer - in fresh-loan and BT requests alike. OD limits are a separate product and are not affected. BT type not allowed (owner 2026-11-27): when the customer selects a BT type this lender does not take (count 0 on the dashboard, e.g. credit-card BT), the lender is still shown in the results, marked not allowed with the reason - it is no longer hidden. Card dues that are NOT transferred always count as an obligation (card obligation % of outstanding), whether or not the lender allows card BT.",
+  "steps": [
+    {
+      "no": 1,
+      "title": "Company category",
+      "dependsOn": [
+        "Company name",
+        "Employment type (government or not)",
+        "Category the customer selected (only if the company is not in the list)"
+      ],
+      "source": "ICICI company list (public/data/icici_companies.json: 70,641 companies, 5 labels). Hint: dashboard → Company Category List.",
+      "code": "realLoanService.js:445; companyDatabaseService.js:464 mapCategoryToConfigKey; icici/calculator.js:51 iciciLabel, :40 NORMALIZED_TO_ICICI, :49 ICICI_LABELS",
+      "how": "1) Government employee (employment type) → label Govt, no list lookup. 2) Otherwise the company is searched in ICICI's list. 3) ICICI uses the list's OWN label: first it checks if the raw label (ignoring spaces/case) equals one of Super Prime, Preferred, Elite, Open Market, Govt, Army Profile. 'Superprime' → Super Prime, 'Preferred' → Preferred, 'Elite' → Elite, 'Open Market' → Open Market. 'Government' does not equal 'Govt' letter-for-letter, so it goes to step 4 and becomes Govt. 4) If no direct match, the normal category is translated: Super A → Super Prime, A → Preferred, B → Elite, C → Open Market, D → Open Market, Govt → Govt, Army → Army Profile. 5) If the company is not in the list: the customer-selected category is translated the same way; if none was selected, B is used → Elite. 6) Separately the engine also stores a 'normal' category from mapCategoryToConfigKey (Superprime → Super A, Elite → Super A, Preferred → B, Open Market → C, Government → Govt). That normal category is NOT used for ICICI's numbers, but it appears in rejection messages (e.g. an Elite customer is told 'category Super A').",
+      "table": {
+        "headers": [
+          "Label in ICICI list",
+          "Companies",
+          "ICICI row used",
+          "Normal category (messages only)"
+        ],
+        "rows": [
+          [
+            "Superprime",
+            "10,732",
+            "Super Prime",
+            "Super A"
+          ],
+          [
+            "Preferred",
+            "21,656",
+            "Preferred",
+            "B"
+          ],
+          [
+            "Elite",
+            "1,588",
+            "Elite",
+            "Super A"
+          ],
+          [
+            "Open Market",
+            "36,351",
+            "Open Market",
+            "C"
+          ],
+          [
+            "Government",
+            "314",
+            "Govt",
+            "Govt"
+          ],
+          [
+            "(government employee)",
+            "-",
+            "Govt",
+            "Govt"
+          ],
+          [
+            "(not found) selected Super A / A / B / C / D",
+            "-",
+            "Super Prime / Preferred / Elite / Open Market / Open Market",
+            "same as selected"
+          ],
+          [
+            "(not found, nothing selected)",
+            "-",
+            "Elite",
+            "B"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 2,
+      "title": "Basic eligibility checks (age, minimum salary, CIBIL, work experience, any lender-specific rejections)",
+      "dependsOn": [
+        "Age",
+        "Basic salary",
+        "CIBIL score",
+        "ICICI category",
+        "Total and current-company experience",
+        "Existing loans",
+        "State",
+        "Requested amount"
+      ],
+      "source": "policy.demographics (minAge, maxAge, minCibilScore, minSalary, minExperienceTotal) + calculator constants MIN_SALARY_BY_LABEL, ALLOW_NTC, MIN_EXPERIENCE_CURRENT_MONTHS, REJECT_IF_EXISTING_ICICI_LOAN",
+      "code": "realLoanService.js:273-289; icici/calculator.js:77 minSalary, :82 checkEligibility; policyHelpers.js:214 experienceGate",
+      "how": "In this order, stopping at the first failure. (a) Cash salary: no rule, not rejected. (b) Age: reject if < 21 or > 60 (demographics.minAge / maxAge; same for govt). (c) CIBIL: reject if CIBIL is above 0 and below 725 (demographics.minCibilScore). New-to-credit (−1 or 0) and blank CIBIL are NOT checked and pass. (d) Minimum basic salary by ICICI label from code constant: Super Prime, Preferred, Elite ₹30,000; Open Market ₹75,000. Govt and Army Profile are not in the constant, so they use demographics.minSalary ₹25,000. (e) NTC allowed (constant ALLOW_NTC = true). (f) Existing ICICI loan: any existing loan bank/lender containing 'icici' → reject. (g) If the ICICI label has no FOIR row → reject. (h) Total experience < 12 months (demographics.minExperienceTotal) → reject; current-company experience < 12 months (code constant, NOT the policy field) → reject. With the form's choices this means only 'below 3 months' fails ('3–24 months' counts as exactly 12). (i) Rajasthan only: if a requested amount is entered and it is below ₹6,10,000 → reject. (j) Age 60 is later rejected by the retirement check, so real max age is 59.",
+      "table": {
+        "headers": [
+          "Check",
+          "Rule in code",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Minimum age",
+            "age < value → reject",
+            "21"
+          ],
+          [
+            "Maximum age",
+            "age > value → reject",
+            "60"
+          ],
+          [
+            "Minimum CIBIL",
+            "0 < CIBIL < value → reject",
+            "725 (NTC / blank pass)"
+          ],
+          [
+            "Min basic salary – Super Prime",
+            "salary < value → reject",
+            "₹30,000 (code)"
+          ],
+          [
+            "Min basic salary – Preferred",
+            "salary < value → reject",
+            "₹30,000 (code)"
+          ],
+          [
+            "Min basic salary – Elite",
+            "salary < value → reject",
+            "₹30,000 (code)"
+          ],
+          [
+            "Min basic salary – Open Market",
+            "salary < value → reject",
+            "₹75,000 (code)"
+          ],
+          [
+            "Min basic salary – Govt / Army Profile",
+            "salary < value → reject",
+            "₹25,000 (demographics.minSalary)"
+          ],
+          [
+            "Total experience",
+            "months < value → reject",
+            "12"
+          ],
+          [
+            "Current-company experience",
+            "months < value → reject",
+            "12 (code constant)"
+          ],
+          [
+            "Existing ICICI loan",
+            "reject",
+            "on"
+          ],
+          [
+            "Rajasthan requested amount",
+            "requested < value → reject",
+            "₹6,10,000"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 3,
+      "title": "Balance-transfer checks (only when customer wants BT)",
+      "dependsOn": [
+        "Loans selected for BT",
+        "Basic salary"
+      ],
+      "source": "policy.demographics (plBtAllowedCount, ccBtAllowedCount, totalBtCaseCap, maxCreditCardBTMultiplier)",
+      "code": "realLoanService.js:243-271, :405; policyHelpers.js:185 btLimits",
+      "how": "Only when the customer chose BT. (1) Any BT loan whose lender name contains 'icici' → reject. (2) PL BT allowed 3, card BT allowed 0. (3) Any card (type contains card / cc / credit) → reject. (4) More than 3 personal loans → reject. (5) App loans: no own limit. (6) Total items > 3 → reject. (7) Card outstanding > 6 × salary → reject (never reached). BT loan EMIs are removed from obligations. Finally, if max eligible < total BT outstanding → reject.",
+      "table": {
+        "headers": [
+          "BT rule",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Personal-loan BT (max)",
+            "3"
+          ],
+          [
+            "Credit-card BT (max)",
+            "0 (not allowed)"
+          ],
+          [
+            "Total BT items (max)",
+            "3"
+          ],
+          [
+            "Card BT ≤ × salary",
+            "6 (unused)"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 4,
+      "title": "Income counted (salary + incentive %)",
+      "dependsOn": [
+        "Basic salary",
+        "Average incentive"
+      ],
+      "source": "policy.demographics.incentivePercent = 0",
+      "code": "realLoanService.js:291-295",
+      "how": "Incentive counted = 0%, so income = basic salary only.",
+      "table": {
+        "headers": [
+          "Item",
+          "Value"
+        ],
+        "rows": [
+          [
+            "Incentive counted",
+            "0%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 5,
+      "title": "FOIR",
+      "dependsOn": [
+        "ICICI category",
+        "Income",
+        "Running home loan"
+      ],
+      "source": "policy.foirMultiplier[row of ICICI label]: hlFoir, maxFoir, slab1Foir + code constants FOIR_SLAB2_FROM, FOIR_MAX_FROM, MIDDLE_FOIR_BY_CATEGORY",
+      "code": "icici/calculator.js:97 foirAndMultiplier (constants lines 23-25); policyHelpers.js:69 hasHomeLoan",
+      "how": "1) If the row has an hlFoir value AND the customer has a running home loan (a loan type containing 'home' or equal to 'HL', in existing loan types, existing loans OR loans selected for BT; LAP does not count) → hlFoir, at ANY income. 2) Else if income ≥ ₹50,000 → maxFoir. 3) Else if income ≥ ₹30,000 → middle FOIR from code constant: 50% for Open Market, 55% for all others. The policy column slab2Foir is NOT read. 4) Else (below ₹30,000) → slab1Foir.",
+      "table": {
+        "headers": [
+          "ICICI label",
+          "Income < ₹30,000 (slab1Foir)",
+          "₹30,000 – ₹49,999 (code constant)",
+          "≥ ₹50,000 (maxFoir)",
+          "Home loan running (hlFoir)"
+        ],
+        "rows": [
+          [
+            "Super Prime",
+            "45%",
+            "55%",
+            "65%",
+            "70%"
+          ],
+          [
+            "Preferred",
+            "45%",
+            "55%",
+            "65%",
+            "70%"
+          ],
+          [
+            "Elite",
+            "45%",
+            "55%",
+            "65%",
+            "70%"
+          ],
+          [
+            "Open Market",
+            "45%",
+            "50%",
+            "55%",
+            "none → normal slabs"
+          ],
+          [
+            "Govt",
+            "45%",
+            "55%",
+            "65%",
+            "70%"
+          ],
+          [
+            "Army Profile",
+            "45%",
+            "55%",
+            "65%",
+            "70%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 6,
+      "title": "Multiplier (FOIR-only lender)",
+      "dependsOn": [],
+      "source": "Code returns multiplier = null",
+      "code": "icici/calculator.js:104 (multiplier: null); realLoanService.js:324",
+      "how": "ICICI is FOIR-only. The code always returns no multiplier, so the multiplier capacity is unlimited. The policy file has multiplier columns (multiplier 30, multiplierBelow75k etc.) but they are NOT read.",
+      "table": null,
+      "notOnDashboard": false
+    },
+    {
+      "no": 7,
+      "title": "Existing obligations (EMIs, credit-card %)",
+      "dependsOn": [
+        "Existing EMIs",
+        "Credit-card outstanding",
+        "ICICI category"
+      ],
+      "source": "policy.foirMultiplier[row of ICICI label].ccObligation (fallback demographics.ccObligationPercent)",
+      "code": "icici/calculator.js:107 ccObligationPercent; policyHelpers.js:210; realLoanService.js:301-310",
+      "how": "Loan obligation = EMIs of running loans not under BT (or form EMI minus BT EMIs if no list). All loan types count. Card obligation = round(non-BT card outstanding × 5%). EMI room = income × FOIR − obligations; ≤ 0 → reject.",
+      "table": {
+        "headers": [
+          "ICICI label",
+          "Card outstanding counted"
+        ],
+        "rows": [
+          [
+            "All six labels",
+            "5%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 8,
+      "title": "Tenure",
+      "dependsOn": [
+        "ICICI category",
+        "Age",
+        "Requested tenure"
+      ],
+      "source": "policy.tenureRules[row of ICICI label].maxMonths; demographics.retirementSalaried / retirementGovt",
+      "code": "icici/calculator.js:128 maxTenureMonths; realLoanService.js:312-321",
+      "how": "Max = 72 months for every label. Then capped by months to retirement = floor((60 − age) × 12); fewer than 12 → reject. Then capped by the requested tenure if given. Example: age 59 → only 12 months.",
+      "table": {
+        "headers": [
+          "ICICI label",
+          "Max tenure"
+        ],
+        "rows": [
+          [
+            "All six labels",
+            "72 months"
+          ],
+          [
+            "Retirement age",
+            "60"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 9,
+      "title": "Loan limits (maximum cap, minimum loan)",
+      "dependsOn": [
+        "ICICI category",
+        "State",
+        "Requested amount"
+      ],
+      "source": "policy.loanCapping[row of ICICI label]: maxLoan, minLoan (Rajasthan only); outside Rajasthan code constant MIN_LOAN_OUTSIDE_RAJASTHAN",
+      "code": "icici/calculator.js:120 maxLoan, :124 minLoan, :92 Rajasthan requested check",
+      "how": "Cap = maxLoan of the row. Minimum: if state contains 'Rajasthan' → minLoan of the row (₹6,10,000); every other state → ₹1,00,000 from code (the policy column minLoanOther is not read). Max eligible below the minimum → reject. In Rajasthan a requested amount below ₹6,10,000 is also rejected (step 2). Outside Rajasthan a requested amount below ₹1 lakh is not rejected.",
+      "table": {
+        "headers": [
+          "ICICI label",
+          "Min loan (Rajasthan)",
+          "Min loan (other states)",
+          "Max loan"
+        ],
+        "rows": [
+          [
+            "Super Prime",
+            "₹6,10,000",
+            "₹1,00,000",
+            "₹1,00,00,000"
+          ],
+          [
+            "Preferred",
+            "₹6,10,000",
+            "₹1,00,000",
+            "₹1,00,00,000"
+          ],
+          [
+            "Elite",
+            "₹6,10,000",
+            "₹1,00,000",
+            "₹1,00,00,000"
+          ],
+          [
+            "Open Market",
+            "₹6,10,000",
+            "₹1,00,000",
+            "₹15,00,000"
+          ],
+          [
+            "Govt",
+            "₹6,10,000",
+            "₹1,00,000",
+            "₹1,00,00,000"
+          ],
+          [
+            "Army Profile",
+            "₹6,10,000",
+            "₹1,00,000",
+            "₹10,00,000"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 10,
+      "title": "Interest rate (ROI)",
+      "dependsOn": [
+        "ICICI category",
+        "Loan amount",
+        "Income",
+        "CIBIL"
+      ],
+      "source": "policy.iciciRoiNotes (minSalary, minLoan, roiCibil775, roiCibil750) + policy.iciciRoiGrid.main / .openMarket (dashboard ICICI ROI section)",
+      "code": "icici/calculator.js:111 interestRate (constants lines 19-20)",
+      "how": "1) Not Open Market AND salary ≥ ₹75,000 AND amount ≥ ₹20L AND CIBIL > 0: CIBIL ≥ 775 → 9.99%, 750–774 → 10.30%. 2) Otherwise grid row by CIBIL band (blank/NTC → 725–749) × amount column.",
+      "table": null,
+      "notOnDashboard": false
+    },
+    {
+      "no": 11,
+      "title": "Final eligible amount and EMI",
+      "dependsOn": [
+        "EMI room",
+        "Cap",
+        "Tenure",
+        "ROI",
+        "Requested amount"
+      ],
+      "source": "Engine (same for all lenders)",
+      "code": "realLoanService.js:323-351, :353",
+      "how": "1) First ROI guess is for the cap amount (no multiplier, so the cap is the smaller one). 2) FOIR capacity = largest loan whose EMI fits the EMI room at that ROI and tenure. 3) Max = lower of FOIR capacity and cap. 4) ROI is picked again for that amount; repeat up to 6 times while it changes. 5) Below the minimum → reject. 6) If a smaller amount was requested, loan = requested and ROI is picked again for it (a CIBIL 750–774 customer asking below ₹20L gets 9.99% instead of 10.30%). 7) EMI = standard EMI.",
+      "table": null,
+      "notOnDashboard": false
+    }
+  ],
+  "example": {
+    "profile": "Company label 'Preferred', private employee, age 32, basic salary ₹1,00,000, CIBIL 760, experience above 24 months, running EMI ₹15,000, no cards, Mumbai (Maharashtra), no requested amount or tenure.",
+    "walkthrough": [
+      "Step 1: 'Preferred' → ICICI row Preferred.",
+      "Step 2: age OK; CIBIL 760 ≥ 725; salary ₹1,00,000 ≥ ₹30,000; experience 25 months ≥ 12 → pass.",
+      "Step 4: income ₹1,00,000 (incentive 0%).",
+      "Step 5: no home loan; income ≥ ₹50,000 → maxFoir 65% → ₹65,000.",
+      "Step 7: obligations ₹15,000 → EMI room ₹50,000.",
+      "Step 8: 72 months.",
+      "Step 9: cap ₹1 crore; min ₹1,00,000 (not Rajasthan).",
+      "Step 10: first guess at ₹1 crore: ≥ ₹20L, income ≥ ₹75K, CIBIL 760 is 750–774 → 10.30%.",
+      "Step 11: FOIR capacity at 10.30% / 72 months = ₹26,77,021 → still ≥ ₹20L → 10.30% → stop.",
+      "If the same customer asks for ₹15,00,000: ROI re-picked for ₹15L → default 9.99%, EMI ₹27,781.",
+      "If CIBIL were 780: rate 9.99% and max ₹26,99,668."
+    ],
+    "result": "Max eligible ₹26,77,021 at 10.30% for 72 months, EMI ₹50,000 (limited by FOIR 65%)."
+  },
+  "example2": {
+    "profile": "Company label 'Open Market', age 32, basic salary ₹80,000, CIBIL 780, no EMIs, Jaipur (Rajasthan).",
+    "walkthrough": [
+      "Step 1: 'Open Market' → ICICI row Open Market.",
+      "Step 2: CIBIL 780 ≥ 725; salary ₹80,000 ≥ ₹75,000 → pass.",
+      "Step 5: income ≥ ₹50,000 → maxFoir 55% → EMI room ₹44,000.",
+      "Step 9: cap ₹15,00,000; Rajasthan → min ₹6,10,000.",
+      "Step 10: first guess at ₹15L (< ₹20L) → default 11.50% (CIBIL 780 does not help: the loan can never reach ₹20L).",
+      "Step 11: FOIR capacity at 11.5% / 72 months = ₹22,80,838 → capped at ₹15,00,000.",
+      "If this customer requests ₹5,00,000 → rejected: 'minimum loan in Rajasthan is ₹6,10,000'."
+    ],
+    "result": "Max eligible ₹15,00,000 at 11.50% for 72 months, EMI ₹28,937 (limited by lender maximum loan cap)."
+  },
+  "codeOnlyRules": [
+    {
+      "rule": "FOIR income slab boundaries",
+      "value": "below ₹30,000 → slab1Foir; ₹30,000–₹49,999 → middle; ₹50,000+ → maxFoir",
+      "where": "icici/calculator.js constants FOIR_SLAB2_FROM, FOIR_MAX_FROM (lines 23-24)",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Middle FOIR (₹30K–₹50K)",
+      "value": "55% (Open Market 50%)",
+      "where": "icici/calculator.js constant MIDDLE_FOIR_BY_CATEGORY (line 25)",
+      "dashboardStatus": "not on dashboard (policy slab2Foir 55/50 exists but is not read)"
+    },
+    {
+      "rule": "Minimum salary by label",
+      "value": "Super Prime / Preferred / Elite ₹30,000; Open Market ₹75,000",
+      "where": "icici/calculator.js constant MIN_SALARY_BY_LABEL (line 27)",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Minimum loan outside Rajasthan",
+      "value": "₹1,00,000",
+      "where": "icici/calculator.js constant MIN_LOAN_OUTSIDE_RAJASTHAN (line 29)",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "New-to-credit allowed",
+      "value": "yes",
+      "where": "icici/calculator.js constant ALLOW_NTC (line 31)",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Current-company experience",
+      "value": "12 months",
+      "where": "icici/calculator.js constant MIN_EXPERIENCE_CURRENT_MONTHS (line 33)",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Existing ICICI loan → reject",
+      "value": "on",
+      "where": "icici/calculator.js constant REJECT_IF_EXISTING_ICICI_LOAN (line 35)",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "CIBIL special-rate conditions",
+      "value": "amount ≥ ₹20,00,000 and income ≥ ₹75,000; CIBIL 775+ / 750–774",
+      "where": "icici/calculator.js constants CIBIL_ROI_MIN_INCOME, CIBIL_ROI_MIN_LOAN (lines 19-20)",
+      "dashboardStatus": "fixed in code (column labels only)"
+    },
+    {
+      "rule": "Normal category → ICICI label",
+      "value": "Super A→Super Prime, A→Preferred, B→Elite, C/D→Open Market",
+      "where": "icici/calculator.js NORMALIZED_TO_ICICI (line 40)",
+      "dashboardStatus": "not on dashboard"
+    }
+  ],
+  "toVerify": [
+    "CIBIL 750–774 with a ₹20L+ loan gets 10.30%, which is HIGHER than the 9.99% default for Super Prime, Preferred and Govt. So a good-CIBIL customer pays more for a bigger loan, and pays less if he asks for under ₹20L. Is that intended, or should the default be the higher rate?",
+    "Bug near ₹20L: when the amount flips around ₹20L, the rate loop does not settle. Run: Preferred, salary ₹1,00,000, EMI ₹27,800, CIBIL 760 → max ₹20,08,553 shown at 10.30% with EMI ₹37,515, but the EMI room is only ₹37,200 (the amount was worked out at 9.99%).",
+    "Open Market and Army Profile CIBIL rates (11.00% / 11.50%, 9.99% / 10.30%) can never be used because their caps (₹15L / ₹10L) are below ₹20L.",
+    "Category mapping looks inconsistent: list label 'Preferred' is normal category B, but a selected B maps to Elite; label 'Elite' is normal Super A. A company not in the list with no selection becomes Elite (default 10.50%). Please confirm which ICICI label each normal category should get.",
+    "Home-loan FOIR 70% applies at ANY income (even ₹30,000), and a home loan selected for BT also counts. Correct?",
+    "Middle FOIR (₹30K–₹50K) comes from code, not the policy's slab2Foir column. Changing slab2Foir on the dashboard will not change results.",
+    "Min salary for Govt and Army Profile is ₹25,000 (general demographics value); the policy fields minSalaryGovt / minSalaryPvt / minSalaryOpenMarket are not read.",
+    "A company in ICICI's list as 'Government' gets the Govt row even if the customer is a private employee (but retirement still uses the private rule).",
+    "Rejection message for an Elite customer below ₹30,000 says 'category Super A' (normal category), which may confuse."
+  ],
+  "flowchart": [
+    {
+      "type": "start",
+      "text": "Customer details received"
+    },
+    {
+      "type": "process",
+      "text": "Label: govt employee→Govt; else ICICI list label; not listed: Super A→Super Prime, A→Preferred, B/none→Elite, C/D→Open Market · company listed twice: negative wins, else the lower category"
+    },
+    {
+      "type": "decision",
+      "text": "If BT list has a ICICI loan: this card becomes a Top-up from ICICI (EMIs paid 6–12+?)",
+      "no": "Yes but EMIs < 6–12 → Top-up card: not eligible. Top-up cards are shown last",
+      "yes": "No ICICI loan in BT → continue"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has credit cards: is card BT allowed? (dashboard CC BT 0 = No)",
+      "no": "ICICI not shown in results"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has personal loans: PL ≤ 3 (dashboard PL BT 3)?",
+      "no": "Reject: max 3 PL BT"
+    },
+    {
+      "type": "decision",
+      "text": "Age 21 to 60?",
+      "no": "Reject: age"
+    },
+    {
+      "type": "decision",
+      "text": "CIBIL blank / NTC, or CIBIL ≥ 725?",
+      "no": "Reject: CIBIL"
+    },
+    {
+      "type": "decision",
+      "text": "Open Market label: CIBIL ≥ 750 (dashboard ICICI minCibilOpenMarket; NTC/blank not allowed)?",
+      "no": "Reject: Open Market needs CIBIL 750+"
+    },
+    {
+      "type": "decision",
+      "text": "Basic salary ≥ ₹30,000 Super Prime/Preferred/Elite, ≥ ₹75,000 Open Market (code), ≥ ₹25,000 Govt/Army (demographics)?",
+      "no": "Reject: minimum salary"
+    },
+    {
+      "type": "decision",
+      "text": "Company not in icici list (unlisted): min ₹50K, max ₹10L; ROI = Cat D rate + 2%?",
+      "no": "Reject: below unlisted minimum salary"
+    },
+    {
+      "type": "decision",
+      "text": "Total experience ≥ 12 months and total experience ≥ 12 months (code)?",
+      "no": "Reject: experience"
+    },
+    {
+      "type": "decision",
+      "text": "Requested amount blank or ≥ ₹6,10,000 (pan-India minimum)?",
+      "no": "Reject: below ICICI minimum loan ₹6.10L"
+    },
+    {
+      "type": "process",
+      "text": "Income = basic salary + 0% of incentive"
+    },
+    {
+      "type": "process",
+      "text": "FOIR = home loan running & hlFoir set ? hlFoir : inc ≥50K ? maxFoir : inc ≥30K ? 55% (OM 50%) (code) : slab1Foir"
+    },
+    {
+      "type": "process",
+      "text": "Obligations = non-BT loan EMIs + 5% of non-BT card outstanding"
+    },
+    {
+      "type": "decision",
+      "text": "EMI room = income × FOIR − obligations > 0?",
+      "no": "Reject: EMIs use up FOIR"
+    },
+    {
+      "type": "decision",
+      "text": "At least 12 months left to retirement age 60?",
+      "no": "Reject: retirement"
+    },
+    {
+      "type": "process",
+      "text": "Tenure = min(72, months to retirement, requested tenure)"
+    },
+    {
+      "type": "process",
+      "text": "Cap = label maxLoan (1Cr; Open Market 15L; Army 10L); min loan = ₹6.10L pan-India (Excel); marital status Single (bachelor) → max ₹20L"
+    },
+    {
+      "type": "decision",
+      "text": "Not Open Market & salary ≥ ₹75K & loan ≥ ₹20L & CIBIL ≥ 750 (ICICI notes rule)?",
+      "yes": "ROI = CIBIL 775+ → 9.99%, 750–774 → 10.30%",
+      "no": "Use base ROI grid below"
+    },
+    {
+      "type": "process",
+      "text": "Salary ≥ ₹30K (table condition): base grid (CIBIL blank/NTC → 725–749 row). <5L | 5–10L | 10–20L | ≥20L → 775+: 11.25/10.75/10.50/10.25; 750–774: 11.50/11.00/10.75/10.50; 725–749: 12.00/11.75/11.50/11.25"
+    },
+    {
+      "type": "process",
+      "text": "Salary below ₹30K (Govt / Army ₹25K–₹30K): \"salary < ₹30K\" grid = main + 0.50% → 775+: 11.75/11.25/11.00/10.75; 750–774: 12.00/11.50/11.25/11.00; 725–749: 12.50/12.25/12.00/11.75"
+    },
+    {
+      "type": "process",
+      "text": "Open Market grid: <5L | 5–10L | 10–15L → 775+: 11.80/11.40/11.00; 750–774: 12.80/12.40/12.00"
+    },
+    {
+      "type": "process",
+      "text": "Max = min(FOIR capacity at ROI & tenure, cap) — no multiplier; re-pick ROI for max, repeat up to 6×"
+    },
+    {
+      "type": "decision",
+      "text": "Max ≥ min loan?",
+      "no": "Reject: below minimum loan"
+    },
+    {
+      "type": "process",
+      "text": "Loan = requested if smaller than max (ROI re-picked for it), else max; EMI at ROI and tenure"
+    },
+    {
+      "type": "decision",
+      "text": "If BT: max ≥ total BT outstanding?",
+      "no": "Reject: cannot cover BT"
+    },
+    {
+      "type": "end",
+      "text": "Offer: amount, ROI, tenure, EMI"
+    }
+  ]
+}

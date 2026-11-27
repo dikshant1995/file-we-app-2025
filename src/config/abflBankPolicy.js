@@ -3,6 +3,10 @@
 export const ABFL_BANK_EXCEL_POLICY = {
   // Table 1: Demographic and Age Eligibility Criteria
   demographics: {
+    incentivePercent: 100, // % of average incentive counted as income — AKSHAY BOHRA sheet (owner 2026-11-26)
+    // Unlisted company (not in this bank's company list) — AKSHAY BOHRA sheet, owner 2026-11-26.
+    unlistedAllowed: true, unlistedRoiPremium: 2, // ROI = Cat D rate + 2%
+    unlistedMaxLoan: 500000, // ABFL has no company list, so this cannot apply yet
     minAge: 21,
     maxAge: 60,
     retirementAge: 60,
@@ -14,8 +18,7 @@ export const ABFL_BANK_EXCEL_POLICY = {
     minWorkExperienceMonths: 12,
     ccObligationPercent: 5,
     ccBtAllowedCount: 5,
-    maxCcBtSalaryMultiplier: 6,
-    maxCreditCardBTMultiplier: 6,
+    maxBtPosSalaryMultiple: 6, // Excel: 'SALARY 6 TIME BT ALLOW' → total BT outstanding allowed up to 6 × salary (7× not allowed)
     kccNotObligated: true,
     minLoanAmount: 100000,
     allowPlBt: true,
@@ -94,121 +97,15 @@ export const ABFL_BANK_EXCEL_POLICY = {
     ]
   },
 
-  // Table 6: PL Progressive Program ROI Matrix
-  plProgressiveRoiMatrix: [
-    { category: 'A & B', incomeBand: '<= 25k', tier1or2Below4L: 18.95, tier1or2Above4L: 17.95, tier3or4Below4L: 19.70, tier3or4Above4L: 18.70 },
-    { category: 'A & B', incomeBand: '25k - 30k', tier1or2Below4L: 18.45, tier1or2Above4L: 17.45, tier3or4Below4L: 19.20, tier3or4Above4L: 18.20 },
-    { category: 'A & B', incomeBand: '> 30k', tier1or2Below4L: 17.95, tier1or2Above4L: 16.95, tier3or4Below4L: 18.70, tier3or4Above4L: 17.70 },
-    { category: 'C & D', incomeBand: '<= 25k', tier1or2Below4L: 19.70, tier1or2Above4L: 18.70, tier3or4Below4L: 20.45, tier3or4Above4L: 19.45 },
-    { category: 'C & D', incomeBand: '25k - 30k', tier1or2Below4L: 19.20, tier1or2Above4L: 18.20, tier3or4Below4L: 19.95, tier3or4Above4L: 18.95 },
-    { category: 'C & D', incomeBand: '> 30k', tier1or2Below4L: 18.70, tier1or2Above4L: 17.70, tier3or4Below4L: 19.45, tier3or4Above4L: 18.45 },
-    { category: 'Others', incomeBand: '<= 25k', tier1or2Below4L: 20.30, tier1or2Above4L: 19.30, tier3or4Below4L: 21.05, tier3or4Above4L: 20.05 },
-    { category: 'Others', incomeBand: '25k - 30k', tier1or2Below4L: 19.80, tier1or2Above4L: 18.80, tier3or4Below4L: 20.55, tier3or4Above4L: 19.55 },
-    { category: 'Others', incomeBand: '> 30k', tier1or2Below4L: 19.30, tier1or2Above4L: 18.30, tier3or4Below4L: 20.05, tier3or4Above4L: 19.05 }
-  ],
+  // PL Progressive Program not used (Excel does not say when it applies; owner 2026-11-26).
 
-  // Table 7: Additional ROI Risk & Booking Add-ons
+  // CIBIL risk premium added to the Salary Multiplier Program ROI (Excel, that program's column; owner 2026-11-26).
+  // Booking add-ons (Hybrid DL OD, Paperless BT) are not applied — we cannot know how the case is booked.
   additionalRoiRiskAddons: [
-    { type: 'Booking Option', condition: 'Hybrid DL OD / DL OD', premium: 1.00 },
-    { type: 'Booking Option', condition: 'Paperless BT', premium: 1.00 },
     { type: 'Risk Premium Bureau Band', condition: '810+', premium: 0.00 },
-    { type: 'Risk Premium Bureau Band', condition: '786 - 810', premium: 0.30, range: '+0.00% to +0.60%' },
-    { type: 'Risk Premium Bureau Band', condition: '746 - 785', premium: 1.12, range: '+0.65% to +1.60%' },
-    { type: 'Risk Premium Bureau Band', condition: '701 - 745', premium: 2.30, range: '+2.25% to +2.40%' },
-    { type: 'Risk Premium Bureau Band', condition: 'LT 700 / NTC', premium: 3.20, range: '+3.15% to +3.30%' }
+    { type: 'Risk Premium Bureau Band', condition: '786 - 810', premium: 0.60 },
+    { type: 'Risk Premium Bureau Band', condition: '746 - 785', premium: 1.60 },
+    { type: 'Risk Premium Bureau Band', condition: '701 - 745', premium: 2.25 },
+    { type: 'Risk Premium Bureau Band', condition: 'LT 700 / NTC', premium: 3.30 }
   ]
-};
-
-// Function to calculate exact ABFL ROI based on parameters
-export const getAbflROI = (params = {}, monthlyIncomeParam, categoryParam, cityTierParam, cibilScoreParam, isBTParam, customPolicyParam) => {
-  let paramsObj = {};
-  if (typeof params === 'object' && params !== null && !Array.isArray(params)) {
-    paramsObj = params;
-  } else {
-    paramsObj = {
-      loanAmount: params,
-      monthlyIncome: monthlyIncomeParam,
-      category: categoryParam,
-      cityTier: cityTierParam,
-      cibilScore: cibilScoreParam,
-      isBT: isBTParam,
-      customPolicy: customPolicyParam
-    };
-  }
-
-  const {
-    category = 'A',
-    monthlyIncome = 50000,
-    loanAmount = 1000000,
-    cibilScore = 750,
-    cityTier = 'Tier 1',
-    isBT = false,
-    programType = 'Salary Multiplier Program',
-    isHybridOd = false,
-    paperlessBt = false,
-    customPolicy = null
-  } = paramsObj;
-
-  const policy = customPolicy || ABFL_BANK_EXCEL_POLICY;
-  const catUpper = String(category || '').toUpperCase();
-  const tierUpper = String(cityTier || '').toUpperCase().trim();
-  const isTier1or2 = tierUpper.includes('TIER 1') || tierUpper.includes('TIER 2') || tierUpper.includes('METRO') || tierUpper === '1' || tierUpper === '2';
-
-  let baseRoi = 14.00;
-
-  if (programType === 'PL Progressive Program') {
-    // Table 6: PL Progressive Program
-    let catGroup = 'Others';
-    if (catUpper.includes('SUPER') || catUpper === 'A' || catUpper === 'B' || catUpper === 'GOVT') catGroup = 'A & B';
-    else if (catUpper === 'C' || catUpper === 'D') catGroup = 'C & D';
-
-    let incGroup = '> 30k';
-    if (monthlyIncome <= 25000) incGroup = '<= 25k';
-    else if (monthlyIncome <= 30000) incGroup = '25k - 30k';
-
-    const matrix = policy.plProgressiveRoiMatrix || ABFL_BANK_EXCEL_POLICY.plProgressiveRoiMatrix;
-    const matrixRow = matrix.find(r => r.category === catGroup && r.incomeBand === incGroup);
-    if (matrixRow) {
-      if (isTier1or2) {
-        baseRoi = loanAmount <= 400000 ? Number(matrixRow.tier1or2Below4L) : Number(matrixRow.tier1or2Above4L);
-      } else {
-        baseRoi = loanAmount <= 400000 ? Number(matrixRow.tier3or4Below4L) : Number(matrixRow.tier3or4Above4L);
-      }
-    }
-  } else {
-    // Table 5: Salary Multiplier Program
-    let catGroup = 'Others';
-    if (catUpper.includes('SUPER') || catUpper === 'A' || catUpper === 'B' || catUpper === 'GOVT') catGroup = 'A / B';
-    else if (catUpper === 'C') catGroup = 'C';
-    else if (catUpper === 'D') catGroup = 'D';
-
-    let incGroup = '> 75k';
-    if (monthlyIncome <= 50000) incGroup = '<= 50k';
-    else if (monthlyIncome <= 75000) incGroup = '50k - 75k';
-
-    const matrixObj = policy.salaryMultiplierRoiMatrix || ABFL_BANK_EXCEL_POLICY.salaryMultiplierRoiMatrix;
-    const gridList = isTier1or2 ? (matrixObj.tier1or2 || []) : (matrixObj.tier3or4 || []);
-    const matrixRow = gridList.find(r => r.category === catGroup && r.incomeBand === incGroup);
-    if (matrixRow) {
-      if (loanAmount > 2500000) baseRoi = Number(matrixRow.roiAbove25L);
-      else if (loanAmount >= 500000) baseRoi = Number(matrixRow.roi5Lto25L);
-      else baseRoi = Number(matrixRow.roiBelow5L);
-    }
-  }
-
-  // Risk Premium Bureau Band
-  const numCibil = Number(cibilScore || 750);
-  let bureauPremium = 0;
-  if (numCibil >= 810) bureauPremium = 0.00;
-  else if (numCibil >= 786) bureauPremium = 0.30;
-  else if (numCibil >= 746) bureauPremium = 1.12;
-  else if (numCibil >= 701) bureauPremium = 2.30;
-  else bureauPremium = 3.20;
-
-  let finalRoi = baseRoi + bureauPremium;
-
-  if (isHybridOd) finalRoi += 1.00;
-  if (isBT || paperlessBt) finalRoi += 1.00;
-
-  return Number(finalRoi.toFixed(2));
 };

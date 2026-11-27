@@ -2,11 +2,7 @@ import React, { useState, useEffect } from 'react';
 import './AdminDashboard.css';
 import LeadManager from './admin/LeadManager.jsx';
 import UnifiedBankPolicyManager from './admin/UnifiedBankPolicyManager.jsx';
-import AdminLogin from './admin/AdminLogin.jsx';
 import ChangePasswordModal from './admin/ChangePasswordModal.jsx';
-import { auth, db } from '../config/firebase.js';
-import { onAuthStateChanged, signOut } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
 import { Users, Building2, KeyRound } from 'lucide-react';
 import laxmiLogo from '../assets/laxmi-logo.png';
 
@@ -14,16 +10,9 @@ const AdminDashboard = ({ onBackToCustomer, initialUser }) => {
   // Only 2 Main Features: 'leads' and 'bank-policy'
   const [activeMenu, setActiveMenu] = useState('leads');
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
-  const [user, setUser] = useState(() => {
-    if (initialUser) return initialUser;
-    try {
-      const stored = localStorage.getItem('laxmi_admin_user');
-      return stored ? JSON.parse(stored) : null;
-    } catch {
-      return null;
-    }
-  });
-  const [loading, setLoading] = useState(false);
+  // The verified admin profile comes ONLY from AdminPortalApp, which derives it from
+  // onAuthStateChanged + the users/{uid} Firestore doc. Nothing from localStorage.
+  const user = initialUser;
 
   // Sync activeMenu with browser history & URL hash so browser Back/Forward (<- / ->) buttons seamlessly switch tabs
   const handleTabChange = (tabId, pushHistory = true) => {
@@ -62,41 +51,6 @@ const AdminDashboard = ({ onBackToCustomer, initialUser }) => {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
-      try {
-        if (firebaseUser) {
-          const userDoc = await getDoc(doc(db, 'users', firebaseUser.uid));
-          if (userDoc.exists()) {
-            const data = userDoc.data();
-            setUser(data);
-            try {
-              localStorage.setItem('laxmi_admin_user', JSON.stringify(data));
-            } catch (e) {}
-          }
-        }
-      } catch (err) {
-        console.error("Auth Loading Error:", err);
-      } finally {
-        setLoading(false);
-      }
-    });
-    return () => unsubscribe();
-  }, []);
-
-  const handleLogout = async () => {
-    try {
-      localStorage.removeItem('laxmi_admin_user');
-      await signOut(auth);
-      setUser(null);
-    } catch (err) {
-      console.error('Logout Error:', err);
-    }
-    if (onBackToCustomer) {
-      onBackToCustomer();
-    }
-  };
-
   // Only 2 Main Features as requested: Lead Management and Bank Policy (View & Edit)
   const menuItems = [
     { 
@@ -113,16 +67,15 @@ const AdminDashboard = ({ onBackToCustomer, initialUser }) => {
 
   const renderContent = () => {
     if (activeMenu === 'leads') {
-      return <LeadManager userRole={user?.role || 'admin'} />;
+      return <LeadManager userRole={user?.role} />;
     }
     if (activeMenu === 'bank-policy') {
       return <UnifiedBankPolicyManager />;
     }
-    return <LeadManager userRole={user?.role || 'admin'} />;
+    return <LeadManager userRole={user?.role} />;
   };
 
-  if (loading) return <div className="neural-loading">Loading Admin Console...</div>;
-  if (!user) return <AdminLogin onLoginSuccess={(u) => setUser(u)} onBack={onBackToCustomer} />;
+  if (!user) return null;
 
   return (
     <div className="admin-dashboard professional-grid-bg">

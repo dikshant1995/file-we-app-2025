@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { PhoneCall, Mail, Clock, MessageSquareHeart, Star, Send, X, ShieldCheck, CheckCircle2, HeartHandshake } from 'lucide-react';
 
@@ -11,16 +11,28 @@ const PortalFooter = () => {
   const [feedbackEmail, setFeedbackEmail] = useState('');
   const [isSubmitted, setIsSubmitted] = useState(false);
 
+  const resetTimerRef = useRef(null);
+  useEffect(() => () => clearTimeout(resetTimerRef.current), []);
+
+  // No backend: open the visitor's email app with the feedback prefilled
   const handleSubmitFeedback = (e) => {
     e.preventDefault();
+    const subject = `Feedback (${feedbackCategory}) - ${rating}/5`;
+    const body = `Rating: ${rating}/5
+Category: ${feedbackCategory}
+${feedbackEmail ? `Reply-to: ${feedbackEmail}
+` : ''}
+${feedbackText}`;
+    window.location.href = `mailto:dikshantsingh@laxmicredit.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
     setIsSubmitted(true);
-    setTimeout(() => {
+    clearTimeout(resetTimerRef.current);
+    resetTimerRef.current = setTimeout(() => {
       setIsSubmitted(false);
       setIsFeedbackOpen(false);
       setFeedbackText('');
       setFeedbackEmail('');
       setRating(5);
-    }, 2500);
+    }, 6000);
   };
 
   return (
@@ -380,10 +392,10 @@ const PortalFooter = () => {
                     <CheckCircle2 size={36} />
                   </div>
                   <h3 style={{ fontSize: '1.3rem', fontWeight: 700, margin: '0 0 8px 0', color: '#111827' }}>
-                    Thank You for Your Feedback!
+                    Almost done!
                   </h3>
                   <p style={{ color: '#6B7280', fontSize: '0.95rem', margin: 0 }}>
-                    Your thoughts are immensely valuable in helping us build India's easiest personal loan experience.
+                    Your email app should now open with your feedback filled in. Please press Send there to deliver it.
                   </p>
                 </div>
               ) : (
@@ -544,7 +556,7 @@ const PortalFooter = () => {
                     }}
                   >
                     <Send size={16} />
-                    <span>Submit Feedback</span>
+                    <span>Send Feedback by Email</span>
                   </motion.button>
                 </form>
               )}

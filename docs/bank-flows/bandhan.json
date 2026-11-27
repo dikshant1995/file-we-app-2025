@@ -1,0 +1,828 @@
+{
+  "id": "bandhan",
+  "name": "Bandhan Bank",
+  "codeFile": "src/banks/bandhan/calculator.js",
+  "policyFile": "src/config/bandhanBankPolicy.js",
+  "overview": "Bandhan uses BOTH FOIR and a multiplier. FOIR comes from one income-slab table that is the same for every category. The multiplier comes from a matrix of segment (A/B/Govt, C, D) × income row × tenure bucket, and the tenure also decides which multiplier column is used. The interest rate depends on category, income band and CIBIL band (not on loan amount). Same-bank rule (owner 2026-11-26): if the customer already has a running personal loan with this lender, this lender's card shows a TOP-UP (capacity minus that loan's outstanding; needs 6-12 EMIs paid) instead of a fresh or BT offer - in fresh-loan and BT requests alike. OD limits are a separate product and are not affected. BT type not allowed (owner 2026-11-27): when the customer selects a BT type this lender does not take (count 0 on the dashboard, e.g. credit-card BT), the lender is still shown in the results, marked not allowed with the reason - it is no longer hidden. Card dues that are NOT transferred always count as an obligation (card obligation % of outstanding), whether or not the lender allows card BT.",
+  "steps": [
+    {
+      "no": 1,
+      "title": "Company category",
+      "dependsOn": [
+        "Company name",
+        "Employment type",
+        "Category the customer selected (only if not in list)"
+      ],
+      "source": "Bandhan company list (public/data/bandhan_companies.json: 94,710 rows, 7 labels). Hint: dashboard → Company Category List.",
+      "code": "realLoanService.js:445, :234 (Caution); companyDatabaseService.js:464 mapCategoryToConfigKey; bandhan/calculator.js:62 segmentOf",
+      "how": "1) Government employee → Govt (no lookup). 2) Otherwise the company is searched in Bandhan's list and the label converted: CAT A → A, CAT B → B, CAT C → C, CAT D → D. 'NEGATIVE', 'Not to be listed', 'Not to be sourced' → Caution → the customer is REJECTED immediately ('on caution / negative company list'). 3) Not in list → customer-selected category, else B. 4) For the multiplier matrix the code groups categories into 3 segments: D → D; C → C; everything else (Super A, A, B, Govt) → AB_GOVT.",
+      "table": {
+        "headers": [
+          "Label in Bandhan list",
+          "Rows",
+          "Code uses",
+          "Multiplier segment"
+        ],
+        "rows": [
+          [
+            "CAT A",
+            "9,674",
+            "A",
+            "AB_GOVT"
+          ],
+          [
+            "CAT B",
+            "23,200",
+            "B",
+            "AB_GOVT"
+          ],
+          [
+            "CAT C",
+            "43,581",
+            "C",
+            "C"
+          ],
+          [
+            "CAT D",
+            "9,749",
+            "D",
+            "D"
+          ],
+          [
+            "NEGATIVE",
+            "3,940",
+            "Caution → reject",
+            "-"
+          ],
+          [
+            "Not to be listed",
+            "2,531",
+            "Caution → reject",
+            "-"
+          ],
+          [
+            "Not to be sourced",
+            "2,035",
+            "Caution → reject",
+            "-"
+          ],
+          [
+            "(government employee)",
+            "-",
+            "Govt",
+            "AB_GOVT"
+          ],
+          [
+            "(not found)",
+            "-",
+            "selected category, else B",
+            "by category"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 2,
+      "title": "Basic eligibility checks (age, minimum salary, CIBIL, work experience, any lender-specific rejections)",
+      "dependsOn": [
+        "Age",
+        "Basic salary",
+        "CIBIL",
+        "Category",
+        "Total and current experience",
+        "Existing loans"
+      ],
+      "source": "policy.demographics (minAge, maxAge, minCibilScore, minSalary, minExperienceTotal) + constants MIN_SALARY_BY_CATEGORY, MIN_EXPERIENCE_CURRENT_MONTHS, ALLOW_EXISTING_CUSTOMER_PL",
+      "code": "realLoanService.js:273-289; bandhan/calculator.js:98 minSalary, :102 checkEligibility",
+      "how": "In order: (a) cash salary — no rule, not rejected. (b) Age < 21 or > 60 → reject. (c) CIBIL above 0 and below 650 → reject (NTC and blank pass). (d) Basic salary below minimum → reject: category D ₹40,000 (code constant), all others ₹25,000 (demographics.minSalary). (e) Total experience < 12 months → reject; current-company experience < 1 month (code constant) → reject. With the form choices only 'below 3 months' fails. (f) Any existing loan with a bank/lender name containing 'bandhan' → reject (the code checks ANY Bandhan loan, not only a personal loan). (g) Age 60 is later rejected by the retirement rule → real max age 59.",
+      "table": {
+        "headers": [
+          "Check",
+          "Rule in code",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Minimum age",
+            "age < value → reject",
+            "21"
+          ],
+          [
+            "Maximum age",
+            "age > value → reject",
+            "60"
+          ],
+          [
+            "Minimum CIBIL",
+            "0 < CIBIL < value → reject",
+            "650"
+          ],
+          [
+            "Min basic salary – D",
+            "salary < value → reject",
+            "₹40,000 (code)"
+          ],
+          [
+            "Min basic salary – Super A, A, B, C, Govt",
+            "salary < value → reject",
+            "₹25,000"
+          ],
+          [
+            "Total experience",
+            "months < value → reject",
+            "12"
+          ],
+          [
+            "Current-company experience",
+            "months < value → reject",
+            "1 (code)"
+          ],
+          [
+            "Existing Bandhan loan",
+            "reject",
+            "on (code)"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 3,
+      "title": "Balance-transfer checks (only when customer wants BT)",
+      "dependsOn": [
+        "Loans selected for BT",
+        "Basic salary"
+      ],
+      "source": "policy.demographics (plBtAllowedCount, ccBtAllowedCount, totalBtCaseCap, maxCreditCardBTMultiplier)",
+      "code": "realLoanService.js:243-271, :405; policyHelpers.js:185 btLimits",
+      "how": "Only when BT is chosen. (1) BT loan lender containing 'bandhan' → reject. (2) Any credit card in BT → reject (card BT count 0). (3) More than 3 personal loans → reject. (4) More than 3 items in total → reject. (5) Card BT ≤ 6× salary never reached. BT loan EMIs are removed from obligations. At the end, max eligible < BT outstanding → reject.",
+      "table": {
+        "headers": [
+          "BT rule",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Personal-loan BT (max)",
+            "3"
+          ],
+          [
+            "Credit-card BT (max)",
+            "0 (not allowed)"
+          ],
+          [
+            "Total BT items (max)",
+            "3"
+          ],
+          [
+            "Card BT ≤ × salary",
+            "6 (unused)"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 4,
+      "title": "Income counted (salary + incentive %)",
+      "dependsOn": [
+        "Basic salary",
+        "Average incentive"
+      ],
+      "source": "policy.demographics.incentivePercent = 0",
+      "code": "realLoanService.js:291-295",
+      "how": "Incentive counted 0% → income = basic salary.",
+      "table": {
+        "headers": [
+          "Item",
+          "Value"
+        ],
+        "rows": [
+          [
+            "Incentive counted",
+            "0%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 5,
+      "title": "FOIR",
+      "dependsOn": [
+        "Income"
+      ],
+      "source": "policy.salaryFoirSlabs (incomeSlab, foir). Code has the same table as a fallback (DASHBOARD_SHOWN_FOIR_SLABS) if the policy table is missing.",
+      "code": "bandhan/calculator.js:111 foirAndMultiplier; policyHelpers.js:157 rowForIncome / :128 parseIncomeBand",
+      "how": "The first slab whose label contains the income is used: '<= 30000' means income ≤ ₹30,000; '30001 to 50000' means ₹30,001–₹50,000 (both ends included); '50001 to 75000' ₹50,001–₹75,000; '>= 75001' ₹75,001 and above. The SAME FOIR applies to every category. The per-category FOIR table (policy.foirMultiplier: slab1Foir, slab2Foir, slab3Foir, maxFoir, multiplier) is NOT read for Bandhan — e.g. category D's maxFoir 60% is ignored and D gets 70% above ₹75,000.",
+      "table": {
+        "headers": [
+          "Income",
+          "FOIR (all categories)"
+        ],
+        "rows": [
+          [
+            "≤ ₹30,000",
+            "50%"
+          ],
+          [
+            "₹30,001 – ₹50,000",
+            "60%"
+          ],
+          [
+            "₹50,001 – ₹75,000",
+            "65%"
+          ],
+          [
+            "≥ ₹75,001",
+            "70%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 6,
+      "title": "Multiplier",
+      "dependsOn": [
+        "Segment (step 1)",
+        "Income",
+        "Tenure used (step 8)",
+        "Obligations"
+      ],
+      "source": "policy.multiplierMatrix[segment][income row][tenure bucket]; empty cell → code fallback DASHBOARD_SHOWN_MULTIPLIERS (same numbers)",
+      "code": "bandhan/calculator.js:64 buckets, :84 effectiveTenure, :111 foirAndMultiplier; realLoanService.js:324",
+      "how": "1) Income row: ≤ ₹30,000 → '<=30000'; ≤ ₹50,000 → '30001-50000'; ≤ ₹75,000 → '50001-75000'; above → '>75000'. 2) Buckets 12m, 24m, 36m, 48m, 60m; empty cells are dropped. 3) The code works out the tenure the engine will use (step 8: max tenure → retirement → requested tenure) and picks the FIRST bucket whose months are ≥ that tenure (e.g. 30 months → 36m column). If none, the last bucket. 4) Multiplier capacity = (income − total obligations) × multiplier.",
+      "table": {
+        "headers": [
+          "Segment",
+          "Income row",
+          "12m",
+          "24m",
+          "36m",
+          "48m",
+          "60m"
+        ],
+        "rows": [
+          [
+            "AB_GOVT (Super A, A, B, Govt)",
+            "≤ ₹30,000",
+            "6",
+            "10",
+            "14",
+            "17",
+            "20"
+          ],
+          [
+            "AB_GOVT",
+            "₹30,001 – ₹50,000",
+            "7",
+            "13",
+            "15",
+            "21",
+            "22"
+          ],
+          [
+            "AB_GOVT",
+            "₹50,001 – ₹75,000",
+            "8",
+            "13",
+            "16",
+            "22",
+            "24"
+          ],
+          [
+            "AB_GOVT",
+            "> ₹75,000",
+            "9",
+            "14",
+            "18",
+            "23",
+            "25"
+          ],
+          [
+            "C",
+            "≤ ₹30,000",
+            "5",
+            "7",
+            "10",
+            "12",
+            "—"
+          ],
+          [
+            "C",
+            "₹30,001 – ₹50,000",
+            "7",
+            "9",
+            "12",
+            "14",
+            "—"
+          ],
+          [
+            "C",
+            "₹50,001 – ₹75,000",
+            "7",
+            "10",
+            "16",
+            "17",
+            "18"
+          ],
+          [
+            "C",
+            "> ₹75,000",
+            "9",
+            "11",
+            "17",
+            "18",
+            "22"
+          ],
+          [
+            "D",
+            "≤ ₹30,000",
+            "5",
+            "7",
+            "10",
+            "12",
+            "—"
+          ],
+          [
+            "D",
+            "₹30,001 – ₹50,000",
+            "7",
+            "9",
+            "12",
+            "14",
+            "—"
+          ],
+          [
+            "D",
+            "₹50,001 – ₹75,000",
+            "7",
+            "10",
+            "16",
+            "17",
+            "—"
+          ],
+          [
+            "D",
+            "> ₹75,000",
+            "9",
+            "11",
+            "17",
+            "18",
+            "—"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 7,
+      "title": "Existing obligations (EMIs, credit-card %)",
+      "dependsOn": [
+        "Existing loans (type + EMI)",
+        "Credit-card outstanding",
+        "Income"
+      ],
+      "source": "policy.demographics.ccObligationPercent = 3 + constants CC_EXEMPTION_THRESHOLD_MULTIPLIER, EXEMPT_GOLD_LOAN_AND_KCC",
+      "code": "bandhan/calculator.js:122 ccObligationPercent, :127 loanObligations; realLoanService.js:301-310",
+      "how": "Loan obligation: if the customer entered a loan list, sum of EMIs of non-BT loans EXCEPT types containing gold / GL / KCC / kisan (code). If only a total EMI was typed, the whole EMI counts (gold loans cannot be removed). Card obligation: if total non-BT card outstanding < 3 × income (code) → 0; otherwise round(outstanding × 3%). The ccObligation column in the FOIR table is not read. EMI room = income × FOIR − obligations; ≤ 0 → reject.",
+      "table": {
+        "headers": [
+          "Rule",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Card outstanding below 3 × income",
+            "0% (code)"
+          ],
+          [
+            "Card outstanding ≥ 3 × income",
+            "3% of outstanding"
+          ],
+          [
+            "Gold loan / KCC EMIs",
+            "not counted (code, only with loan list)"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 8,
+      "title": "Tenure",
+      "dependsOn": [
+        "Category",
+        "Segment",
+        "Income row",
+        "Age",
+        "Requested tenure"
+      ],
+      "source": "policy.tenureRules[row of category].maxMonths + longest filled multiplier bucket; demographics.retirementSalaried / retirementGovt",
+      "code": "bandhan/calculator.js:75 maxTenureMonths; realLoanService.js:312-321",
+      "how": "Max tenure = smaller of the category's maxMonths and the longest multiplier bucket that has a value. Then capped by months to retirement = floor((60 − age) × 12) (fewer than 12 → reject), then by the requested tenure. Result: C with income ≤ ₹50,000 gets max 48 months (60m cell empty); D is 48 months always.",
+      "table": {
+        "headers": [
+          "Category",
+          "maxMonths (policy)",
+          "Longest bucket",
+          "Max tenure used"
+        ],
+        "rows": [
+          [
+            "Super A / A / B / Govt",
+            "60",
+            "60m",
+            "60 months"
+          ],
+          [
+            "C, income ≤ ₹50,000",
+            "60",
+            "48m",
+            "48 months"
+          ],
+          [
+            "C, income > ₹50,000",
+            "60",
+            "60m",
+            "60 months"
+          ],
+          [
+            "D",
+            "48",
+            "48m",
+            "48 months"
+          ],
+          [
+            "Retirement age",
+            "60",
+            "-",
+            "-"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 9,
+      "title": "Loan limits (maximum cap, minimum loan)",
+      "dependsOn": [
+        "Category"
+      ],
+      "source": "policy.loanCapping[row of category]: maxLoan, minLoan",
+      "code": "policyHelpers.js:195 maxLoan, :198 minLoan; realLoanService.js:339-342",
+      "how": "Cap = maxLoan. Max eligible below minLoan → reject. A requested amount below ₹1 lakh is not rejected (it is offered).",
+      "table": {
+        "headers": [
+          "Category",
+          "Min loan",
+          "Max loan"
+        ],
+        "rows": [
+          [
+            "All (Super A, A, B, C, D, Govt)",
+            "₹1,00,000",
+            "₹25,00,000"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 10,
+      "title": "Interest rate (ROI)",
+      "dependsOn": [
+        "Category",
+        "Income",
+        "CIBIL"
+      ],
+      "source": "policy.interestRates[row of category]: roiAbove50k_750/700/650, roi25kTo50k_750/700/650, roiBelow25k_750/700/650",
+      "code": "bandhan/calculator.js:134 interestRate; constants ROI_INCOME_BANDS, ROI_CIBIL_BANDS (lines 47-48)",
+      "how": "Income band: income ≥ ₹50,000.01 (i.e. above ₹50,000) → 'Above 50k'; ≥ ₹25,000 → '25k–50k' (exactly ₹50,000 is here); below ₹25,000 → 'Below 25k'. CIBIL band: ≥ 750 → 750; ≥ 700 → 700; otherwise → 650 column. Blank CIBIL → treated as best (750). NTC (−1 / 0) → 650 column. The loan amount does NOT change the rate. Columns defaultRoi, roiAbove15L, roi10Lto15L, roiBelow10L are not read. Because minimum salary is ₹25,000, the 'Below 25k' columns are never used.",
+      "table": {
+        "headers": [
+          "Category",
+          ">50k & CIBIL 750+",
+          ">50k & 700–749",
+          ">50k & <700",
+          "25k–50k & 750+",
+          "25k–50k & 700–749",
+          "25k–50k & <700",
+          "<25k & 750+",
+          "<25k & 700–749",
+          "<25k & <700"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "12.15%",
+            "12.25%",
+            "13.49%",
+            "13.25%",
+            "13.99%",
+            "14.99%",
+            "13.99%",
+            "14.99%",
+            "15.49%"
+          ],
+          [
+            "A",
+            "12.15%",
+            "12.25%",
+            "13.49%",
+            "13.25%",
+            "13.99%",
+            "14.99%",
+            "13.99%",
+            "14.99%",
+            "15.49%"
+          ],
+          [
+            "B",
+            "12.25%",
+            "12.49%",
+            "14.49%",
+            "13.49%",
+            "14.49%",
+            "15.99%",
+            "14.25%",
+            "14.99%",
+            "15.99%"
+          ],
+          [
+            "C",
+            "13.49%",
+            "14.49%",
+            "15.99%",
+            "14.49%",
+            "15.99%",
+            "16.49%",
+            "15.99%",
+            "16.49%",
+            "16.90%"
+          ],
+          [
+            "D",
+            "13.69%",
+            "14.49%",
+            "16.00%",
+            "15.49%",
+            "15.99%",
+            "16.90%",
+            "16.49%",
+            "16.90%",
+            "16.90%"
+          ],
+          [
+            "Govt",
+            "12.15%",
+            "12.25%",
+            "13.49%",
+            "13.25%",
+            "13.99%",
+            "14.99%",
+            "13.99%",
+            "14.99%",
+            "15.49%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 11,
+      "title": "Final eligible amount and EMI",
+      "dependsOn": [
+        "EMI room",
+        "Multiplier capacity",
+        "Cap",
+        "Tenure",
+        "ROI",
+        "Requested amount"
+      ],
+      "source": "Engine (same for all lenders)",
+      "code": "realLoanService.js:323-351, :353",
+      "how": "FOIR capacity = largest loan whose EMI at the ROI and tenure fits the EMI room. Max eligible = lowest of FOIR capacity, multiplier capacity and ₹25L cap, rounded down. (ROI does not depend on amount, so no re-pick change.) Below ₹1L → reject. If a smaller amount was requested, loan = requested. EMI = standard EMI.",
+      "table": null,
+      "notOnDashboard": false
+    }
+  ],
+  "example": {
+    "profile": "Company label CAT B, private, age 32, basic salary ₹45,000, CIBIL 720, experience above 24 months, total EMI ₹5,000 (typed, no loan list), card outstanding ₹1,00,000, Mumbai.",
+    "walkthrough": [
+      "Step 1: CAT B → B, segment AB_GOVT.",
+      "Step 2: age OK; CIBIL 720 ≥ 650; salary ≥ ₹25,000; experience OK → pass.",
+      "Step 4: income ₹45,000.",
+      "Step 5: ₹30,001–₹50,000 → FOIR 60% → ₹27,000.",
+      "Step 7: card ₹1,00,000 < 3 × ₹45,000 = ₹1,35,000 → card obligation 0. Obligations ₹5,000 → EMI room ₹22,000.",
+      "Step 8: B maxMonths 60, longest bucket 60m → 60 months (retirement allows 336).",
+      "Step 6: AB_GOVT, row 30001-50000, bucket 60m → 22× → (45,000 − 5,000) × 22 = ₹8,80,000.",
+      "Step 10: income 25k–50k, CIBIL 720 → 700 column → B 14.49%.",
+      "Step 11: FOIR capacity at 14.49% / 60 months = ₹9,35,252 → lowest is ₹8,80,000.",
+      "Same customer with card outstanding ₹1,50,000 (≥ ₹1,35,000): card obligation 3% = ₹4,500 → EMI room ₹17,500 → max ₹7,43,951 (limited by FOIR)."
+    ],
+    "result": "Max eligible ₹8,80,000 at 14.49% for 60 months, EMI ₹20,700 (limited by salary multiplier 22×)."
+  },
+  "example2": {
+    "profile": "Company label CAT C, age 32, basic salary ₹60,000, CIBIL 680, no EMIs, no cards. Second run: asks for 3 years. Third: salary ₹45,000.",
+    "walkthrough": [
+      "Step 1: CAT C → C, segment C.",
+      "Step 5: ₹50,001–₹75,000 → FOIR 65% → EMI room ₹39,000.",
+      "Step 8: C income > ₹50,000 → 60m bucket filled → 60 months.",
+      "Step 6: C, row 50001-75000, 60m → 18× → ₹10,80,000.",
+      "Step 10: income above ₹50,000, CIBIL 680 → 650 column → C 15.99%.",
+      "Step 11: FOIR capacity ₹16,04,097 → max ₹10,80,000, EMI ₹26,258.",
+      "Asks 3 years: tenure 36 → 36m bucket 16× → ₹9,60,000 at 15.99%, EMI ₹33,746.",
+      "Salary ₹45,000 instead: FOIR 60%, C row 30001-50000 has no 60m → 48 months, 48m = 14× → ₹6,30,000 at 16.49% (25k–50k, CIBIL <700), EMI ₹18,013."
+    ],
+    "result": "Max eligible ₹10,80,000 at 15.99% for 60 months, EMI ₹26,258 (limited by salary multiplier 18×)."
+  },
+  "codeOnlyRules": [
+    {
+      "rule": "Minimum salary category D",
+      "value": "₹40,000",
+      "where": "bandhan/calculator.js constant MIN_SALARY_BY_CATEGORY (line 51)",
+      "dashboardStatus": "not on dashboard (policy field minSalaryCatD = 40000 is not read)"
+    },
+    {
+      "rule": "Current-company experience",
+      "value": "1 month",
+      "where": "bandhan/calculator.js constant MIN_EXPERIENCE_CURRENT_MONTHS (line 53)",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Card outstanding exemption",
+      "value": "below 3 × income → no card obligation",
+      "where": "bandhan/calculator.js constant CC_EXEMPTION_THRESHOLD_MULTIPLIER (line 55)",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Gold loan / KCC EMIs not counted",
+      "value": "on",
+      "where": "bandhan/calculator.js constant EXEMPT_GOLD_LOAN_AND_KCC (line 57)",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Existing Bandhan loan → reject",
+      "value": "on",
+      "where": "bandhan/calculator.js constant ALLOW_EXISTING_CUSTOMER_PL = false (line 59)",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "FOIR slabs and multiplier matrix fallback",
+      "value": "same numbers as the policy",
+      "where": "bandhan/calculator.js DASHBOARD_SHOWN_FOIR_SLABS, DASHBOARD_SHOWN_MULTIPLIERS (lines 16-41)",
+      "dashboardStatus": "used only if the policy table / cell is empty"
+    },
+    {
+      "rule": "ROI income and CIBIL band boundaries",
+      "value": "income >₹50,000 / ≥₹25,000; CIBIL ≥750 / ≥700",
+      "where": "bandhan/calculator.js ROI_INCOME_BANDS, ROI_CIBIL_BANDS (lines 47-48)",
+      "dashboardStatus": "fixed in code"
+    },
+    {
+      "rule": "Segment grouping",
+      "value": "Super A, A, B, Govt share AB_GOVT multipliers",
+      "where": "bandhan/calculator.js segmentOf (line 62)",
+      "dashboardStatus": "fixed in code"
+    }
+  ],
+  "toVerify": [
+    "FOIR is the same for every category (from the income-slab table). The per-category FOIR table in the policy (incl. D max 60%) is ignored. Should D be capped lower?",
+    "Income exactly ₹50,000 gets the '25k–50k' ROI column but the FOIR slab '30001 to 50000' — consistent? (Income ₹50,001 jumps to FOIR 65% and the >50k ROI.)",
+    "Blank CIBIL is treated as the best band (750+). NTC gets the lowest band. Correct?",
+    "Any existing Bandhan loan (not only a personal loan) rejects the customer.",
+    "Gold-loan / KCC exemption works only when the customer lists his loans; if only a total EMI is typed, gold loan EMI counts.",
+    "A requested tenure that is not a bucket (e.g. 30 months) uses the next bucket's multiplier (36m) while the EMI is at 30 months.",
+    "Category D: min salary ₹40,000 comes from code, not from the policy field minSalaryCatD.",
+    "Requested amount below ₹1 lakh is offered, not rejected."
+  ],
+  "flowchart": [
+    {
+      "type": "start",
+      "text": "Customer details received"
+    },
+    {
+      "type": "process",
+      "text": "Category = Govt if govt employee, else Bandhan list label (CAT A/B/C/D), else selected category, else B · company listed twice: negative wins, else the lower category"
+    },
+    {
+      "type": "decision",
+      "text": "Company label NOT 'NEGATIVE' / 'Not to be listed' / 'Not to be sourced'?",
+      "no": "Reject: caution company list"
+    },
+    {
+      "type": "decision",
+      "text": "If BT list has a Bandhan loan: this card becomes a Top-up from Bandhan (EMIs paid 6–12+?)",
+      "no": "Yes but EMIs < 6–12 → Top-up card: not eligible. Top-up cards are shown last",
+      "yes": "No Bandhan loan in BT → continue"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has credit cards: is card BT allowed? (dashboard CC BT 0 = No)",
+      "no": "Bandhan not shown in results"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has personal loans: PL ≤ 3 (dashboard PL BT 3)?",
+      "no": "Reject: max 3 PL BT"
+    },
+    {
+      "type": "decision",
+      "text": "Age 21 to 60?",
+      "no": "Reject: age"
+    },
+    {
+      "type": "decision",
+      "text": "CIBIL blank / NTC, or CIBIL ≥ 650?",
+      "no": "Reject: CIBIL"
+    },
+    {
+      "type": "decision",
+      "text": "Basic salary ≥ ₹40,000 for D (code) / ≥ ₹25,000 others?",
+      "no": "Reject: minimum salary"
+    },
+    {
+      "type": "decision",
+      "text": "Company not in bandhan list (unlisted): not funded?",
+      "no": "Reject: unlisted company not funded"
+    },
+    {
+      "type": "decision",
+      "text": "Total work experience ≥ 12 months (Excel: overall 1 year)?",
+      "no": "Reject: experience"
+    },
+    {
+      "type": "process",
+      "text": "Income = basic salary + incentive × 25%"
+    },
+    {
+      "type": "process",
+      "text": "FOIR by income (all categories): ≤30,000 → 50%; 30,001–50,000 → 60%; 50,001–75,000 → 65%; ≥75,001 → 70%"
+    },
+    {
+      "type": "process",
+      "text": "Loan EMIs = non-BT EMIs minus gold/KCC (code); card = 0 if outstanding < 3× income (code), else 3%"
+    },
+    {
+      "type": "decision",
+      "text": "EMI room = income × FOIR − obligations > 0?",
+      "no": "Reject: EMIs use up FOIR"
+    },
+    {
+      "type": "process",
+      "text": "Max tenure = 60 months for all categories (Excel NA multiplier cells at 49–60m filled: C ≤30K 13×, C 30–50K 15×, D = C)"
+    },
+    {
+      "type": "decision",
+      "text": "At least 12 months left to retirement age 60?",
+      "no": "Reject: retirement"
+    },
+    {
+      "type": "process",
+      "text": "Tenure = min(max tenure, months to retirement, requested tenure)"
+    },
+    {
+      "type": "process",
+      "text": "Multiplier = matrix[segment AB_GOVT/C/D][income row][first bucket ≥ tenure]; capacity = (income − obligations) × multiplier"
+    },
+    {
+      "type": "decision",
+      "text": "Customer city in dashboard Metro city list (Mumbai, Delhi, Gurgaon, Noida, Bengaluru, Hyderabad, Chennai, Kolkata, Pune, Ahmedabad)?",
+      "yes": "Metro ROI table",
+      "no": "Non Metro ROI table"
+    },
+    {
+      "type": "process",
+      "text": "ROI = category row (Super A/Govt = CAT A) × income band (>50k / 25k–50k / <25k) × CIBIL band (750+ / 700–749 / 650–699; NTC or blank → 650–699); amount not used"
+    },
+    {
+      "type": "process",
+      "text": "Max = min(FOIR capacity at ROI & tenure, multiplier capacity, cap ₹25L); marital status Single (bachelor) → max ₹20L"
+    },
+    {
+      "type": "decision",
+      "text": "Max ≥ min loan ₹1,00,000?",
+      "no": "Reject: below minimum loan"
+    },
+    {
+      "type": "process",
+      "text": "Offer = max amount at max tenure, EMI at ROI and tenure"
+    },
+    {
+      "type": "process",
+      "text": "Card slider: each tenure capped by its own multiplier (12m / 13–24 / 25–36 / 37–48 / 49–60); multiplier shown changes with tenure"
+    },
+    {
+      "type": "decision",
+      "text": "If BT: max ≥ total BT outstanding?",
+      "no": "Reject: cannot cover BT"
+    },
+    {
+      "type": "end",
+      "text": "Offer: amount, ROI, tenure, EMI"
+    }
+  ]
+}

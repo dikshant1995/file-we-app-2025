@@ -1,0 +1,35 @@
+/* Glue between the design stylesheet (lx.css) and the React app. */
+
+/* Wrappers around injected markup must not create a box, so sticky header and fixed bars behave as in the sample. */
+.lx .lx-island{display:contents}
+
+/* In the sample only one <main class="screen"> is in the page at a time and is toggled with .on. */
+.lx main.screen.on{display:block}
+
+/* The design sample's own "jump to page" ribbon is not part of the site. */
+.lx .ribbon{display:none}
+
+/* The admin dashboard needs a 1200px desktop canvas (index.css); the customer site is responsive. */
+html.lx-site,html.lx-site body{min-width:0}
+html.lx-site body{background:#fff}
+
+/* Neutralise the previous customer theme on the shared wrappers. */
+.lx.customer-facing-app{overflow-x:clip;color:var(--ink);background:#fff}
+@media (max-width:680px){.lx.customer-facing-app{background:#F4F5FA}}
+.lx.customer-facing-app::before{content:none}
+.lx .form-page{display:block;min-height:0;padding:0;background:transparent;overflow:visible}
+
+/* index.css forces every image whose file name contains "logo" into a white circle; bank logos keep their own shape. */
+.lx img[src*="logo"]{border-radius:0!important;object-fit:contain!important;background-color:transparent}
+.lx .mono img[src*="logo"]{border-radius:6px!important}
+
+/* index.css switches font synthesis off; the design uses slanted Fraunces for highlighted words. */
+.lx{font-synthesis:weight style}
+
+/* index.css styles bare tags for the admin app (heading colour, link weight, button radius and focus ring).
+   Inside the customer site those must fall back to what the design expects. :where() keeps these rules weaker
+   than every rule in lx.css. */
+.lx :where(h1,h2,h3,h4,h5,h6){color:inherit;line-height:inherit}
+.lx :where(a){font-weight:inherit;transition:none}
+.lx :where(button){border-radius:0;transition:none;font-weight:inherit}
+.lx :where(button):focus:not(:focus-visible){outline:none}

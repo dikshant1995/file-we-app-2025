@@ -1,0 +1,778 @@
+{
+  "id": "kotak",
+  "name": "Kotak Mahindra Bank",
+  "codeFile": "src/banks/kotak/calculator.js",
+  "policyFile": "src/config/kotakBankPolicy.js",
+  "overview": "Kotak gives the smaller of two amounts: FOIR capacity (70% of income, Cat D 60%, minus EMIs) and multiplier capacity ((income - EMIs) x category multiplier), capped by the category maximum loan. ROI depends on category and the loan amount (below 10L / 10L-15L / 15L and above). In practice the multiplier almost always decides the amount. Same-bank rule (owner 2026-11-26): if the customer already has a running personal loan with this lender, this lender's card shows a TOP-UP (capacity minus that loan's outstanding; needs 6-12 EMIs paid) instead of a fresh or BT offer - in fresh-loan and BT requests alike. OD limits are a separate product and are not affected. BT type not allowed (owner 2026-11-27): when the customer selects a BT type this lender does not take (count 0 on the dashboard, e.g. credit-card BT), the lender is still shown in the results, marked not allowed with the reason - it is no longer hidden. Card dues that are NOT transferred always count as an obligation (card obligation % of outstanding), whether or not the lender allows card BT.",
+  "flowchart": [
+    {
+      "type": "start",
+      "text": "Customer details received"
+    },
+    {
+      "type": "process",
+      "text": "Category = Govt if government employee; else Kotak list label (CAT E/F/H/J -> B); not found -> chosen category or B · list labels CAT/CSC E, F, H, J = D · company listed twice: negative wins, else the lower category"
+    },
+    {
+      "type": "decision",
+      "text": "Company not on caution list (CAT/CSC Caution)?",
+      "no": "Reject: caution company"
+    },
+    {
+      "type": "decision",
+      "text": "If BT list has a Kotak loan: this card becomes a Top-up from Kotak (EMIs paid 6–12+?)",
+      "no": "Yes but EMIs < 6–12 → Top-up card: not eligible. Top-up cards are shown last",
+      "yes": "No Kotak loan in BT → continue"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has credit cards: is card BT allowed? (dashboard CC BT 0 = No)",
+      "no": "Kotak not shown in results"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has personal loans: PL ≤ unlimited (dashboard PL BT 999)?",
+      "no": "Reject: max 999 PL BT"
+    },
+    {
+      "type": "decision",
+      "text": "Company not in kotak list (unlisted): not funded?",
+      "no": "Reject: unlisted company not funded"
+    },
+    {
+      "type": "decision",
+      "text": "Age 21-60 (demographics.minAge / maxAge)?",
+      "no": "Reject: age"
+    },
+    {
+      "type": "decision",
+      "text": "CIBIL at least minCibilScore? Value is 0, so this check is off",
+      "no": "Reject: CIBIL (never happens today)"
+    },
+    {
+      "type": "decision",
+      "text": "Net salary at least min salary? Cat C/D 35,000 (code), others 25,000 (demographics.minSalary)",
+      "no": "Reject: salary too low"
+    },
+    {
+      "type": "decision",
+      "text": "Months in total experience at least 1 (demographics.minExperienceCurrent)?",
+      "no": "Reject: experience"
+    },
+    {
+      "type": "process",
+      "text": "Income = salary + 100% of incentive (demographics.incentivePercent)"
+    },
+    {
+      "type": "process",
+      "text": "FOIR = home loan taken ≥ ₹10L running ? 75%, Cat D 60% (code) : income ≥40K maxFoir, ≥35K slab2Foir, else slab1Foir (all 70%, D 60%)"
+    },
+    {
+      "type": "process",
+      "text": "Multiplier = FOIR table row[category].multiplier (SA 31, A 27, B 25, C 20, D 18, Govt 27)"
+    },
+    {
+      "type": "process",
+      "text": "Obligations = running EMIs (not BT) + 5% of credit-card outstanding (FOIR row ccObligation)"
+    },
+    {
+      "type": "decision",
+      "text": "EMI room = income x FOIR - obligations. Is it above 0?",
+      "no": "Reject: EMIs use up FOIR"
+    },
+    {
+      "type": "process",
+      "text": "Tenure = Tenure row maxMonths (72, Cat D 60), cut to months left before retirement age 60"
+    },
+    {
+      "type": "decision",
+      "text": "At least 24 months (Tenure row minMonths) left before retirement age 60?",
+      "no": "Reject: under 2 years to retirement"
+    },
+    {
+      "type": "process",
+      "text": "Cap = Loan Capping row maxLoan (SA/A/B/Govt 1 Cr, C 35L, D 20L); multiplier amount = (income - obligations) x multiplier; marital status Single (bachelor) → max ₹20L"
+    },
+    {
+      "type": "process",
+      "text": "ROI = Interest row[category]: amount >=15L roiAbove15L, >=10L roi10Lto15L, else roiBelow10L"
+    },
+    {
+      "type": "process",
+      "text": "Max loan = min(FOIR amount from EMI room at ROI and tenure, multiplier amount, cap); ROI re-picked for that amount"
+    },
+    {
+      "type": "decision",
+      "text": "Max loan at least minLoan 1,00,000?",
+      "no": "Reject: below minimum loan"
+    },
+    {
+      "type": "process",
+      "text": "Requested amount below max ? use it and re-pick ROI for it : offer max. EMI = amount, ROI, tenure"
+    },
+    {
+      "type": "decision",
+      "text": "BT case: max loan at least the total balance being transferred?",
+      "no": "Reject: not enough for BT"
+    },
+    {
+      "type": "end",
+      "text": "Offer: amount, ROI, tenure, EMI"
+    }
+  ],
+  "steps": [
+    {
+      "no": 1,
+      "title": "Company category",
+      "dependsOn": [
+        "Company name",
+        "Employment type (government or not)",
+        "Category chosen by the customer (only used when the company is not in the list)"
+      ],
+      "source": "Kotak company list public/data/kotak_companies.json: 91,873 companies, 21 raw labels. Hint: dashboard -> Company Category List.",
+      "code": "realLoanService.js:445 (category), companyDatabaseService.js:464 mapCategoryToConfigKey, realLoanService.js:234 (Caution), policyHelpers.js:51 rowForCategory",
+      "how": "1) Government employee -> category Govt, the list is not searched. 2) Otherwise the company is looked up in the Kotak list and its label is converted (table). 3) Not found -> the category the customer chose, else B. 4) Caution -> rejected straight away. 5) Every later table row is found by the raw label first (no Kotak row matches raw labels like 'CAT A'), then by the converted category. IMPORTANT: labels CAT E, CAT F, CAT H, CAT J, CSC E, CSC H, CSC J (3,432 companies) do not match any rule and fall into the default 'B', so they get Category B treatment.",
+      "table": {
+        "headers": [
+          "Label in Kotak list",
+          "Companies",
+          "Code uses row"
+        ],
+        "rows": [
+          [
+            "CAT AA",
+            "363",
+            "Super A"
+          ],
+          [
+            "CSC AA",
+            "160",
+            "Super A"
+          ],
+          [
+            "CAT A",
+            "2,086",
+            "A"
+          ],
+          [
+            "CSC A",
+            "537",
+            "A"
+          ],
+          [
+            "CAT B",
+            "5,440",
+            "B"
+          ],
+          [
+            "CSC B",
+            "893",
+            "B"
+          ],
+          [
+            "CAT C",
+            "23,341",
+            "C"
+          ],
+          [
+            "CSC C",
+            "2,274",
+            "C"
+          ],
+          [
+            "CAT D",
+            "36,207",
+            "D"
+          ],
+          [
+            "CSC D",
+            "5,244",
+            "D"
+          ],
+          [
+            "CAT E",
+            "1,329",
+            "B (default fallback)"
+          ],
+          [
+            "CSC E",
+            "71",
+            "B (default fallback)"
+          ],
+          [
+            "CAT F",
+            "269",
+            "B (default fallback)"
+          ],
+          [
+            "CAT H",
+            "1,318",
+            "B (default fallback)"
+          ],
+          [
+            "CSC H",
+            "61",
+            "B (default fallback)"
+          ],
+          [
+            "CAT J",
+            "365",
+            "B (default fallback)"
+          ],
+          [
+            "CSC J",
+            "19",
+            "B (default fallback)"
+          ],
+          [
+            "CAT Caution / CAT CAUTION",
+            "10,371 + 1",
+            "Rejected"
+          ],
+          [
+            "CSC Caution / CSC CAUTION",
+            "1,523 + 1",
+            "Rejected"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 2,
+      "title": "Basic eligibility checks",
+      "dependsOn": [
+        "Age",
+        "Net salary",
+        "CIBIL",
+        "Months in current company",
+        "Category"
+      ],
+      "source": "policy.demographics (hint: Demographic & Age Rules) + calculator constant MIN_SALARY_BY_CATEGORY",
+      "code": "realLoanService.js:273-289; policyHelpers.js:175 ageLimits (dashboardRules); kotak/calculator.js:20, 28-34; policyHelpers.js:214 experienceGate",
+      "how": "In this order: (a) Cash salary: Kotak has no cash-salary rule, so cash salary is accepted. (b) Age: rejected if age < 21 (demographics.minAge) or age > 60 (demographics.maxAge). Age 21 and 60 pass. The same max age is used for government and private (no separate govt max). (c) CIBIL: demographics.minCibilScore is 0, so the CIBIL check never runs. (d) Minimum salary: Cat C and Cat D need 35,000 (code constant); all other categories use demographics.minSalary 25,000. Rejected if salary < the minimum (salary equal to it passes). Incentive is not added here. (e) Experience: only months in the current company is checked: rejected if < 1 (demographics.minExperienceCurrent). Total experience is NOT checked. From the website form: 'below 3 months' = 2 months, '3-24 months' = 12, 'above 24 months' = 25, so all pass.",
+      "table": {
+        "headers": [
+          "Check",
+          "Value used",
+          "Comes from"
+        ],
+        "rows": [
+          [
+            "Minimum age",
+            "21 (age < 21 rejected)",
+            "policy.demographics.minAge"
+          ],
+          [
+            "Maximum age",
+            "60 (age > 60 rejected)",
+            "policy.demographics.maxAge"
+          ],
+          [
+            "Minimum CIBIL",
+            "0 = check off",
+            "policy.demographics.minCibilScore"
+          ],
+          [
+            "Min salary Super A / A / B / Govt",
+            "25,000",
+            "policy.demographics.minSalary"
+          ],
+          [
+            "Min salary Cat C / Cat D",
+            "35,000",
+            "code constant MIN_SALARY_BY_CATEGORY"
+          ],
+          [
+            "Months in current company",
+            "at least 1",
+            "policy.demographics.minExperienceCurrent"
+          ],
+          [
+            "Total experience",
+            "not checked",
+            "-"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 3,
+      "title": "Balance-transfer checks (only when customer wants BT)",
+      "dependsOn": [
+        "Loans/cards selected for BT",
+        "Their lender names",
+        "Card outstanding",
+        "Net salary"
+      ],
+      "source": "policy.demographics BT fields (hint: Demographic & Age Rules)",
+      "code": "realLoanService.js:243-271 (runs BEFORE the age check); policyHelpers.js:185 btLimits (dashboardRules)",
+      "how": "Checked in this order, any failure rejects: (1) any BT loan/card whose lender name contains 'kotak' -> same-lender BT not allowed. (2) PL count limit and CC count limit both 0 -> no BT (not the case). (3) Credit-card BT count > 0 -> rejected, because ccBtAllowedCount = 0 (the 'allowCcBt' switch itself is not read; the count 0 is what blocks it). (4) PL BT count > 999 -> rejected. (5) Total loans+cards > 999 -> rejected. (6) Card BT outstanding > 6 x salary (only checked when there is a card BT, which is already rejected). At the end (step 11) the max loan must be at least the total outstanding being transferred. Loans in BT are removed from running EMIs.",
+      "table": {
+        "headers": [
+          "BT limit",
+          "Value used",
+          "Field"
+        ],
+        "rows": [
+          [
+            "Personal-loan BT count",
+            "999",
+            "demographics.plBtAllowedCount"
+          ],
+          [
+            "Credit-card BT count",
+            "0 (any card BT rejected)",
+            "demographics.ccBtAllowedCount"
+          ],
+          [
+            "Total BT count",
+            "999",
+            "demographics.totalBtCaseCap"
+          ],
+          [
+            "Card BT outstanding limit",
+            "6 x salary",
+            "demographics.maxCreditCardBTMultiplier"
+          ],
+          [
+            "App-loan BT limit",
+            "none",
+            "-"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 4,
+      "title": "Income counted",
+      "dependsOn": [
+        "Net salary",
+        "Average monthly incentive"
+      ],
+      "source": "policy.demographics.incentivePercent = 100",
+      "code": "realLoanService.js:291-295; policyHelpers.js:179 incentivePercent",
+      "how": "Income = net salary + round(average incentive x 100%). So the full incentive is counted. This income is used for FOIR slab, FOIR amount and multiplier.",
+      "table": {
+        "headers": [
+          "Item",
+          "Value"
+        ],
+        "rows": [
+          [
+            "Incentive counted",
+            "100%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 5,
+      "title": "FOIR",
+      "dependsOn": [
+        "Income (step 4)",
+        "Category",
+        "Running home loan (yes/no)"
+      ],
+      "source": "policy.foirMultiplier[row of category] slab1Foir / slab2Foir / maxFoir (hint: FOIR & Multipliers) + code constant HOME_LOAN_FOIR_BY_CATEGORY",
+      "code": "kotak/calculator.js:16-17, 22, 36-44 foirAndMultiplier; policyHelpers.js:69 hasHomeLoan",
+      "how": "Income >= 40,000 -> maxFoir; income >= 35,000 (and < 40,000) -> slab2Foir; income < 35,000 -> slab1Foir. Today all three columns are 70% (Cat D 60%), so the slab does not change the result. If the customer has a running home loan (loan type contains 'home' or is 'HL'; LAP is NOT counted) the FOIR is replaced by 75% for every category except Cat D = 60% (code constant). The policy's 'hlFoir' column is not read.",
+      "table": {
+        "headers": [
+          "Category",
+          "Income < 35,000 (slab1Foir)",
+          "35,000-39,999 (slab2Foir)",
+          "40,000+ (maxFoir)",
+          "With home loan (code)"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "70%",
+            "70%",
+            "70%",
+            "75%"
+          ],
+          [
+            "A",
+            "70%",
+            "70%",
+            "70%",
+            "75%"
+          ],
+          [
+            "B",
+            "70%",
+            "70%",
+            "70%",
+            "75%"
+          ],
+          [
+            "C",
+            "70%",
+            "70%",
+            "70%",
+            "75%"
+          ],
+          [
+            "D",
+            "60%",
+            "60%",
+            "60%",
+            "60%"
+          ],
+          [
+            "Govt",
+            "70%",
+            "70%",
+            "70%",
+            "75%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 6,
+      "title": "Multiplier",
+      "dependsOn": [
+        "Category",
+        "Income",
+        "Obligations (step 7)"
+      ],
+      "source": "policy.foirMultiplier[row of category].multiplier",
+      "code": "kotak/calculator.js:43; realLoanService.js:324",
+      "how": "One multiplier per category (no income slabs). Multiplier amount = (income - total obligations) x multiplier. The columns multiplierBelow75k / multiplier75kTo125k / multiplierAbove125k that exist in the data are NOT read.",
+      "table": {
+        "headers": [
+          "Category",
+          "Multiplier"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "31"
+          ],
+          [
+            "A",
+            "27"
+          ],
+          [
+            "B",
+            "25"
+          ],
+          [
+            "C",
+            "20"
+          ],
+          [
+            "D",
+            "18"
+          ],
+          [
+            "Govt",
+            "27"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 7,
+      "title": "Existing obligations",
+      "dependsOn": [
+        "Running loan EMIs (loans not in BT)",
+        "Credit-card outstanding (cards not in BT)"
+      ],
+      "source": "policy.foirMultiplier[row].ccObligation = 5 for every category",
+      "code": "kotak/calculator.js:26 (ccObligationFromFoirRow, policyHelpers.js:210); realLoanService.js:301-310; buildProfile realLoanService.js:148-151",
+      "how": "Loan obligation = sum of EMIs of running loans that are not being transferred (if no loan list, the EMI typed in the form minus BT EMIs). Card obligation = round(card outstanding x 5%). Total = both. EMI room = income x FOIR - total. If EMI room is 0 or less -> rejected.",
+      "table": {
+        "headers": [
+          "Item",
+          "Value"
+        ],
+        "rows": [
+          [
+            "Card obligation",
+            "5% of outstanding (all categories)"
+          ],
+          [
+            "Running EMIs",
+            "100% counted"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 8,
+      "title": "Tenure",
+      "dependsOn": [
+        "Category",
+        "Age",
+        "Requested tenure"
+      ],
+      "source": "policy.tenureRules[row].maxMonths; policy.demographics.retirementSalaried / retirementGovt",
+      "code": "policyHelpers.js:201 maxTenureMonths; realLoanService.js:312-321",
+      "how": "Max tenure = tenure row maxMonths. Then cut to months left until retirement: floor((60 - age) x 12), using retirementGovt (60) for government employees and retirementSalaried (60) for others. If fewer than 12 months are left -> rejected. If the customer asked for a tenure, the smaller one is used. The minimum tenure column (24) is not used.",
+      "table": {
+        "headers": [
+          "Category",
+          "Max tenure (months)"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "72"
+          ],
+          [
+            "A",
+            "72"
+          ],
+          [
+            "B",
+            "72"
+          ],
+          [
+            "C",
+            "72"
+          ],
+          [
+            "D",
+            "60"
+          ],
+          [
+            "Govt",
+            "72"
+          ],
+          [
+            "Retirement age (salaried and govt)",
+            "60"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 9,
+      "title": "Loan limits",
+      "dependsOn": [
+        "Category"
+      ],
+      "source": "policy.loanCapping[row].maxLoan / minLoan",
+      "code": "policyHelpers.js:195-200 maxLoan / minLoan; realLoanService.js:325, 339-342",
+      "how": "Cap = maxLoan of the category row. After the amount is worked out, if it is below minLoan (1,00,000) -> rejected. The minSalary and bachelorCap columns of Loan Capping are not read (Cat C/D min salary comes from the code constant in step 2).",
+      "table": {
+        "headers": [
+          "Category",
+          "Min loan",
+          "Max loan"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "1,00,000",
+            "1,00,00,000"
+          ],
+          [
+            "A",
+            "1,00,000",
+            "1,00,00,000"
+          ],
+          [
+            "B",
+            "1,00,000",
+            "1,00,00,000"
+          ],
+          [
+            "C",
+            "1,00,000",
+            "35,00,000"
+          ],
+          [
+            "D",
+            "1,00,000",
+            "20,00,000"
+          ],
+          [
+            "Govt",
+            "1,00,000",
+            "1,00,00,000"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 10,
+      "title": "Interest rate (ROI)",
+      "dependsOn": [
+        "Category",
+        "Loan amount"
+      ],
+      "source": "policy.interestRates[row] roiAbove15L / roi10Lto15L / roiBelow10L (hint: Interest Rates)",
+      "code": "kotak/calculator.js:46-51 interestRate",
+      "how": "Amount >= 15,00,000 -> roiAbove15L; amount >= 10,00,000 (and below 15L) -> roi10Lto15L; below 10,00,000 -> roiBelow10L. Exactly 15L gets the 15L+ rate, exactly 10L gets the 10L-15L rate. CIBIL and salary do not change the rate. minRoi / maxRoi / defaultRoi are not read.",
+      "table": {
+        "headers": [
+          "Category",
+          "Below 10L",
+          "10L to below 15L",
+          "15L and above"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "10.99%",
+            "10.50%",
+            "9.95%"
+          ],
+          [
+            "A",
+            "10.99%",
+            "10.50%",
+            "9.95%"
+          ],
+          [
+            "B",
+            "10.99%",
+            "10.50%",
+            "9.95%"
+          ],
+          [
+            "C",
+            "12.00%",
+            "11.50%",
+            "11.00%"
+          ],
+          [
+            "D",
+            "13.00%",
+            "12.50%",
+            "12.00%"
+          ],
+          [
+            "Govt",
+            "10.99%",
+            "10.50%",
+            "9.95%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 11,
+      "title": "Final eligible amount and EMI",
+      "dependsOn": [
+        "EMI room",
+        "Multiplier amount",
+        "Cap",
+        "ROI",
+        "Tenure",
+        "Requested amount",
+        "BT outstanding"
+      ],
+      "source": "Engine (same for all lenders)",
+      "code": "realLoanService.js:323-351, 400-411",
+      "how": "1) First ROI is taken for min(cap, multiplier amount). 2) FOIR amount = largest loan whose EMI at that ROI and tenure fits the EMI room. 3) Max loan = smallest of FOIR amount, multiplier amount, cap. 4) ROI is looked up again for that max loan; if it changed, repeat (up to 6 times). 5) Max loan rounded down to the rupee; below min loan -> rejected. 6) If the customer asked for less than the max, that amount is used and the ROI is re-picked for it (a smaller amount can get a HIGHER rate, e.g. 8L -> 10.99%). 7) EMI = standard reducing-balance EMI. 8) BT: rejected if max loan < total BT outstanding. 'Limited by' label: cap first, then multiplier, else FOIR.",
+      "table": {
+        "headers": [
+          "Item",
+          "Rule"
+        ],
+        "rows": [
+          [
+            "Max loan",
+            "min(FOIR amount, (income - obligations) x multiplier, cap)"
+          ],
+          [
+            "Requested amount",
+            "used only if smaller than max loan"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    }
+  ],
+  "example": {
+    "profile": "Salary 60,000, no incentive, age 30, Category A (CAT A), CIBIL 760, Mumbai, no EMIs, no cards, experience above 24 months",
+    "walkthrough": [
+      "Step 1: CAT A -> category A",
+      "Step 2: age 30 within 21-60; CIBIL check off; salary 60,000 >= 25,000; current experience 25 months >= 1",
+      "Step 4: income = 60,000 + 0 = 60,000",
+      "Step 5: income >= 40,000 -> maxFoir 70%; no home loan -> FOIR 70%. EMI room = 60,000 x 70% - 0 = 42,000",
+      "Step 6: multiplier 27 -> (60,000 - 0) x 27 = 16,20,000",
+      "Step 8: tenure 72 months (60 - 30 = 360 months to retirement, so no cut)",
+      "Step 9: cap 1,00,00,000",
+      "Step 10: first ROI for min(1 Cr, 16.2L) = 16.2L -> >= 15L -> 9.95%",
+      "Step 11: FOIR amount for EMI 42,000 at 9.95% / 72m = 22,70,193; max = min(22,70,193, 16,20,000, 1 Cr) = 16,20,000; ROI for 16.2L stays 9.95%"
+    ],
+    "result": "Max eligible 16,20,000 at 9.95% for 72 months, EMI 29,971 (limited by multiplier 27x)"
+  },
+  "example2": {
+    "profile": "Salary 50,000, no incentive, age 40, Category D (CAT D), CIBIL 760, New Delhi, no EMIs",
+    "walkthrough": [
+      "Step 1: CAT D -> category D",
+      "Step 2: salary 50,000 >= 35,000 (Cat D code minimum)",
+      "Step 5: FOIR 60% -> EMI room = 50,000 x 60% = 30,000",
+      "Step 6: multiplier 18 -> 50,000 x 18 = 9,00,000",
+      "Step 8: tenure 60 months (Cat D)",
+      "Step 9: cap 20,00,000",
+      "Step 10: ROI for min(20L, 9L) = 9L -> below 10L -> 13.00%",
+      "Step 11: FOIR amount for 30,000 at 13% / 60m = 13,18,503; max = min(13,18,503, 9,00,000, 20,00,000) = 9,00,000"
+    ],
+    "result": "Max eligible 9,00,000 at 13.00% for 60 months, EMI 20,478 (limited by multiplier 18x)"
+  },
+  "codeOnlyRules": [
+    {
+      "rule": "Minimum salary Cat C and Cat D",
+      "value": "35,000",
+      "where": "kotak/calculator.js:20 MIN_SALARY_BY_CATEGORY",
+      "dashboardStatus": "not on dashboard (the Loan Capping minSalary column also says 35,000 but the code does not read it)"
+    },
+    {
+      "rule": "FOIR when a home loan is running",
+      "value": "75% (Cat D 60%); LAP not counted",
+      "where": "kotak/calculator.js:22 HOME_LOAN_FOIR_BY_CATEGORY",
+      "dashboardStatus": "not on dashboard (policy column hlFoir has the same values but is not read)"
+    },
+    {
+      "rule": "FOIR income slab boundaries",
+      "value": "35,000 and 40,000 (>=)",
+      "where": "kotak/calculator.js:16-17 FOIR_SLAB2_FROM / FOIR_MAX_FROM",
+      "dashboardStatus": "shown as column labels only"
+    },
+    {
+      "rule": "ROI amount boundaries",
+      "value": "10,00,000 and 15,00,000 (>=)",
+      "where": "kotak/calculator.js:48-50",
+      "dashboardStatus": "shown as column labels only"
+    },
+    {
+      "rule": "Unknown company labels (CAT E/F/H/J, CSC E/H/J) become Category B",
+      "value": "3,432 companies",
+      "where": "companyDatabaseService.js:464 mapCategoryToConfigKey default 'B'",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Form experience options converted to months",
+      "value": "below 3m = 2, 3-24m = 12, above 24m = 25",
+      "where": "realLoanService.js:128 experienceMonths",
+      "dashboardStatus": "not on dashboard"
+    }
+  ],
+  "toVerify": [
+    "Kotak labels CAT E, CAT F, CAT H, CAT J, CSC E, CSC H, CSC J (3,432 companies) are treated as Category B. Is that right, or should they be Caution / D?",
+    "FOIR slabs: all three income columns are 70% (Cat D 60%), so income does not change FOIR. Is that intended?",
+    "Total work experience is not checked at all for Kotak; only 1 month in the current company. Correct?",
+    "Max age 60 is the same for government and private employees. Correct?",
+    "Multiplier capacity is (income minus EMIs) x multiplier, i.e. EMIs are taken off income before multiplying (60k salary with 15k EMI gives 45k x 27 = 12.15L). Does Kotak do this?",
+    "Credit-card BT is always rejected (count 0). Correct?",
+    "Asking for a smaller amount can raise the rate (e.g. 8L gets 10.99% instead of 9.95%). Intended?"
+  ]
+}

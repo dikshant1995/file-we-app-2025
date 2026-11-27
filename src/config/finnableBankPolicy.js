@@ -141,12 +141,12 @@ export const FINNABLE_BANK_EXCEL_POLICY = {
     { category: 'Govt', minRoi: 22.00, maxRoi: 36.00, defaultRoi: 22.00 }
   ],
   loanCapping: [
-    { tier: 'Super A', minLoan: 50000, maxLoan: 1000000, bachelorCap: null, minSalary: 15000, ntcMaxLoan: 400000 },
-    { tier: 'A', minLoan: 50000, maxLoan: 1000000, bachelorCap: null, minSalary: 15000, ntcMaxLoan: 400000 },
-    { tier: 'B', minLoan: 50000, maxLoan: 1000000, bachelorCap: null, minSalary: 15000, ntcMaxLoan: 400000 },
-    { tier: 'C', minLoan: 50000, maxLoan: 800000, bachelorCap: null, minSalary: 15000, ntcMaxLoan: 400000 },
-    { tier: 'D', minLoan: 50000, maxLoan: 500000, bachelorCap: null, minSalary: 15000, ntcMaxLoan: 400000 },
-    { tier: 'Govt', minLoan: 50000, maxLoan: 1000000, bachelorCap: null, minSalary: 15000, ntcMaxLoan: 400000 }
+    { tier: 'Super A', minLoan: 50000, maxLoan: 1000000, minSalary: 15000, ntcMaxLoan: 400000 },
+    { tier: 'A', minLoan: 50000, maxLoan: 1000000, minSalary: 15000, ntcMaxLoan: 400000 },
+    { tier: 'B', minLoan: 50000, maxLoan: 1000000, minSalary: 15000, ntcMaxLoan: 400000 },
+    { tier: 'C', minLoan: 50000, maxLoan: 800000, minSalary: 15000, ntcMaxLoan: 400000 },
+    { tier: 'D', minLoan: 50000, maxLoan: 500000, minSalary: 15000, ntcMaxLoan: 400000 },
+    { tier: 'Govt', minLoan: 50000, maxLoan: 1000000, minSalary: 15000, ntcMaxLoan: 400000 }
   ],
   tenureRules: [
     { category: 'Super A', minMonths: 6, maxMonths: 60, ntcMaxMonths: 36, description: '6 to 60 Months (NTC -1 capped to 36 Months)' },

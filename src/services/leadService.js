@@ -1,10 +1,31 @@
 // ============================================================
-//  LEAD SERVICE - LOCAL, FIREBASE FIRESTORE & GOOGLE SHEETS SYNC
+//  LEAD SERVICE - FIREBASE FIRESTORE & GOOGLE SHEETS SYNC
+//  (customer PII is never stored in the browser's localStorage)
 // ============================================================
-import { db } from '../config/firebase.js';
+import { auth, db } from '../config/firebase.js';
+import { signInAnonymously } from 'firebase/auth';
 import { doc, setDoc } from 'firebase/firestore';
 
 const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzgAGkw2nw1MdYob_-liwla8M79HQVnqgZKhxFJ_unSsFo0q2aM2cWlwlKTeZpCi2K0og/exec';
+
+// ── Lead writer identity ────────────────────────────────────────────────────
+// Firestore rules only let the public site create a lead, and later update it,
+// when the browser is signed in (Firebase Anonymous Auth) and the lead's
+// `ownerUid` matches that uid. The doc id embeds the uid so one browser can
+// never overwrite a lead created by another browser (or an older lead).
+const getLeadWriterUid = async () => {
+    try {
+        if (typeof auth.authStateReady === 'function') await auth.authStateReady();
+    } catch (e) { }
+    if (auth.currentUser) return auth.currentUser.uid;
+    const cred = await signInAnonymously(auth);
+    return cred.user.uid;
+};
+
+const buildLeadDocId = (mobileNumber, uid) => {
+    const digits = String(mobileNumber || '').replace(/\D/g, '').slice(0, 15);
+    return `lead_${digits}_${uid}`;
+};
 
 // Helper for standardized short bank names
 export const getBankShortName = (bankName) => {
@@ -100,15 +121,16 @@ export const isGenuineCustomerLead = (lead) => {
 
 /**
  * Saves a lead safely to:
- * 1. LocalStorage (immediate offline/local persistence)
- * 2. Firebase Firestore 'leads' collection (immediate cloud database sync)
- * 3. Google Sheets (non-blocking background sync)
+ * 1. Firebase Firestore 'leads' collection (as the anonymous owner of the lead)
+ * 2. Google Sheets (non-blocking background sync)
  *
  * @param {Object} formData  - raw formData state from CustomerLoanForm
  * @param {Object} submissionData - the processed submission sent to loan engine
  * @param {String|Array} eligibleBanks - list of banks customer is eligible for
  */
 export const saveLead = async (formData = {}, submissionData = {}, eligibleBanks = '') => {
+    // Local development only: set localStorage lx_no_leads = '1' to try the form and results without writing a lead.
+    if (import.meta.env?.DEV && typeof localStorage !== 'undefined' && localStorage.getItem('lx_no_leads') === '1') return null;
     try {
         const rawForm = formData || {};
         const subData = submissionData || {};
@@ -207,12 +229,19 @@ export const saveLead = async (formData = {}, submissionData = {}, eligibleBanks
 
         const now = new Date();
         const leadId = Date.now();
-        const leadDocId = mobileNumber ? `lead_${mobileNumber.replace(/\D/g, '')}` : `lead_${leadId}`;
+        let ownerUid = null;
+        try {
+            ownerUid = await getLeadWriterUid();
+        } catch (authErr) {
+            console.error('❌ Could not start anonymous session for lead save:', authErr);
+        }
+        const leadDocId = ownerUid ? buildLeadDocId(mobileNumber, ownerUid) : null;
 
         // ── Build the lead payload ────────────────────────────────────────────
         const lead = {
             id: leadId,
             docId: leadDocId,
+            ownerUid: ownerUid,
             timestamp: now.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }),
             createdAt: now.toISOString(),
             name: customerName,
@@ -221,6 +250,7 @@ export const saveLead = async (formData = {}, submissionData = {}, eligibleBanks
             productCode: productCode,
             productType: productType,
             basicSalary: basicSalary,
+            askedLoanAmount: Number(subData.askedLoanAmount || metaData.askedLoanAmount || rawForm.askedLoanAmount || 0),
             incentive1: Number(rawForm.incentiveMonth1 || metaData.incentiveMonth1 || 0),
             incentive2: Number(rawForm.incentiveMonth2 || metaData.incentiveMonth2 || 0),
             incentive3: Number(rawForm.incentiveMonth3 || metaData.incentiveMonth3 || 0),
@@ -243,45 +273,29 @@ export const saveLead = async (formData = {}, submissionData = {}, eligibleBanks
             eligibleBanks: formattedEligibleBanks
         };
 
-        // ── STEP 1: PERSIST LOCALLY (IMMEDIATE) ───────────────────────────────
+        // Customer PII is never written to this browser's localStorage.
+        // Purge anything older versions of the site may have cached.
         try {
-            const localLeads = JSON.parse(localStorage.getItem('laxmi_leads') || '[]');
-            // Replace if same mobile exists, or prepend
-            const filtered = localLeads.filter(l => l.mobile !== lead.mobile);
-            filtered.unshift(lead);
-            localStorage.setItem('laxmi_leads', JSON.stringify(filtered.slice(0, 200)));
-
-            const customerDb = JSON.parse(localStorage.getItem('laxmi_customer_database') || '[]');
-            customerDb.unshift({
-                ...lead,
-                id: `CUST-${leadId}`,
-                rawInputs: rawForm
-            });
-            localStorage.setItem('laxmi_customer_database', JSON.stringify(customerDb.slice(0, 200)));
-            console.log('💾 Lead saved locally to laxmi_leads and laxmi_customer_database');
-        } catch (localErr) {
-            console.warn('⚠️ LocalStorage save error:', localErr);
-        }
-
-        // ── STEP 2: FIREBASE FIRESTORE SYNC (CLOUD REALTIME DATABASE) ─────────
-        try {
-            await setDoc(doc(db, 'leads', leadDocId), lead, { merge: true });
-            console.log('🔥 Lead successfully saved to Cloud Firestore:', leadDocId);
-        } catch (fsErr) {
-            console.error('❌ Firestore lead save error:', fsErr);
-        }
-
-        // Notify any active window listeners
-        try {
-            window.dispatchEvent(new Event('storage'));
+            localStorage.removeItem('laxmi_leads');
+            localStorage.removeItem('laxmi_customer_database');
         } catch (e) { }
 
-        // ── STEP 3: GOOGLE SHEETS SYNC (NON-BLOCKING BACKGROUND) ──────────────
+        // ── STEP 1: FIREBASE FIRESTORE (create-or-update own lead) ────────────
+        if (leadDocId) {
+            try {
+                await setDoc(doc(db, 'leads', leadDocId), lead, { merge: true });
+                console.log('🔥 Lead successfully saved to Cloud Firestore');
+            } catch (fsErr) {
+                console.error('❌ Firestore lead save error:', fsErr);
+            }
+        }
+
+        // ── STEP 2: GOOGLE SHEETS SYNC (NON-BLOCKING BACKGROUND) ──────────────
         if (APPS_SCRIPT_URL && APPS_SCRIPT_URL !== 'PASTE_YOUR_APPS_SCRIPT_URL_HERE') {
             fetch(APPS_SCRIPT_URL, {
                 method: 'POST',
                 headers: { 'Content-Type': 'text/plain' },
-                body: JSON.stringify(lead),
+                body: JSON.stringify({ ...lead, ownerUid: undefined }),
             }).then(() => console.log('✅ Google Sheets synced'))
                 .catch(e => console.warn('⚠️ Google Sheets background sync notice:', e));
         }
@@ -300,6 +314,8 @@ export const saveLead = async (formData = {}, submissionData = {}, eligibleBanks
  * @param {Array}  selectedBanks  - array of bank name strings user selected
  */
 export const saveSelectedBanks = async (metadata = {}, selectedBanks = []) => {
+    // Local development only: set localStorage lx_no_leads = '1' to try the form and results without writing a lead.
+    if (import.meta.env?.DEV && typeof localStorage !== 'undefined' && localStorage.getItem('lx_no_leads') === '1') return null;
     try {
         const meta = metadata || {};
         const customerName = meta.customerName || meta.name || 'Anonymous Customer';
@@ -339,51 +355,22 @@ export const saveSelectedBanks = async (metadata = {}, selectedBanks = []) => {
             status: 'Selected'
         };
 
-        const leadDocId = mobileNumber ? `lead_${mobileNumber.replace(/\D/g, '')}` : `lead_${Date.now()}`;
-
-        // ── STEP 1: UPDATE LOCAL PERSISTENCE ─────────────────────────────────
+        // ── STEP 1: UPDATE OWN LEAD IN FIRESTORE ─────────────────────────────
+        // (No localStorage: customer PII is never cached in the browser.)
         try {
-            const localLeads = JSON.parse(localStorage.getItem('laxmi_leads') || '[]');
-            let found = false;
-            const updatedLeads = localLeads.map(l => {
-                if (mobileNumber && l.mobile === mobileNumber) {
-                    found = true;
-                    return { ...l, selectedBanks: selectedBanksStr, status: 'Selected' };
-                }
-                return l;
-            });
-
-            if (!found) {
-                updatedLeads.unshift({
-                    id: Date.now(),
-                    docId: leadDocId,
-                    ...payload
-                });
-            }
-
-            localStorage.setItem('laxmi_leads', JSON.stringify(updatedLeads));
-            console.log('💾 Local lead updated with bank selections:', selectedBanksStr);
-        } catch (localErr) {
-            console.warn('⚠️ Could not update local lead:', localErr);
-        }
-
-        // ── STEP 2: UPDATE FIREBASE FIRESTORE (CLOUD REALTIME DATABASE) ───────
-        try {
+            const ownerUid = await getLeadWriterUid();
+            const leadDocId = buildLeadDocId(mobileNumber, ownerUid);
             await setDoc(doc(db, 'leads', leadDocId), {
                 ...payload,
-                docId: leadDocId
+                docId: leadDocId,
+                ownerUid: ownerUid
             }, { merge: true });
-            console.log('🔥 Selected banks saved to Cloud Firestore:', leadDocId);
+            console.log('🔥 Selected banks saved to Cloud Firestore');
         } catch (fsErr) {
             console.error('❌ Firestore selection save error:', fsErr);
         }
 
-        // Notify active windows
-        try {
-            window.dispatchEvent(new Event('storage'));
-        } catch (e) { }
-
-        // ── STEP 3: GOOGLE SHEETS (NON-BLOCKING BACKGROUND) ───────────────────
+        // ── STEP 2: GOOGLE SHEETS (NON-BLOCKING BACKGROUND) ───────────────────
         if (APPS_SCRIPT_URL && APPS_SCRIPT_URL !== 'PASTE_YOUR_APPS_SCRIPT_URL_HERE') {
             fetch(APPS_SCRIPT_URL, {
                 method: 'POST',

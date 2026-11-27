@@ -1,0 +1,681 @@
+{
+  "id": "axis-bank",
+  "name": "Axis Bank",
+  "codeFile": "src/banks/axis-bank/calculator.js",
+  "policyFile": "src/config/axisBankPolicy.js",
+  "overview": "Axis Bank uses the engine's standard order. FOIR and multiplier are picked per category in three income slabs: below ₹35,000, ₹35,000 to below ₹40,000, and ₹40,000 or more. ROI is picked by loan amount (below ₹10L, ₹10L to below ₹15L, ₹15L or more). A category with no row in the FOIR table (for example D) is rejected. 100% of incentive is added to income. Same-bank rule (owner 2026-11-26): if the customer already has a running personal loan with this lender, this lender's card shows a TOP-UP (capacity minus that loan's outstanding; needs 6-12 EMIs paid) instead of a fresh or BT offer - in fresh-loan and BT requests alike. OD limits are a separate product and are not affected. BT type not allowed (owner 2026-11-27): when the customer selects a BT type this lender does not take (count 0 on the dashboard, e.g. credit-card BT), the lender is still shown in the results, marked not allowed with the reason - it is no longer hidden. Card dues that are NOT transferred always count as an obligation (card obligation % of outstanding), whether or not the lender allows card BT.",
+  "flowchart": [
+    {
+      "type": "start",
+      "text": "Customer details received"
+    },
+    {
+      "type": "decision",
+      "text": "Government employee?",
+      "no": "Look up company in Axis Bank list (exact name); found → map its label, else customer pick or B",
+      "yes": "Category = Govt (no list lookup)"
+    },
+    {
+      "type": "decision",
+      "text": "Category is not Caution? · list labels CATGEDU / CATGMED / CATGX = C",
+      "no": "Reject: company on caution / negative list"
+    },
+    {
+      "type": "decision",
+      "text": "If BT list has a Axis Bank loan: this card becomes a Top-up from Axis Bank (EMIs paid 6–12+?)",
+      "no": "Yes but EMIs < 6–12 → Top-up card: not eligible. Top-up cards are shown last",
+      "yes": "No Axis Bank loan in BT → continue"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has credit cards: cards ≤ 5 (dashboard CC BT 5)?",
+      "no": "Reject: max 5 card BT"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has personal loans: PL ≤ 5 (dashboard PL BT 5)?",
+      "no": "Reject: max 5 PL BT"
+    },
+    {
+      "type": "decision",
+      "text": "Age between 21 and 60? (no CIBIL minimum, min score 0)",
+      "no": "Reject: age outside 21–60"
+    },
+    {
+      "type": "decision",
+      "text": "Basic salary ≥ ₹25,000?",
+      "no": "Reject: below minimum salary"
+    },
+    {
+      "type": "decision",
+      "text": "Company not in axis-bank list (unlisted): min ₹40K, max ₹15L; ROI = Cat D rate + 2%?",
+      "no": "Reject: below unlisted minimum salary"
+    },
+    {
+      "type": "decision",
+      "text": "Category has a FOIR row (SA, A, B, C, D, Govt — all funded)?",
+      "no": "Reject: Cat D not funded"
+    },
+    {
+      "type": "decision",
+      "text": "Experience: total ≥ 12 months?",
+      "no": "Reject: not enough experience"
+    },
+    {
+      "type": "process",
+      "text": "Income = basic salary + 100% of incentive"
+    },
+    {
+      "type": "process",
+      "text": "FOIR & multiplier, same for every category: <35K 52.5% / 24× · 35K–<40K 60% / 30× · ≥40K 75% / 36× (below-40K multipliers assumed)"
+    },
+    {
+      "type": "process",
+      "text": "Obligations = running EMIs (no gold/KCC rule) + 4% of card outstanding (category row)"
+    },
+    {
+      "type": "decision",
+      "text": "EMI room = income × FOIR − obligations > 0?",
+      "no": "Reject: existing EMIs use up FOIR"
+    },
+    {
+      "type": "process",
+      "text": "Tenure = 84 months, not above retirement months or requested tenure"
+    },
+    {
+      "type": "decision",
+      "text": "Months to retirement = (60 − age) × 12 ≥ 12?",
+      "no": "Reject: less than a year to retirement"
+    },
+    {
+      "type": "process",
+      "text": "Cap = ₹50L for all categories; marital status Single (bachelor) → max ₹20L"
+    },
+    {
+      "type": "process",
+      "text": "ROI = category row by loan amount: <₹10L (assumed) · ₹10L–<₹15L · ≥₹15L; Cat D = C + 0.50% (assumed)"
+    },
+    {
+      "type": "process",
+      "text": "Max eligible = min(FOIR capacity at ROI & tenure, (income − obligations) × multiplier, cap ₹50L)"
+    },
+    {
+      "type": "decision",
+      "text": "Max eligible ≥ min loan ₹50,000?",
+      "no": "Reject: below minimum loan"
+    },
+    {
+      "type": "process",
+      "text": "Offer = max amount at max tenure, EMI at ROI & tenure"
+    },
+    {
+      "type": "decision",
+      "text": "BT: max eligible ≥ total BT outstanding?",
+      "no": "Reject: eligible amount below balance to transfer"
+    },
+    {
+      "type": "end",
+      "text": "Offer: amount, ROI, tenure, EMI"
+    }
+  ],
+  "steps": [
+    {
+      "no": 1,
+      "title": "Company category",
+      "dependsOn": [
+        "Company name",
+        "Employment type (government or not)",
+        "Category the customer picked (only when company not found)"
+      ],
+      "source": "Axis Bank list public/data/axis_bank_companies.json: 53,747 companies, 15 distinct raw labels. Hint: Company Category List tab.",
+      "code": "calculateLoanEligibility realLoanService.js:427-447; mapCategoryToConfigKey companyDatabaseService.js:464; rowForCategory policyHelpers.js:51",
+      "how": "1) If employment type is 'government', the list is NOT searched and category = 'Govt'. 2) Otherwise the company name must match exactly after cleaning, or exactly after removing PVT / LTD etc. Partial matches are never used. 3) Found: the raw label is kept and mapped. First, any 'CAT' / 'CATG' / 'CATEGORY' followed by one letter A-D becomes that letter (CATGA = A, CATGB = B, CATGC = C, CATC = C, CATGD = D). Then: SCATA = Super A. CATDU = D. GOVT / POL / DEF / STF / PMF = Govt. CATGEDU, CATGMED and CATGX match no rule, so they fall to the default B. 4) Not found: the customer-picked category is used, else 'B'. 5) Caution would be rejected; no Axis Bank label maps to Caution. 6) Policy rows are picked by the raw label first (a raw 'GOVT' matches the Govt row directly), then by the mapped category. A private-company employee whose company is labelled GOVT/POL/DEF/STF/PMF gets the Govt row, but is still treated as non-government for retirement age (same 60 here anyway).",
+      "table": {
+        "headers": [
+          "Category the code uses",
+          "Raw labels (number of companies)"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "SCATA (626)"
+          ],
+          [
+            "A",
+            "CATGA (663)"
+          ],
+          [
+            "B",
+            "CATGB (6506), CATGEDU (5919, default fallback), CATGMED (1034, default fallback), CATGX (230, default fallback)"
+          ],
+          [
+            "C",
+            "CATGC (11297), CATC (1)"
+          ],
+          [
+            "D (rejected, see step 2)",
+            "CATDU (8976), CATGD (5292)"
+          ],
+          [
+            "Govt",
+            "GOVT (13054), POL (118), PMF (13), STF (10), DEF (8); plus all government employees"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 2,
+      "title": "Basic eligibility checks (age, minimum salary, CIBIL, work experience, lender-specific rejections)",
+      "dependsOn": [
+        "Age",
+        "Basic salary",
+        "CIBIL",
+        "Work experience",
+        "Category"
+      ],
+      "source": "policy.demographics minAge, maxAge, minSalary, minCibilScore, minExperienceTotal; foirMultiplier rows; calculator constant. Hint: Demographic & Age Rules tab.",
+      "code": "evaluateLender realLoanService.js:238-289; dashboardRules policyHelpers.js:172-178; rules.checkEligibility axis-bank/calculator.js:24-29",
+      "how": "The checks run in this order. The first failure rejects. (a) Cash salary: no rule, so it is NOT rejected. (b) Age: reject if < 21 or > 60 (same for government and private). (c) CIBIL: minCibilScore = 0, so there is NO CIBIL gate. (d) Minimum salary: reject if basic salary < ₹25,000 (demographics.minSalary). Exactly 25,000 passes. Incentive does not help here. NOTE: the Capital Capping rows carry minSalary = 1,75,000; the code does NOT read that. (e) No FOIR row: if the category has no row in the foirMultiplier table, reject with 'does not fund category X'. Rows exist for Super A, A, B, C and Govt, so category D (CATDU, CATGD: 14,268 companies) is always rejected. (f) Experience: reject if total months < 12 (demographics.minExperienceTotal) or current months < 6 (constant). From the form option: below_3m = 2 (fails), 3m_to_24m = 12 (passes), above_24m = 25. There is no 'existing Axis Bank loan' rejection.",
+      "table": {
+        "headers": [
+          "Check",
+          "Value used",
+          "Rejects when",
+          "Read from"
+        ],
+        "rows": [
+          [
+            "Minimum age",
+            "21",
+            "age < 21",
+            "demographics.minAge"
+          ],
+          [
+            "Maximum age",
+            "60",
+            "age > 60",
+            "demographics.maxAge"
+          ],
+          [
+            "Minimum CIBIL",
+            "0 (no gate)",
+            "never",
+            "demographics.minCibilScore"
+          ],
+          [
+            "Minimum basic salary",
+            "₹25,000",
+            "basic < 25,000",
+            "demographics.minSalary (loanCapping minSalary 1,75,000 ignored)"
+          ],
+          [
+            "Category has FOIR row",
+            "Super A, A, B, C, Govt",
+            "any other category (D)",
+            "foirMultiplier rows"
+          ],
+          [
+            "Total experience",
+            "12 months",
+            "total < 12",
+            "demographics.minExperienceTotal"
+          ],
+          [
+            "Current-company experience",
+            "6 months",
+            "current < 6",
+            "constant MIN_EXPERIENCE_CURRENT_MONTHS (calculator.js:18)"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 3,
+      "title": "Balance-transfer checks (only when customer wants BT)",
+      "dependsOn": [
+        "BT loans/cards: type, lender, outstanding",
+        "Basic salary"
+      ],
+      "source": "policy.demographics plBtAllowedCount, ccBtAllowedCount, totalBtCaseCap, maxCreditCardBTMultiplier. Hint: Demographic & Age Rules tab.",
+      "code": "evaluateLender realLoanService.js:244-271; dashboardRules.btLimits policyHelpers.js:185-194",
+      "how": "These checks run before age and salary. Item type text: 'card' / 'cc' / 'credit' = card, 'app' = app loan, else PL. In order: (1) Reject if any BT item's lender contains 'axis' but not 'fin' (same lender; Axis Finance loans CAN be moved to Axis Bank). (2) Reject if cards > 5. (3) Reject if PLs > 5. (4) No separate app-loan limit. (5) Reject if total items > 5. (6) Reject if there is any card and the card outstanding is MORE than 6 × basic salary. At the end, reject if max eligible < total BT outstanding. The allowPlBt / allowCcBt switches are not read. ROI is not changed by BT.",
+      "table": {
+        "headers": [
+          "BT rule",
+          "Value used",
+          "Rejects when"
+        ],
+        "rows": [
+          [
+            "PL BT count",
+            "5",
+            "PL items > 5"
+          ],
+          [
+            "Card BT count",
+            "5",
+            "card items > 5"
+          ],
+          [
+            "Total items",
+            "5",
+            "PL + card + app > 5"
+          ],
+          [
+            "Card outstanding",
+            "6 × basic salary",
+            "card outstanding > 6 × basic"
+          ],
+          [
+            "Same lender",
+            "Axis Bank",
+            "lender text has 'axis' and not 'fin'"
+          ],
+          [
+            "Eligible vs outstanding",
+            "-",
+            "max eligible < BT outstanding"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 4,
+      "title": "Income counted (salary + incentive %)",
+      "dependsOn": [
+        "Basic salary",
+        "Average monthly incentive"
+      ],
+      "source": "policy.demographics.incentivePercent = 100. Hint: Demographic & Age Rules tab.",
+      "code": "realLoanService.js:292-295",
+      "how": "Income = basic salary + round(average incentive × 100 / 100), which means the FULL incentive is added. This income decides the FOIR slab (step 5), the FOIR limit and the multiplier amount. The minimum-salary check (step 2) uses basic salary only. Example run: basic ₹32,000 + incentive ₹10,000 = ₹42,000 income, so the customer moves to the ≥ ₹40,000 slab (75% FOIR, 36×).",
+      "table": {
+        "headers": [
+          "Item",
+          "Value"
+        ],
+        "rows": [
+          [
+            "Incentive counted",
+            "100%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 5,
+      "title": "FOIR",
+      "dependsOn": [
+        "Category",
+        "Income (step 4)"
+      ],
+      "source": "policy.foirMultiplier row: slab1Foir, slab2Foir, maxFoir. Hint: FOIR & Multipliers tab.",
+      "code": "rules.foirAndMultiplier axis-bank/calculator.js:31-37 (constants SLAB2_FROM = 35000, MAX_FROM = 40000 at lines 14-15)",
+      "how": "If income ≥ 40,000: maxFoir. Else if income ≥ 35,000: slab2Foir. Else (any income below 35,000): slab1Foir. There is no lower limit in this code; minimum salary 25,000 is enforced in step 2. Tested: 34,999 → slab1, 35,000 → slab2, 40,000 → max. The 'multiplier' column and the auto-filled multiplierBelow75k / 75kTo125k / Above125k columns are not read.",
+      "table": {
+        "headers": [
+          "Category",
+          "Income < 35,000 (slab1Foir)",
+          "35,000 ≤ income < 40,000 (slab2Foir)",
+          "Income ≥ 40,000 (maxFoir)"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "55%",
+            "65%",
+            "75%"
+          ],
+          [
+            "A",
+            "55%",
+            "65%",
+            "75%"
+          ],
+          [
+            "B",
+            "55%",
+            "60%",
+            "75%"
+          ],
+          [
+            "C",
+            "50%",
+            "55%",
+            "60%"
+          ],
+          [
+            "Govt",
+            "55%",
+            "65%",
+            "75%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 6,
+      "title": "Multiplier",
+      "dependsOn": [
+        "Category",
+        "Income",
+        "Total obligations"
+      ],
+      "source": "policy.foirMultiplier row: mult1, mult2, mult3 (same income slabs as FOIR). Hint: FOIR & Multipliers tab.",
+      "code": "rules.foirAndMultiplier axis-bank/calculator.js:31-37; realLoanService.js:324",
+      "how": "Same slab as FOIR: income ≥ 40,000 uses mult3; ≥ 35,000 uses mult2; otherwise mult1. Multiplier amount = (income − total obligations) × multiplier, never below 0. The multiplier is applied to income AFTER EMIs and card obligation.",
+      "table": {
+        "headers": [
+          "Category",
+          "Income < 35,000 (mult1)",
+          "35,000 – <40,000 (mult2)",
+          "≥ 40,000 (mult3)"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "24",
+            "30",
+            "36"
+          ],
+          [
+            "A",
+            "24",
+            "30",
+            "36"
+          ],
+          [
+            "B",
+            "24",
+            "26",
+            "30"
+          ],
+          [
+            "C",
+            "18",
+            "20",
+            "20"
+          ],
+          [
+            "Govt",
+            "24",
+            "30",
+            "36"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 7,
+      "title": "Existing obligations (EMIs, credit-card %, gold loan / KCC)",
+      "dependsOn": [
+        "Running loan EMIs",
+        "Form EMI",
+        "Credit-card outstanding (not under BT)"
+      ],
+      "source": "policy.foirMultiplier row ccObligation (fallback demographics.ccObligationPercent). Hint: FOIR & Multipliers tab.",
+      "code": "ccObligationFromFoirRow policyHelpers.js:210; standardRules.loanObligations realLoanService.js:64; buildProfile realLoanService.js:144-151; realLoanService.js:302-310",
+      "how": "Card obligation = round(card outstanding × 4%). The 4% comes from the category row's ccObligation (4 for all rows). Loan obligation = the sum of EMIs of itemised running loans that are not under BT. If no loans are itemised, it is the form EMI minus BT EMIs (never below 0). Gold loans and KCC get no special treatment; their EMI counts like any other loan. EMI room = income × FOIR% − (loan + card obligation). Reject if ≤ 0.",
+      "table": {
+        "headers": [
+          "Obligation",
+          "How counted"
+        ],
+        "rows": [
+          [
+            "Credit card (not under BT)",
+            "4% of outstanding (all categories)"
+          ],
+          [
+            "Running loans (incl. gold / KCC)",
+            "full EMI"
+          ],
+          [
+            "Loans under BT",
+            "not counted"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 8,
+      "title": "Tenure",
+      "dependsOn": [
+        "Category",
+        "Age",
+        "Requested tenure"
+      ],
+      "source": "policy.tenureRules maxMonths; demographics.retirementSalaried / retirementGovt. Hint: Tenure Optimization tab.",
+      "code": "dashboardRules.maxTenureMonths policyHelpers.js:201; realLoanService.js:313-321",
+      "how": "Max tenure = 84 months for every category. Retirement age is 60 (government and private). Months to retirement = floor((60 − age) × 12). Below 12 → reject. Otherwise max = the smaller of 84 and months to retirement. Requested tenure (years × 12) is used if it is smaller. minMonths is not checked. A category with no tenure row is rejected (all five categories have one).",
+      "table": {
+        "headers": [
+          "Category",
+          "Max months"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "84"
+          ],
+          [
+            "A",
+            "84"
+          ],
+          [
+            "B",
+            "84"
+          ],
+          [
+            "C",
+            "84"
+          ],
+          [
+            "Govt",
+            "84"
+          ],
+          [
+            "Retirement age",
+            "60"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 9,
+      "title": "Loan limits (maximum cap, minimum loan)",
+      "dependsOn": [
+        "Category"
+      ],
+      "source": "policy.loanCapping maxLoan / minLoan. Hint: Capital Capping tab.",
+      "code": "dashboardRules.maxLoan / minLoan policyHelpers.js:195-200; realLoanService.js:325, 339-342",
+      "how": "Cap = ₹50,00,000 for every category. Reject if max eligible < ₹50,000. The requested amount is NOT checked against min loan. In a test, a request of ₹30,000 was offered as ₹30,000. The row minSalary (1,75,000) and bachelorCap are not read.",
+      "table": {
+        "headers": [
+          "Category",
+          "Min loan",
+          "Max loan"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "₹50,000",
+            "₹50,00,000"
+          ],
+          [
+            "A",
+            "₹50,000",
+            "₹50,00,000"
+          ],
+          [
+            "B",
+            "₹50,000",
+            "₹50,00,000"
+          ],
+          [
+            "C",
+            "₹50,000",
+            "₹50,00,000"
+          ],
+          [
+            "Govt",
+            "₹50,000",
+            "₹50,00,000"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 10,
+      "title": "Interest rate (ROI)",
+      "dependsOn": [
+        "Category",
+        "Loan amount"
+      ],
+      "source": "policy.interestRates row: roiAbove15L, roi10Lto15L, roiBelow10L. Hint: Interest Rates tab.",
+      "code": "rules.interestRate axis-bank/calculator.js:39-44",
+      "how": "If amount ≥ ₹15,00,000: roiAbove15L. Else if amount ≥ ₹10,00,000: roi10Lto15L. Else: roiBelow10L. Exactly ₹10,00,000 and exactly ₹15,00,000 take the higher-amount (lower) rate. minRoi, maxRoi and defaultRoi are not read. BT does not change the rate. Because the rate depends on the amount, the engine re-picks it (step 11). If the customer asks for a smaller amount, the rate is picked again for that amount and can go UP (₹9L request at B: 10.75%).",
+      "table": {
+        "headers": [
+          "Category",
+          "< ₹10L",
+          "₹10L to < ₹15L",
+          "≥ ₹15L"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "10.49%",
+            "10.35%",
+            "9.99%"
+          ],
+          [
+            "A",
+            "10.49%",
+            "10.35%",
+            "9.99%"
+          ],
+          [
+            "B",
+            "10.75%",
+            "10.45%",
+            "10.39%"
+          ],
+          [
+            "C",
+            "11.25%",
+            "10.75%",
+            "10.59%"
+          ],
+          [
+            "Govt",
+            "10.75%",
+            "10.45%",
+            "10.39%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 11,
+      "title": "Final eligible amount and EMI",
+      "dependsOn": [
+        "EMI room",
+        "ROI",
+        "Tenure",
+        "Multiplier amount",
+        "Cap",
+        "Requested amount"
+      ],
+      "source": "Engine logic.",
+      "code": "evaluateLender realLoanService.js:323-355",
+      "how": "(1) The first ROI is picked for the smaller of cap and multiplier amount. FOIR is not considered yet. (2) FOIR amount = the largest loan whose EMI at that ROI and tenure fits in EMI room. (3) Max eligible = the smallest of FOIR amount, multiplier amount and cap. (4) ROI is re-picked for max eligible. If it changed, steps 2-4 repeat (up to 6 times). (5) Rounded down to the rupee. Rejected if below ₹50,000. (6) If a requested amount > 0 is below max eligible, the offer is that amount, with the ROI re-picked for it. (7) EMI = standard EMI at the final ROI and tenure. (8) BT: rejected if max eligible < BT outstanding.",
+      "table": null,
+      "notOnDashboard": false
+    }
+  ],
+  "example": {
+    "profile": "Company labelled CATGEDU in the Axis Bank list. Basic salary ₹50,000, age 30, CIBIL 760, experience above 24 months. Form EMI ₹5,000, credit-card outstanding ₹1,00,000. No BT, no requested amount.",
+    "walkthrough": [
+      "Step 1: CATGEDU matches no mapping rule, so it falls back to category B.",
+      "Step 2: age OK, salary 50,000 ≥ 25,000, row B exists, experience 25 ≥ 12 / 6. Passes.",
+      "Step 4: income = ₹50,000 (no incentive given).",
+      "Step 5: 50,000 ≥ 40,000, so maxFoir = 75%. FOIR limit ₹37,500.",
+      "Step 6: mult3 for B = 30.",
+      "Step 7: loans ₹5,000 + card 4% × 1,00,000 = ₹4,000. Total ₹9,000. EMI room = ₹28,500.",
+      "Step 8: 84 months (retirement allows 360).",
+      "Step 9: cap ₹50,00,000.",
+      "Step 10/11: multiplier amount = (50,000 − 9,000) × 30 = ₹12,30,000. The first ROI is for ₹12,30,000 = 10.45% (10L-15L). FOIR amount at 10.45% / 84 months on ₹28,500 = ₹16,92,940. Smallest = ₹12,30,000, still in the 10L-15L slab, so the rate stays 10.45%."
+    ],
+    "result": "Max eligible ₹12,30,000 at 10.45% for 84 months, EMI ₹20,707 (limited by salary multiplier 30×). Output of running the code."
+  },
+  "example2": {
+    "profile": "Category C company (CATGC). Basic salary ₹28,000, age 30, CIBIL 760, no obligations.",
+    "walkthrough": [
+      "Step 1: CATGC → C.",
+      "Step 2: 28,000 ≥ 25,000. Passes.",
+      "Step 5/6: income 28,000 < 35,000, so slab1Foir 50% and mult1 18. EMI room ₹14,000.",
+      "Step 10/11: multiplier amount = 28,000 × 18 = ₹5,04,000, which is below ₹10L, so ROI 11.25%. FOIR amount = ₹8,11,398. Smallest = ₹5,04,000."
+    ],
+    "result": "Max eligible ₹5,04,000 at 11.25% for 84 months, EMI ₹8,696 (limited by multiplier 18×). Slab jumps for category B, no EMIs: ₹34,999 → ₹8,39,976 (55%, 24×); ₹35,000 → ₹9,10,000 (60%, 26×); ₹40,000 → ₹12,00,000 at 10.45% (75%, 30×). Category D (CATDU / CATGD) is rejected."
+  },
+  "codeOnlyRules": [
+    {
+      "rule": "Minimum months in current company",
+      "value": "6 months",
+      "where": "calculator.js constant MIN_EXPERIENCE_CURRENT_MONTHS",
+      "dashboardStatus": "not on dashboard (demographics.minExperienceCurrent = 6 is not read)"
+    },
+    {
+      "rule": "FOIR / multiplier income slab boundaries",
+      "value": "₹35,000 and ₹40,000",
+      "where": "calculator.js constants SLAB2_FROM, MAX_FROM",
+      "dashboardStatus": "shown as text on dashboard (column headers); changing the header changes nothing"
+    },
+    {
+      "rule": "ROI amount boundaries",
+      "value": "₹10,00,000 and ₹15,00,000",
+      "where": "calculator.js interestRate lines 41-42 (hard-coded)",
+      "dashboardStatus": "column names only"
+    },
+    {
+      "rule": "Category without FOIR row → not funded",
+      "value": "D rejected",
+      "where": "calculator.js checkEligibility line 25",
+      "dashboardStatus": "behaviour is code-only (follows from which rows exist)"
+    },
+    {
+      "rule": "Card BT outstanding multiple",
+      "value": "6 × basic salary",
+      "where": "demographics.maxCreditCardBTMultiplier",
+      "dashboardStatus": "not in axisBankPolicy.js; filled from DEFAULT_DEMOGRAPHIC_RULES in dashboardPolicyShape.js"
+    },
+    {
+      "rule": "Less than 12 months to retirement → reject",
+      "value": "12 months",
+      "where": "realLoanService.js:318",
+      "dashboardStatus": "not on dashboard"
+    }
+  ],
+  "toVerify": [
+    "Capital Capping rows show minSalary ₹1,75,000 for every category, but the code uses demographics.minSalary ₹25,000. Which is right? The 1,75,000 looks like a typo or a different rule.",
+    "CATGEDU (5,919), CATGMED (1,034) and CATGX (230) have no mapping and fall back to B. What do they mean for Axis Bank (education / medical / other)?",
+    "Category D (CATDU 8,976 + CATGD 5,292 companies) is always rejected because there is no D row. Is Axis Bank really not funding D?",
+    "Company labels GOVT / POL / DEF / STF / PMF give the Govt row even to private-sector employment types. Is that intended?",
+    "Full incentive (100%) is added to income and can move a customer into a higher FOIR/multiplier slab. Confirm the bank counts 100%.",
+    "A requested amount below ₹50,000 is still offered (min loan is checked only on the eligible amount).",
+    "Max age 60 with retirement 60 means age 60 is rejected; the oldest workable age is 59 with a 12-month tenure.",
+    "No CIBIL minimum and no 'existing Axis Bank loan' rule in code.",
+    "Cash salary is accepted (no rule)."
+  ]
+}

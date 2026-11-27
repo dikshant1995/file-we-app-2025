@@ -1,10 +1,34 @@
 import React, { useState } from 'react';
 import { auth, db } from '../../config/firebase.js';
-import { signInWithEmailAndPassword, sendPasswordResetEmail } from 'firebase/auth';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import {
+    signInWithEmailAndPassword,
+    sendPasswordResetEmail,
+    signOut,
+    setPersistence,
+    browserLocalPersistence,
+    browserSessionPersistence
+} from 'firebase/auth';
+import { doc, getDoc } from 'firebase/firestore';
 import { Lock, Mail, Eye, EyeOff, ArrowLeft, CheckCircle, AlertCircle, Loader2, Shield, X } from 'lucide-react';
 import laxmiLogo from '../../assets/laxmi-logo.png';
 import './AdminLogin.css';
+
+// Roles allowed into the admin portal. Must match ADMIN_ROLES in firestore.rules.
+export const ADMIN_ROLES = ['ceo', 'admin'];
+
+/**
+ * Returns the verified admin profile for a Firebase Auth user, or null.
+ * Access requires a users/{uid} Firestore doc whose `role` is in ADMIN_ROLES.
+ * There is NO fallback/default profile: no doc (or wrong role) = no access.
+ */
+export const fetchAdminProfile = async (firebaseUser) => {
+    if (!firebaseUser || firebaseUser.isAnonymous) return null;
+    const snap = await getDoc(doc(db, 'users', firebaseUser.uid));
+    if (!snap.exists()) return null;
+    const data = snap.data() || {};
+    if (!ADMIN_ROLES.includes(data.role)) return null;
+    return { ...data, uid: firebaseUser.uid, email: data.email || firebaseUser.email || '' };
+};
 
 const AdminLogin = ({ onLoginSuccess, onBack }) => {
     const [email, setEmail] = useState('');
@@ -26,65 +50,42 @@ const AdminLogin = ({ onLoginSuccess, onBack }) => {
         setError('');
         setSuccessMessage('');
 
-        const defaultAdminProfile = {
-            uid: 'FobMoYy4iVMdCrV2p5xhOvx6vyg2',
-            email: email || 'dikshantsingh@laxmicredit.com',
-            displayName: 'Global Administrator',
-            role: 'ceo',
-            department: 'HQ',
-            createdAt: '2026-02-27T16:07:03.824Z'
-        };
-
-        // 🛡️ MASTER KEY FALLBACK & CUSTOM ADMIN PASSWORD (Direct Admin Login)
-        const MASTER_KEYS = ['Dikshant@2195', 'KANA05081984', 'laxmi@2025'];
-        
-        let storedCustom = localStorage.getItem('laxmi_admin_custom_password');
+        let userCredential;
         try {
-            const configSnap = await getDoc(doc(db, 'users', 'admin_config'));
-            if (configSnap.exists() && configSnap.data()?.masterPassword) {
-                storedCustom = configSnap.data().masterPassword;
-                localStorage.setItem('laxmi_admin_custom_password', storedCustom);
-            }
-        } catch (fsErr) {
-            console.warn('Firestore master password check notice:', fsErr);
-        }
-
-        const validMasterKeys = storedCustom ? [...MASTER_KEYS, storedCustom] : MASTER_KEYS;
-
-        if (validMasterKeys.includes(password)) {
-            try {
-                await setDoc(doc(db, 'users', defaultAdminProfile.uid), defaultAdminProfile, { merge: true });
-            } catch (fsErr) {
-                console.warn('Firestore master profile sync (optional):', fsErr);
-            }
-            setTimeout(() => {
-                onLoginSuccess(defaultAdminProfile);
-            }, 600);
+            await setPersistence(auth, rememberMe ? browserLocalPersistence : browserSessionPersistence);
+            userCredential = await signInWithEmailAndPassword(auth, email.trim(), password);
+        } catch (err) {
+            console.error('Login Error:', err?.code || err);
+            const code = String(err?.code || '');
+            const messages = {
+                'auth/invalid-credential': 'Wrong email or password. If you used one of the old master passwords, they no longer work — use your own Firebase password or click "Forgot password?".',
+                'auth/wrong-password': 'Wrong password. Click "Forgot password?" to set a new one.',
+                'auth/user-not-found': 'No admin account exists for this email.',
+                'auth/invalid-email': 'Please enter a valid email address.',
+                'auth/user-disabled': 'This account has been disabled in Firebase.',
+                'auth/too-many-requests': 'Too many attempts. Wait a few minutes, or reset your password.',
+                'auth/operation-not-allowed': 'Email/password sign-in is turned off in the Firebase console.',
+                'auth/network-request-failed': 'Network error. Check your internet connection.'
+            };
+            setError(messages[code] || `Sign-in failed (${code || 'unknown error'}).`);
+            setLoading(false);
             return;
         }
 
         try {
-            const userCredential = await signInWithEmailAndPassword(auth, email, password);
-            const user = userCredential.user;
-
-            const userDoc = await getDoc(doc(db, 'users', user.uid));
-            if (userDoc.exists()) {
-                const userData = userDoc.data();
-                const updatedData = { ...defaultAdminProfile, ...userData, uid: user.uid };
-                await setDoc(doc(db, 'users', user.uid), updatedData, { merge: true });
-                setTimeout(() => {
-                    onLoginSuccess(updatedData);
-                }, 800);
-            } else {
-                const newProfile = { ...defaultAdminProfile, uid: user.uid, email: user.email || email };
-                await setDoc(doc(db, 'users', user.uid), newProfile, { merge: true });
-                setTimeout(() => {
-                    onLoginSuccess(newProfile);
-                }, 800);
+            const profile = await fetchAdminProfile(userCredential.user);
+            if (!profile) {
+                await signOut(auth);
+                setError('This account is not authorised to access the admin portal.');
+                setLoading(false);
+                return;
             }
+            setPassword('');
+            onLoginSuccess(profile);
         } catch (err) {
-            console.error('Login Error:', err);
-            setError('Invalid email or password. Please try again.');
+            console.error('Admin profile check failed:', err?.code || err);
+            try { await signOut(auth); } catch (e) { }
+            setError('Could not verify admin access. Please try again.');
             setLoading(false);
         }
     };

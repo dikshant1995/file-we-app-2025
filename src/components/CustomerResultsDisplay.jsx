@@ -1,25 +1,91 @@
-import React, { useState, useEffect } from 'react';
-import { motion } from 'framer-motion';
-import html2pdf from 'html2pdf.js';
+import React, { useState, useEffect, useRef } from 'react';
 import './CustomerResultsDisplay.css';
 import { saveSelectedBanks } from '../services/leadService.js';
+import { quoteOffer, maxAmountForTenure } from '../services/offerQuote.js';
+import { emiFor } from '../banks/shared/policyHelpers.js';
+import { bankLogoUrl, bankInitials } from '../config/bankLogos.js';
 
-const CustomerResultsDisplay = ({ results, metadata, aiResult, aiInsight, onNewCalculation }) => {
-  const [sortBy, setSortBy] = useState('loanAmount');
-  const [filterEligible, setFilterEligible] = useState('all');
+const clampNum = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const num = (v) => Number(v) || 0;
+const inr = (n) => `₹${Math.round(num(n)).toLocaleString('en-IN')}`;
+const lakh = (n) => `₹${(num(n) / 1e5).toFixed(2)} L`;
+const lakhWords = (n) => `₹${(num(n) / 1e5).toFixed(2)} lakh`;
+const lakhShort = (n) => `₹${(num(n) / 1e5).toFixed(2)}L`;
+const pct = (r) => `${num(r).toFixed(2)}%`;
+const yrs = (m) => `${m % 12 ? (m / 12).toFixed(1) : m / 12} ${m === 12 ? 'year' : 'years'}`;
+const ADVISOR_PHONE = '+91 70144 39276';
+/** Share of the card dues counted as the monthly card payment (same 5% the form and the engine use). */
+const CARD_PAYMENT_SHARE = 0.05;
+
+const ICONS = {
+  check: 'm5 12 5 5 9-10',
+  arrow: 'M5 12h14M13 6l6 6-6 6',
+  download: 'M12 4v11M7 11l5 5 5-5M5 20h14',
+  phone: 'M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2',
+  cross: 'M6 6l12 12M18 6 6 18'
+};
+const Ico = ({ name, size }) => (
+  <svg className="i" viewBox="0 0 24 24" aria-hidden="true" style={size ? { width: size, height: size } : undefined}>
+    <path d={ICONS[name]} />
+  </svg>
+);
+
+/** Bank logo tile (logo image, or the bank's initials when we have no logo file). */
+const BankMono = ({ bank }) => {
+  const url = bankLogoUrl(bank.bankId) || bankLogoUrl(bank.bankName);
+  return url
+    ? <span className="mono lg"><img src={url} alt="" /></span>
+    : <span className="mono">{bankInitials(bank.bankName)}</span>;
+};
+
+/** Tenures offered on a card: every full year from the bank's minimum, plus the bank's maximum. */
+const tenureOptions = (minMonths, maxMonths) => {
+  const out = [];
+  for (let t = 12; t < maxMonths; t += 12) if (t >= minMonths) out.push(t);
+  out.push(maxMonths);
+  return out;
+};
+const sliderStep = (lo, hi) => (lo % 12 === 0 && hi % 12 === 0 ? 12 : (lo % 6 === 0 && hi % 6 === 0 ? 6 : 1));
+
+const DISCLAIMER = [
+  <span key="a"><b>Pre-approved, indicative values.</b> Worked out from each bank&rsquo;s lending policy using the details you entered.</span>,
+  <span key="b">Final loan amount, interest rate, EMI and tenure are confirmed only after you apply and the bank processes your application.</span>
+];
+
+const CustomerResultsDisplay = ({ results, metadata, onNewCalculation }) => {
+  const [sortChoice, setSortChoice] = useState(null);
   const [selectedBanks, setSelectedBanks] = useState([]);
   const [submitting, setSubmitting] = useState(false);
   const [submitStatus, setSubmitStatus] = useState(null); // null | 'success' | 'error'
-  const [expandedBank, setExpandedBank] = useState(null);
   const [isDownloading, setIsDownloading] = useState(false);
+  // Customer's chosen amount / tenure per bank: { [bankName]: { amount, tenure, requested } }
+  const [offerChoices, setOfferChoices] = useState({});
+  const [openCards, setOpenCards] = useState([]); // phone: cards opened for details
+  const [odUse, setOdUse] = useState(null); // OD "if you use" slider
+  const [toastMsg, setToastMsg] = useState('');
+  const [toastOn, setToastOn] = useState(false);
+  const toastTimer = useRef(null);
+
+  useEffect(() => () => clearTimeout(toastTimer.current), []);
+
+  const toast = (msg) => {
+    setToastMsg(msg);
+    setToastOn(true);
+    clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToastOn(false), 3200);
+  };
 
   if (!results || results.length === 0) {
     return (
-      <div className="no-results-state">
-        <h2>No Results to Display</h2>
-        <p>Please re-run the calculation with valid data.</p>
-        <button onClick={onNewCalculation} className="btn-primary">Try Again</button>
-      </div>
+      <main id="results" className="screen on">
+        <div className="wrap">
+          <div className="rs-empty">
+            <h3>No results to show</h3>
+            <p>Please check your details and run the eligibility check again.</p>
+            <button type="button" className="btn btn-o" onClick={onNewCalculation}>Edit details / check again</button>
+          </div>
+        </div>
+      </main>
     );
   }
 
@@ -56,32 +122,142 @@ const CustomerResultsDisplay = ({ results, metadata, aiResult, aiInsight, onNewC
   const eligibleBanks = results.filter(r => r.eligible);
   const rejectedBanks = results.filter(r => !r.eligible);
 
-  const isTopUpMode = Boolean(metadata?.productMode === 'topup' || results?.some(r => r.isTopUp));
+  // Top-up product page: every card is a top-up. In a fresh-loan / BT request, same-bank top-up cards are
+  // extra cards that always stay after the other cards (the engine already orders them last).
+  const isTopUpMode = Boolean(metadata?.productMode === 'topup' || (results.length > 0 && results.every(r => r.isTopUp)));
+  const sameBankTopUps = isTopUpMode ? [] : results.filter(r => r.isTopUp);
+  const mainResults = isTopUpMode ? results : results.filter(r => !r.isTopUp);
+
   const isODMode = Boolean(metadata?.productMode === 'od' || results?.some(r => r.isOD));
   const isODBT = Boolean(
     isODMode && (
-      metadata?.wantsBT || 
-      metadata?.isBTMode || 
+      metadata?.wantsBT ||
+      metadata?.isBTMode ||
       (Array.isArray(metadata?.loansForBT) && metadata.loansForBT.length > 0) ||
       results?.some(r => r.isODBT)
     )
   );
 
-  // Sort eligible banks
-  const sortedEligibleBanks = [...eligibleBanks].sort((a, b) => {
-    if (sortBy === 'loanAmount') {
-      return (b.loanAmount || 0) - (a.loanAmount || 0);
-    } else if (sortBy === 'emi') {
-      return (a.monthlyEMI || 0) - (b.monthlyEMI || 0);
-    } else if (sortBy === 'roi') {
-      return (a.interestRate || 0) - (b.interestRate || 0);
-    } else {
-      return a.bankName.localeCompare(b.bankName);
-    }
-  });
+  // ── Balance transfer: what is being moved (the customer's own entries) ──
+  const btList = Array.isArray(metadata?.loansForBT) ? metadata.loansForBT : [];
+  const isCard = (l) => l?.type === 'Credit Card' || (l?.creditLimitUsed !== undefined && l?.monthlyEMI === undefined);
+  const btCards = btList.filter(isCard);
+  const btLoans = btList.filter(l => !isCard(l));
+  const btOut = num(results.find(r => num(r.btTotalOutstanding) > 0)?.btTotalOutstanding)
+    || btList.reduce((s, l) => s + num(l.outstandingAmount ?? l.creditLimitUsed), 0);
+  // Today's monthly outgo on what is being moved: loan EMIs + card payment (5% of the card dues).
+  const btLoanEmi = btLoans.reduce((s, l) => s + num(l.monthlyEMI ?? l.emi), 0);
+  const btCardPay = btCards.reduce((s, c) => s + num(c.creditLimitUsed ?? c.outstandingAmount) * CARD_PAYMENT_SHARE, 0);
+  const btOld = Math.round(btLoanEmi + btCardPay);
+  const btParts = [
+    btLoans.length ? `${btLoans.length} loan${btLoans.length > 1 ? 's' : ''}` : '',
+    btCards.length ? `${btCards.length} card${btCards.length > 1 ? 's' : ''}` : ''
+  ].filter(Boolean).join(' + ');
+  const btOldLabel = btLoans.length && btCards.length ? 'Loan EMI + card payment' : (btCards.length ? 'Card payment (5% of dues)' : 'Loan EMI');
 
-  // Get best offer
-  const bestOffer = sortedEligibleBanks.length > 0 ? sortedEligibleBanks[0] : null;
+  // Which product page this is: 'pl' | 'bt' | 'topup' | 'od'.
+  const hasBTData = !isTopUpMode && !isODMode && btOut > 0 && Boolean(
+    metadata?.uiMode === 'bt' || metadata?.isBTMode || metadata?.wantsBT || results.some(r => r.isBTMode)
+  );
+  const k = isTopUpMode ? 'topup' : (isODMode ? 'od' : (hasBTData ? 'bt' : 'pl'));
+
+  // ── Amount / tenure choice (personal loan and BT cards) ────────────────
+  // "Loan Amount Required" on the form is for our lead info only — never used here.
+  // Cards always open at the maximum eligible amount and maximum tenure.
+  const canAdjust = (bank) => Boolean(bank?.eligible && bank.adjust && !bank.isTopUp && !bank.isOD);
+  // A BT loan must at least clear the balance being transferred.
+  const amountBounds = (bank, tenure) => {
+    const bounds = quoteOffer(bank.adjust, 0, tenure);
+    const btMin = bank.isBTMode ? (Number(bank.btTotalOutstanding) || 0) : 0;
+    return { ...bounds, minAmount: Math.min(bounds.maxAmount, Math.max(bounds.minAmount, btMin)) };
+  };
+  const quoteFor = (bank) => {
+    const choice = offerChoices[bank.bankName];
+    const b = amountBounds(bank, choice?.tenure ?? bank.adjust.maxTenureMonths);
+    const amount = clampNum(choice?.amount ?? b.maxAmount, b.minAmount, b.maxAmount);
+    const q = quoteOffer(bank.adjust, amount, b.tenureMonths);
+    return {
+      ...q,
+      minAmount: Math.min(b.minAmount, q.amount),
+      adjustedNote: Boolean(choice && choice.requested != null && choice.requested !== q.amount)
+    };
+  };
+  // amount = null → the highest amount this bank allows at that tenure.
+  const setOfferChoice = (bank, amount, tenure) => {
+    const adj = bank.adjust;
+    const t = clampNum(Math.round(Number(tenure) || adj.maxTenureMonths), adj.minTenureMonths, adj.maxTenureMonths);
+    const b = amountBounds(bank, t); // a shorter tenure lowers the max amount: re-clamp
+    const a = clampNum(Math.round(Number(amount) || b.maxAmount), b.minAmount, b.maxAmount);
+    // quoteOffer may move the amount to the nearest one allowed at this tenure (ROI slab vs FOIR).
+    const allowed = quoteOffer(adj, a, t).amount;
+    const atMax = amount == null || allowed >= b.maxAmount;
+    setOfferChoices(prev => ({
+      ...prev,
+      [bank.bankName]: { amount: atMax ? undefined : allowed, tenure: t, requested: amount == null ? null : Math.round(Number(amount) || 0) }
+    }));
+  };
+  // Card / PDF values follow the customer's chosen amount and tenure.
+  const withQuote = (bank) => {
+    if (!canAdjust(bank)) return bank;
+    const q = quoteFor(bank);
+    return {
+      ...bank,
+      quote: q,
+      loanAmount: q.amount,
+      monthlyEMI: q.emi,
+      interestRate: q.rate,
+      appliedRoiSlab: q.slab,
+      loanTenureMonths: q.tenureMonths,
+      loanTenure: Math.round((q.tenureMonths / 12) * 10) / 10,
+      // Lenders whose multiplier changes with tenure (e.g. Bandhan): show the multiplier of the chosen tenure.
+      ...(q.multiplier ? { multiplier: q.multiplier, details: { ...(bank.details || {}), multiplier: `${q.multiplier}x` } } : {}),
+      freshAmountDisbursed: bank.isBTMode ? Math.max(0, q.amount - (Number(bank.btTotalOutstanding) || 0)) : bank.freshAmountDisbursed
+    };
+  };
+
+  // The bank's own offer amount (engine value) — what the cards are ranked on.
+  const offerAmt = (b) => (b.isTopUp
+    ? num(b.topUpAmount || b.loanAmount)
+    : (b.isOD ? num(b.odLimit || b.loanAmount) : num(b.maxEligibleLoan || b.loanAmount)));
+  const maxTenureOf = (b) => num(b.adjust?.maxTenureMonths || b.loanTenureMonths || b.maxTenureMonths);
+
+  // BT: the new single EMI if the customer takes just the amount being moved, at this bank's rate for that amount.
+  const btQuote = (bank, tenure) => {
+    const t = tenure || maxTenureOf(bank);
+    if (bank.adjust) {
+      const q = quoteOffer(bank.adjust, btOut, t);
+      return { amount: q.amount, emi: q.emi, rate: q.rate, t: q.tenureMonths };
+    }
+    return { amount: btOut, emi: emiFor(btOut, bank.interestRate, t), rate: bank.interestRate, t };
+  };
+
+  const SORTS = {
+    pl: [['amt', 'Highest amount'], ['roi', 'Lowest rate'], ['emi', 'Lowest EMI']],
+    bt: [['save', btOld > 0 ? 'Highest saving' : 'Lowest new EMI'], ['cash', 'Most extra cash'], ['roi', 'Lowest rate']],
+    topup: [],
+    od: [['roi', 'Lowest rate'], ['amt', 'Highest limit']]
+  }[k];
+  const sortBy = SORTS.some(s => s[0] === sortChoice) ? sortChoice : (SORTS[0] ? SORTS[0][0] : 'amt');
+  const SORT_FN = {
+    amt: (a, b) => offerAmt(b) - offerAmt(a),
+    roi: (a, b) => (k === 'bt' ? btQuote(a).rate - btQuote(b).rate : num(a.interestRate) - num(b.interestRate)) || offerAmt(b) - offerAmt(a),
+    emi: (a, b) => num(a.monthlyEMI) - num(b.monthlyEMI),
+    save: (a, b) => btQuote(a).emi - btQuote(b).emi,
+    cash: (a, b) => num(b.freshAmountDisbursed) - num(a.freshAmountDisbursed)
+  };
+
+  // Sort eligible banks (by the bank's own offer, so cards do not jump while the customer adjusts)
+  const eligibleMain = mainResults.filter(r => r.eligible);
+  const sortedEligibleBanks = [...eligibleMain].sort(SORT_FN[sortBy] || SORT_FN.amt).map(withQuote);
+  const mainRejectedBanks = mainResults.filter(r => !r.eligible);
+  const topUpEligible = sameBankTopUps.filter(r => r.eligible);
+  const topUpRejected = sameBankTopUps.filter(r => !r.eligible);
+
+  // Best offer (fixed per product, whatever sort tab is open): highest amount / lowest new EMI / lowest OD rate.
+  const bestRaw = eligibleMain.length
+    ? [...eligibleMain].sort({ pl: SORT_FN.amt, bt: SORT_FN.save, topup: SORT_FN.amt, od: SORT_FN.roi }[k])[0]
+    : null;
+  const bestOffer = bestRaw ? sortedEligibleBanks.find(b => b.bankName === bestRaw.bankName) : null;
 
   // Calculate statistics
   const stats = {
@@ -93,17 +269,6 @@ const CustomerResultsDisplay = ({ results, metadata, aiResult, aiInsight, onNewC
       : 0
   };
 
-  const formatCurrency = (amount) => {
-    if (!amount) return 'N/A';
-    const lakhs = (amount / 100000).toFixed(2);
-    return `₹${lakhs}L`;
-  };
-
-  const formatNumber = (num) => {
-    if (!num) return 'N/A';
-    return `₹${num.toLocaleString('en-IN')}`;
-  };
-
   const generateCustomerSummaryHtml = () => {
     const applicantName = metadata?.customerName || metadata?.name || 'Valued Customer';
     const mobileNumber = metadata?.mobileNumber || 'N/A';
@@ -112,12 +277,9 @@ const CustomerResultsDisplay = ({ results, metadata, aiResult, aiInsight, onNewC
       ? (metadata.maritalStatus.charAt(0).toUpperCase() + metadata.maritalStatus.slice(1)) 
       : 'N/A';
     
-    // Location & Living Status
+    // Location
     const locationParts = [metadata?.city, metadata?.state].filter(Boolean);
     const locationText = locationParts.length > 0 ? locationParts.join(', ') : 'India';
-    const livingText = metadata?.livingStatus 
-      ? (metadata.livingStatus.charAt(0).toUpperCase() + metadata.livingStatus.slice(1)) 
-      : 'Owned/Rented';
 
     // Employment
     const companyName = metadata?.companyName || results?.find(r => r.companyName)?.companyName || 'LaxmiCredit';
@@ -425,7 +587,7 @@ const CustomerResultsDisplay = ({ results, metadata, aiResult, aiInsight, onNewC
                   </td>
                   <td style="width: 25%; vertical-align: top; padding: 2px 0 4px 0;">
                     <div style="font-size: 9px; color: #64748b; text-transform: uppercase; font-weight: 600;">Location & Residence</div>
-                    <div style="font-size: 12px; font-weight: 750; color: rgb(66, 66, 66); margin-top: 1px;">${locationText} (${livingText})</div>
+                    <div style="font-size: 12px; font-weight: 750; color: rgb(66, 66, 66); margin-top: 1px;">${locationText}</div>
                   </td>
                 </tr>
                 <tr>
@@ -981,7 +1143,7 @@ const CustomerResultsDisplay = ({ results, metadata, aiResult, aiInsight, onNewC
 
           <!-- Page 2 Footer -->
           <div style="border-top: 1px solid #E2E8F0; padding-top: 8px; display: flex; justify-content: space-between; font-size: 10px; color: #94a3b8;">
-            <span>LaxmiCredit Multi-Bank Rule Engine • Zero Bureau Impact Guaranteed</span>
+            <span>LaxmiCredit Multi-Bank Rule Engine • Zero CIBIL impact while you compare</span>
             <span>Page 2 of 2</span>
           </div>
         </div>
@@ -993,6 +1155,7 @@ const CustomerResultsDisplay = ({ results, metadata, aiResult, aiInsight, onNewC
     if (isDownloading) return;
     try {
       setIsDownloading(true);
+      toast('Preparing your eligibility report (PDF)…');
 
       const rawFullName = metadata?.customerName || metadata?.name || metadata?.applicantName || 'Customer';
       // Extract FIRST NAME ONLY
@@ -1017,7 +1180,9 @@ const CustomerResultsDisplay = ({ results, metadata, aiResult, aiInsight, onNewC
         pagebreak: { mode: ['avoid-all', 'css', 'legacy'] }
       };
 
+      const { default: html2pdf } = await import('html2pdf.js');
       await html2pdf().set(opt).from(reportHtml).save();
+      toast('Your eligibility report (PDF) has been downloaded.');
     } catch (err) {
       console.error('PDF download error, fallback to print:', err);
       window.print();
@@ -1026,925 +1191,522 @@ const CustomerResultsDisplay = ({ results, metadata, aiResult, aiInsight, onNewC
     }
   };
 
-  return (
-    <div className="customer-results-display">
-      {/* Results Header */}
-      <div className="results-header">
-        <div style={{ textAlign: 'center', marginBottom: '20px' }}>
-          <h2 style={{
-            fontFamily: 'Outfit, "Plus Jakarta Sans", Inter, sans-serif',
-            fontStyle: 'normal',
-            fontWeight: 750,
-            color: 'rgb(66, 66, 66)',
-            fontSize: '43px',
-            lineHeight: '54px',
-            margin: '0 0 6px 0'
-          }}>
-            {isTopUpMode ? (
-              <>Existing Loan <span style={{ color: '#0284C7' }}>Top-Up Analysis</span></>
-            ) : isODMode ? (
-              <>Institutional <span style={{ color: '#059669' }}>Overdraft (OD) Limits</span></>
-            ) : (
-              <>Institutional <span style={{ color: '#F58220' }}>Eligibility Analysis</span></>
-            )}
-          </h2>
-          <div style={{
-            width: '42px',
-            height: '3.5px',
-            backgroundColor: isTopUpMode ? '#0284C7' : (isODMode ? '#059669' : '#F58220'),
-            borderRadius: '2px',
-            margin: '0 auto 12px'
-          }} />
+  // ── What the page says (real figures only) ────────────────────────────
+  const rawName = String(metadata?.customerName || metadata?.name || '').trim();
+  const firstName = rawName ? rawName.split(/\s+/)[0] : '';
+  const say = (text) => (firstName ? `${firstName}, ${text}` : text.charAt(0).toUpperCase() + text.slice(1));
+  const nMain = mainResults.length;
+  const nOk = eligibleMain.length;
+  const banksWord = (n) => `${n} bank${n === 1 ? '' : 's'}`;
 
-          {/* Executive Applicant & Company Profile Bar */}
-          <div className="report-applicant-strip" style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            flexWrap: 'wrap',
-            gap: '10px',
-            margin: '16px auto 14px',
-            maxWidth: '850px'
-          }}>
-            <span className="category-pill" style={{
-              background: '#F8FAFC',
-              color: 'rgb(66, 66, 66)',
-              padding: '7px 18px',
-              borderRadius: '20px',
-              fontSize: '0.92rem',
-              fontWeight: 700,
-              border: '1px solid #E2E8F0',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px'
-            }}>
-              Category: <strong>{results.find(r => r.category)?.category || metadata?.category || 'Category B'}</strong>
-            </span>
-            {(metadata?.creditScore !== undefined || metadata?.cibilScore !== undefined) && (
-              <span style={{
-                background: (metadata?.creditScore === -1 || metadata?.creditScore === '-1' || metadata?.cibilScore === -1 || metadata?.cibilScore === '-1' || metadata?.isNewToCredit) ? '#F5F3FF' : '#F0FDF4',
-                color: (metadata?.creditScore === -1 || metadata?.creditScore === '-1' || metadata?.cibilScore === -1 || metadata?.cibilScore === '-1' || metadata?.isNewToCredit) ? '#6D28D9' : '#15803D',
-                padding: '7px 18px',
-                borderRadius: '20px',
-                fontSize: '0.92rem',
-                fontWeight: 700,
-                border: (metadata?.creditScore === -1 || metadata?.creditScore === '-1' || metadata?.cibilScore === -1 || metadata?.cibilScore === '-1' || metadata?.isNewToCredit) ? '1px solid #DDD6FE' : '1px solid #BBF7D0',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px'
-              }}>
-                {(metadata?.creditScore === -1 || metadata?.creditScore === '-1' || metadata?.cibilScore === -1 || metadata?.cibilScore === '-1' || metadata?.isNewToCredit) ? '🌟 New to Credit (CIBIL: -1)' : `📊 Bureau CIBIL: ${metadata.cibilScore || metadata.creditScore}`}
-              </span>
-            )}
-            <span style={{
-              background: '#EEF3FA',
-              color: '#1E40AF',
-              padding: '7px 18px',
-              borderRadius: '20px',
-              fontSize: '0.92rem',
-              fontWeight: 700,
-              border: '1px solid #BFDBFE',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px'
-            }}>
-              🛡️ Zero CIBIL Impact
-            </span>
+  const salary = num(metadata?.basicSalary) || num(metadata?.monthlyIncome);
+  const cibilRaw = metadata?.cibilScore ?? metadata?.creditScore;
+  const isNtc = Boolean(metadata?.isNewToCredit || cibilRaw === -1 || cibilRaw === '-1');
+  const companyName = String(metadata?.companyName || '').trim();
+  const chips = [
+    salary > 0 ? `Salary ${inr(salary)}` : '',
+    isNtc ? 'New to credit' : (cibilRaw ? `CIBIL ${cibilRaw}` : ''),
+    companyName,
+    String(metadata?.city || '').trim(),
+    'Zero CIBIL impact'
+  ].filter(Boolean);
+
+  // Per-card values for the tenure picked on that card.
+  const tierText = (bank) => (bank.category === 'Unlisted' ? 'Unlisted company' : (bank.category ? `Category ${bank.category}` : ''));
+  const cardVals = (bank) => {
+    const rate = num(bank.interestRate);
+    if (bank.isTopUp) {
+      const emi = num(bank.monthlyEMI);
+      return {
+        t: num(bank.loanTenureMonths), fixed: true, rate,
+        main: ['Top-up amount', lakh(offerAmt(bank))],
+        m1: ['Top-up EMI', inr(emi)],
+        hi: (isTopUpMode || !num(bank.totalCapacity))
+          ? ['c', 'Your cashback*', inr(emi / 2)]
+          : ['c', `Can lend ${lakh(bank.totalCapacity)} − running ${lakh(bank.runningLoanOutstanding)}`, 'Top-up'],
+        cb: emi / 2
+      };
+    }
+    if (bank.isOD || isODMode) {
+      const perLakh = num(bank.monthlyInterestPerLakh) || Math.round((100000 * rate) / 1200);
+      if (bank.isODBT || isODBT) {
+        return {
+          t: 0, fixed: true, od: true, rate,
+          main: ['OD limit', lakh(bank.totalSanctionedLimit || offerAmt(bank))],
+          m1: ['Interest on used / mo', inr(bank.monthlyInterestOnUsed)],
+          hi: ['g', 'Free limit after clearing loans', lakh(bank.availableODLimit)],
+          cb: 0
+        };
+      }
+      return {
+        t: 0, fixed: true, od: true, rate,
+        main: ['OD limit', lakh(offerAmt(bank))],
+        m1: ['Per ₹1L used / mo', inr(perLakh)],
+        hi: ['', 'Unused limit', '₹0 interest'],
+        cb: 0
+      };
+    }
+    if (k === 'bt') {
+      const t = bank.quote ? bank.quote.tenureMonths : maxTenureOf(bank);
+      const v = btQuote(bank, t);
+      const maxAmt = bank.quote ? bank.quote.maxAmount : offerAmt(bank);
+      const saving = btOld - v.emi;
+      const opts = bank.adjust
+        ? tenureOptions(bank.adjust.minTenureMonths, bank.adjust.maxTenureMonths).filter(x => maxAmountForTenure(bank.adjust, x) >= btOut)
+        : [];
+      return {
+        t: v.t, fixed: opts.length < 2, opts, rate: num(v.rate),
+        main: ['Total loan up to', lakh(maxAmt)],
+        m1: [`New EMI on ${lakhShort(v.amount)}`, inr(v.emi)], m1Short: 'New EMI',
+        hi: (btOld > 0 && saving > 0) ? ['g', 'Monthly saving', inr(saving)] : ['c', 'Extra cash in hand', lakh(Math.max(0, maxAmt - btOut))],
+        cb: v.emi / 2, saving
+      };
+    }
+    if (bank.quote) {
+      const q = bank.quote;
+      const opts = tenureOptions(q.minTenure, q.maxTenure).filter(x => maxAmountForTenure(bank.adjust, x) > 0);
+      return {
+        t: q.tenureMonths, fixed: opts.length < 2, opts, rate: num(q.rate),
+        main: [q.amount < q.maxAmount ? 'Your amount' : 'Approved up to', lakh(q.amount)],
+        m1: ['EMI', inr(q.emi)],
+        hi: ['c', 'Your cashback*', inr(q.emi / 2)],
+        cb: q.emi / 2
+      };
+    }
+    const emi = num(bank.monthlyEMI);
+    return {
+      t: num(bank.loanTenureMonths), fixed: true, rate,
+      main: ['Approved up to', lakh(offerAmt(bank))],
+      m1: ['EMI', inr(emi)],
+      hi: ['c', 'Your cashback*', inr(emi / 2)],
+      cb: emi / 2
+    };
+  };
+
+  const minBy = (list, fn) => list.reduce((best, x) => (best == null || fn(x) < fn(best) ? x : best), null);
+  const maxBy = (list, fn) => list.reduce((best, x) => (best == null || fn(x) > fn(best) ? x : best), null);
+  const topAmt = maxBy(eligibleMain, offerAmt);
+  const lowRate = minBy(eligibleMain, b => (k === 'bt' ? num(btQuote(b).rate) : num(b.interestRate)));
+  const bestBt = k === 'bt' && bestRaw ? btQuote(bestRaw) : null;
+  const btSaving = bestBt ? btOld - bestBt.emi : 0;
+  const btSavingKnown = btOld > 0 && btSaving > 0;
+
+  let pill;
+  let title;
+  let listTitle;
+  let bestPill;
+  let tiles = [];
+  if (k === 'pl') {
+    pill = nOk ? `✓ ${nOk} of ${nMain} banks eligible` : `${banksWord(nMain)} checked`;
+    title = topAmt
+      ? <>{say('you’re eligible for up to ')}<span>{lakhWords(offerAmt(topAmt))}</span>.</>
+      : <>{say('no bank could pre-approve a loan for these details today.')}</>;
+    listTitle = 'All your offers';
+    bestPill = '★ Best offer for you';
+    tiles = [
+      ['Banks eligible', `${nOk} / ${nMain}`, nOk === nMain && !sameBankTopUps.length ? 'all partner banks' : 'partner banks checked'],
+      topAmt && ['Highest amount', lakh(offerAmt(topAmt)), topAmt.bankName],
+      lowRate && ['Lowest rate', pct(lowRate.interestRate), lowRate.bankName],
+      nOk > 0 && ['Average offer', lakh(eligibleMain.reduce((s, b) => s + offerAmt(b), 0) / nOk), `across ${banksWord(nOk)}`]
+    ];
+  } else if (k === 'bt') {
+    const topCash = maxBy(eligibleMain, b => num(b.freshAmountDisbursed));
+    pill = nOk ? `✓ ${nOk} of ${nMain} banks can take over your ${btParts || 'loans'}` : `${banksWord(nMain)} checked`;
+    title = !bestRaw
+      ? <>{say(`no bank could take over your ${lakhShort(btOut)} for these details today.`)}</>
+      : btSavingKnown
+        ? <>{say(`move ${lakhShort(btOut)} to ${pct(bestBt.rate)} and save `)}<span>{inr(btSaving)} a month</span>.</>
+        : <>{say(`move ${lakhShort(btOut)} into one EMI of `)}<span>{inr(bestBt.emi)} a month</span>.</>;
+    listTitle = 'Banks that take over your loans';
+    bestPill = btSavingKnown ? '★ Biggest saving for you' : '★ Lowest new EMI for you';
+    tiles = [
+      ['Loans to move', lakh(btOut), btParts || 'selected for transfer'],
+      btOld > 0 ? ['Old monthly outgo', inr(btOld), btOldLabel] : ['Banks eligible', `${nOk} / ${nMain}`, 'partner banks checked'],
+      bestBt && ['Best new EMI', inr(bestBt.emi), `${bestRaw.bankName} · ${pct(bestBt.rate)}`],
+      topCash && ['Most extra cash', lakh(topCash.freshAmountDisbursed), topCash.bankName]
+    ];
+  } else if (k === 'topup') {
+    const names = [...new Set(results.map(r => r.bankName))].join(', ');
+    pill = `✓ Checked with ${names} (your running loan)`;
+    title = bestRaw
+      ? <>{say('you can top up ')}<span>{lakhWords(offerAmt(bestRaw))}</span>{` on your ${bestRaw.bankName} loan.`}</>
+      : <>{say(`a top-up on your ${names} loan is not possible right now.`)}</>;
+    listTitle = results.length > 1 ? 'Your top-ups' : 'Your top-up';
+    bestPill = '★ Your top-up';
+    tiles = bestRaw ? [
+      num(bestRaw.totalCapacity) > 0 && ['Capacity today', lakh(bestRaw.totalCapacity), bestRaw.bankName],
+      num(bestRaw.runningLoanOutstanding) > 0 && ['Running outstanding', lakh(bestRaw.runningLoanOutstanding), 'adjusted'],
+      ['Top-up', lakh(offerAmt(bestRaw)), `${pct(bestRaw.interestRate)} · ${bestRaw.loanTenureMonths} months`],
+      ['Top-up EMI', inr(bestRaw.monthlyEMI), 'per month']
+    ] : [['Banks eligible', `0 / ${nMain}`, 'bank of your running loan']];
+  } else {
+    pill = nOk ? `✓ ${nOk} of ${nMain} OD partners eligible` : `${nMain} OD partner${nMain === 1 ? '' : 's'} checked`;
+    title = topAmt
+      ? <>{say('your OD limit can go up to ')}<span>{lakhWords(offerAmt(topAmt))}</span>.</>
+      : <>{say('no OD partner could pre-approve a limit for these details today.')}</>;
+    listTitle = 'Your OD limits';
+    bestPill = '★ Lowest-rate OD for you';
+    tiles = [
+      ['Partners eligible', `${nOk} / ${nMain}`, nOk === nMain ? 'all OD partners' : 'OD partners checked'],
+      topAmt && ['Highest limit', lakh(offerAmt(topAmt)), topAmt.bankName],
+      lowRate && ['Lowest rate', pct(lowRate.interestRate), lowRate.bankName],
+      ['Unused limit cost', '₹0', 'interest only on use']
+    ];
+  }
+  tiles = tiles.filter(Boolean);
+
+  // ── Cards ─────────────────────────────────────────────────────────────
+  const cardKey = (bank) => `${bank.bankName}|${bank.isTopUp ? 'tu' : 'm'}`;
+  const cards = [...sortedEligibleBanks, ...mainRejectedBanks, ...topUpEligible, ...topUpRejected];
+  const isPhone = () => typeof window !== 'undefined' && window.matchMedia('(max-width:680px)').matches;
+  const isOpen = (bank) => openCards.includes(cardKey(bank));
+  const onCardClick = (e, bank) => {
+    if (e.target.closest('.tsel')) return;
+    // phone: a tile opens for details; the tick or the button selects. desktop: the whole card selects.
+    if (isPhone() && !e.target.closest('.chk,.selbtn')) {
+      const key = cardKey(bank);
+      setOpenCards(prev => (prev.includes(key) ? prev.filter(x => x !== key) : [...prev, key]));
+      return;
+    }
+    handleBankSelect(bank.bankName, true);
+  };
+  const chooseBest = () => {
+    if (!bestOffer) return;
+    if (!selectedBanks.includes(bestOffer.bankName)) setSelectedBanks([...selectedBanks, bestOffer.bankName]);
+  };
+  const shortBank = (name) => String(name || '').split(' ')[0];
+  const notAllowed = (bank) => Boolean(bank.btNotAllowed || bank.reason?.toLowerCase().includes('not allow') || bank.reason?.toLowerCase().includes('fresh funding'));
+
+  const selectedCards = cards.filter(b => b.eligible && selectedBanks.includes(b.bankName));
+  const maxCashback = selectedCards.length ? Math.max(...selectedCards.map(b => cardVals(b).cb)) : 0;
+  const nSel = selectedBanks.length;
+
+  // ── Best offer card ───────────────────────────────────────────────────
+  const bestV = bestOffer ? cardVals(bestOffer) : null;
+  const renderBestRight = () => {
+    const b = bestOffer;
+    const chooseBtn = (
+      <button type="button" className="btn btn-o btn-sm" onClick={chooseBest}>
+        {selectedBanks.includes(b.bankName) ? '✓ Selected' : `Choose ${shortBank(b.bankName)}`}
+      </button>
+    );
+    const cashback = (emi, lead) => (
+      <div className="cbtag">{lead} <b>{inr(emi / 2)}</b> back from Laxmi Credit — 50% of your first EMI. *T&amp;C apply</div>
+    );
+
+    if (k === 'pl' && b.quote) {
+      const q = b.quote;
+      const atMax = offerChoices[b.bankName]?.amount === undefined;
+      const step = sliderStep(q.minTenure, q.maxTenure);
+      return (
+        <>
+          <div className="rg">
+            <div className="top"><span>Loan amount</span><b>{lakh(q.amount)}</b></div>
+            <input type="range" aria-label="Loan amount" min={q.minAmount} max={q.maxAmount} step={1} value={q.amount}
+              disabled={q.minAmount >= q.maxAmount}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setOfferChoice(b, v >= q.maxAmount - 500 ? null : Math.round(v / 1000) * 1000, q.tenureMonths);
+              }} />
           </div>
+          <div className="rg">
+            <div className="top"><span>Tenure</span><b>{q.tenureMonths} months</b></div>
+            <input type="range" aria-label="Tenure" min={q.minTenure} max={q.maxTenure} step={step} value={q.tenureMonths}
+              disabled={q.minTenure >= q.maxTenure}
+              onChange={(e) => setOfferChoice(b, atMax ? null : q.amount, Number(e.target.value))} />
+          </div>
+          {q.adjustedNote && <div className="rs-hint">Adjusted to the nearest amount this bank allows at this tenure.</div>}
+          <div className="emibox"><div><small>Monthly EMI</small><b>{inr(q.emi)}</b></div>{chooseBtn}</div>
+          {cashback(q.emi, 'You get')}
+        </>
+      );
+    }
 
-          {!isTopUpMode && !isODMode && (
-            <p style={{
-              fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
-              fontSize: '1.02rem',
-              color: 'rgb(66, 66, 66)',
-              lineHeight: '1.6',
-              maxWidth: '750px',
-              margin: '12px auto 0',
-              fontWeight: 500,
-              textWrap: 'balance'
-            }}>
-              Verified assessment results across {results.length} banking institutions with zero impact on CIBIL score.
-            </p>
+    if (k === 'bt') {
+      const v = btQuote(b, bestV.t);
+      const saving = btOld - v.emi;
+      return (
+        <>
+          {btOld > 0 && saving > 0 ? (
+            <div className="vsplit">
+              <div className="vbox"><small>TODAY</small><b>{inr(btOld)}</b><span>{btOldLabel}</span></div>
+              <div className="varrow"><Ico name="arrow" /></div>
+              <div className="vbox after"><small>AFTER BT</small><b>{inr(v.emi)}</b><span>One EMI · {pct(v.rate)}</span></div>
+            </div>
+          ) : (
+            <>
+              <div className="vrow"><span>Total loan available</span><b>{inr(b.quote ? b.quote.maxAmount : offerAmt(b))}</b></div>
+              <div className="vrow"><span>Loans{btCards.length ? ' and cards' : ''} cleared</span><b>− {inr(btOut)}</b></div>
+              <div className="vrow"><span>Extra cash in hand, up to</span><b className="save">{inr(Math.max(0, (b.quote ? b.quote.maxAmount : offerAmt(b)) - btOut))}</b></div>
+            </>
           )}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', marginTop: '20px' }}>
-            <button 
-              className="btn-download-pdf" 
-              onClick={handleDownloadReport}
-              disabled={isDownloading}
-              style={{
-                fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol"',
-                fontStyle: 'normal',
-                fontWeight: 750,
-                color: 'rgb(255, 255, 255)',
-                fontSize: '18px',
-                lineHeight: 'normal',
-                background: isDownloading ? '#9ca3af' : 'rgb(245, 130, 32)',
-                border: 'none',
-                borderRadius: '50px',
-                padding: '14px 36px',
-                cursor: isDownloading ? 'wait' : 'pointer',
-                boxShadow: '0 4px 16px rgba(245, 130, 32, 0.35)',
-                transition: 'all 0.25s ease',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '10px',
-                opacity: isDownloading ? 0.8 : 1
-              }}
-            >
-              {isDownloading ? 'Generating Fast PDF Report... ⏳' : 'Download your eligibility report'}
+          <div className="emibox" style={{ marginTop: 14 }}>
+            <div>
+              <small>{btOld > 0 && saving > 0 ? 'You save every month' : `New EMI on ${lakhShort(v.amount)}`}</small>
+              <b>{inr(btOld > 0 && saving > 0 ? saving : v.emi)}</b>
+            </div>
+            {chooseBtn}
+          </div>
+          {cashback(v.emi, 'Plus')}
+        </>
+      );
+    }
+
+    if (b.isTopUp) {
+      return (
+        <>
+          {num(b.totalCapacity) > 0 && <div className="vrow"><span>{b.bankName} capacity today</span><b>{inr(b.totalCapacity)}</b></div>}
+          {num(b.runningLoanOutstanding) > 0 && <div className="vrow"><span>Running outstanding</span><b>− {inr(b.runningLoanOutstanding)}</b></div>}
+          <div className="vrow"><span>Top-up amount</span><b className="save">{inr(offerAmt(b))}</b></div>
+          <div className="emibox" style={{ marginTop: 10 }}><div><small>Top-up EMI</small><b>{inr(b.monthlyEMI)}</b></div>{chooseBtn}</div>
+          {cashback(num(b.monthlyEMI), 'You get')}
+        </>
+      );
+    }
+
+    if (k === 'od') {
+      const limit = offerAmt(b);
+      const rate = num(b.interestRate);
+      if (b.isODBT || isODBT) {
+        return (
+          <>
+            <div className="vrow"><span>Total OD limit</span><b>{inr(b.totalSanctionedLimit || limit)}</b></div>
+            <div className="vrow"><span>Old loans cleared from the limit</span><b>− {inr(b.debtClearedPOS || b.utilizedODLimit)}</b></div>
+            <div className="vrow"><span>Free limit, ₹0 until used</span><b className="save">{inr(b.availableODLimit)}</b></div>
+            {num(b.oldLoanEMI) > 0 && <div className="vrow"><span>Your loan EMI today</span><b>{inr(b.oldLoanEMI)}</b></div>}
+            <div className="emibox" style={{ marginTop: 10 }}><div><small>Interest on used limit / month</small><b>{inr(b.monthlyInterestOnUsed)}</b></div>{chooseBtn}</div>
+          </>
+        );
+      }
+      const step = limit >= 100000 ? 10000 : 1000;
+      const lo = Math.min(step, limit);
+      const use = clampNum(odUse ?? Math.min(200000, limit), lo, limit);
+      return (
+        <>
+          <div className="rg">
+            <div className="top"><span>If you use</span><b>{inr(use)}</b></div>
+            <input type="range" aria-label="Amount used" min={lo} max={limit} step={1} value={use}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setOdUse(v >= limit - step / 2 ? limit : Math.max(lo, Math.round(v / step) * step));
+              }} />
+          </div>
+          <div className="vrow"><span>Interest per day</span><b>{inr((use * rate) / 36500)}</b></div>
+          <div className="vrow"><span>Unused limit</span><b>{inr(limit - use)} · ₹0</b></div>
+          <div className="emibox" style={{ marginTop: 10 }}><div><small>Interest this month</small><b>{inr((use * rate) / 1200)}</b></div>{chooseBtn}</div>
+        </>
+      );
+    }
+
+    return (
+      <>
+        <div className="vrow"><span>{bestV.main[0]}</span><b className="save">{bestV.main[1]}</b></div>
+        <div className="vrow"><span>Interest</span><b>{pct(bestV.rate)} p.a.</b></div>
+        <div className="emibox" style={{ marginTop: 10 }}><div><small>{bestV.m1[0]}</small><b>{bestV.m1[1]}</b></div>{chooseBtn}</div>
+        {bestV.cb > 0 && cashback(bestV.cb * 2, 'You get')}
+      </>
+    );
+  };
+
+  const bestAmount = !bestOffer ? 0
+    : (k === 'bt' ? (bestOffer.quote ? bestOffer.quote.maxAmount : offerAmt(bestOffer))
+      : (bestOffer.quote ? bestOffer.quote.amount : offerAmt(bestOffer)));
+  const bestSub = {
+    pl: bestOffer?.quote && bestOffer.quote.amount < bestOffer.quote.maxAmount ? `Your chosen amount (approved up to ${lakh(bestOffer.quote.maxAmount)})` : 'Maximum approved amount',
+    bt: bestOffer ? `Total loan available (clears ${lakhShort(btOut)}, rest is extra cash)` : '',
+    topup: 'Top-up on your running loan',
+    od: 'Approved OD limit'
+  }[k];
+  const bestTier = !bestOffer ? '' : {
+    pl: bestOffer.category === 'Unlisted' ? 'Unlisted company' : (bestOffer.category ? `Your company category here: ${bestOffer.category}` : ''),
+    bt: [`Takes over your ${btParts || 'loans'}`, bestOffer.category === 'Unlisted' ? 'Unlisted company' : ''].filter(Boolean).join(' · '),
+    topup: ['Bank of your running loan', bestOffer.category === 'Unlisted' ? 'Unlisted company' : ''].filter(Boolean).join(' · '),
+    od: ['OD partner bank', bestOffer.category === 'Unlisted' ? 'Unlisted company' : ''].filter(Boolean).join(' · ')
+  }[k];
+  const bestKvs = !bestOffer ? [] : (k === 'od'
+    ? [['Interest', `${pct(bestOffer.interestRate)} p.a.`],
+      ['Per ₹1L used / day', inr(num(bestOffer.dailyInterestPerLakh) || (100000 * num(bestOffer.interestRate)) / 36500)],
+      ['Repayment', 'No fixed EMI']]
+    : [['Interest', `${pct(bestV.rate)} p.a.`], ['Tenure', yrs(bestV.t)], ['Fees', 'As per bank']]);
+
+  let rank = 0;
+
+  return (
+    <main id="results" className="screen on">
+      <div className="dstrip" role="note" aria-label="Disclaimer">
+        <div className="dtrack">
+          {[0, 1, 2, 3].map(i => <React.Fragment key={i}>{DISCLAIMER}</React.Fragment>)}
+        </div>
+      </div>
+
+      <div className="rhead">
+        <div className="wrap">
+          <span className="okpill">{pill}</span>
+          <h1>{title}</h1>
+          <div className="chips">{chips.map((c, i) => <span key={i}>{c}</span>)}</div>
+          <div className="dlrow">
+            <button className="btn btn-w btn-sm" type="button" onClick={handleDownloadReport} disabled={isDownloading}>
+              <Ico name="download" size={16} />
+              {isDownloading ? 'Preparing your report…' : 'Download eligibility report (PDF)'}
             </button>
+            <button className="btn btn-sm rs-edit" type="button" onClick={onNewCalculation}>Edit details / check again</button>
+            <span>Every bank, amount, EMI, rate and tenure — plus the details you filled — in one report.</span>
           </div>
         </div>
       </div>
 
-      {/* 🧠 NEURAL PREDICTION BANNER */}
-      {aiResult && (
-        <div className="neural-prediction-banner">
-          <div className="neural-icon">🧠</div>
-          <div className="neural-content">
-            <h3>Neural AI Prediction</h3>
-            <p className="neural-desc">Our brain has analyzed 3 Crore historical patterns for your profile.</p>
-            <div className="neural-stats">
-              <div className="neural-stat">
-                <span className="stat-label">AI Estimated Sanction:</span>
-                <span className="stat-value">₹{aiResult.predictedAmount.toLocaleString()}</span>
+      <div className="wrap">
+        {bestOffer ? (
+          <div className="best">
+            <div className="l">
+              <span className="bpill">{bestPill}</span>
+              <div className="bank">
+                <BankMono bank={bestOffer} />
+                <div><b>{bestOffer.bankName}</b><span>{bestTier}</span></div>
               </div>
-              <div className="neural-stat">
-                <span className="stat-label">Neural Confidence:</span>
-                <div className="confidence-container">
-                  <div className="confidence-bar" style={{ width: `${aiResult.confidence}%` }}></div>
-                  <span className="confidence-text">{aiResult.confidence}%</span>
-                </div>
+              <div className="bamt">{inr(bestAmount)}</div>
+              <div className="bsub">{bestSub}</div>
+              <div className="kvs">
+                {bestKvs.map(x => <div className="kvb" key={x[0]}><small>{x[0]}</small><b>{x[1]}</b></div>)}
               </div>
             </div>
-            <p className="neural-insight">
-              {aiResult.predictedAmount > (stats?.avgLoanAmount || 0) 
-                ? "✨ Insight: Our AI detects hidden eligibility beyond standard rules."
-                : "🔍 Insight: Your profile matches standard high-approval patterns."}
+            <div className="r">{renderBestRight()}</div>
+          </div>
+        ) : (
+          <div className="best rs-none">
+            <div className="l">
+              <span className="bpill">No offer this time</span>
+              <div className="rs-none-t">No bank could pre-approve these details today.</div>
+              <div className="bsub">Each bank&rsquo;s reason is shown below. If any detail was entered wrongly, correct it and check again — it does not affect your CIBIL score.</div>
+              <button type="button" className="btn btn-o btn-sm" onClick={onNewCalculation}>Edit details / check again</button>
+            </div>
+          </div>
+        )}
+
+        <div className="tiles">
+          {tiles.map(t => <div className="tile" key={t[0]}><small>{t[0]}</small><b>{t[1]}</b><span>{t[2]}</span></div>)}
+        </div>
+
+        <div className="tb">
+          <h3>{listTitle}</h3>
+          {SORTS.length > 1 && sortedEligibleBanks.length > 1 && (
+            <div className="tabs">
+              {SORTS.map(s => (
+                <button key={s[0]} type="button" className={s[0] === sortBy ? 'on' : ''} onClick={() => setSortChoice(s[0])}>{s[1]}</button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="offers">
+          {cards.map((bank) => {
+            const key = cardKey(bank);
+            const sameBank = bank.isTopUp && !isTopUpMode;
+            const tag = sameBank ? <span className="obest tu">Top-up on your running loan</span> : null;
+
+            if (!bank.eligible) {
+              const status = bank.isTopUp ? 'Top-up not possible' : (notAllowed(bank) ? 'Not allowed' : 'Not eligible');
+              return (
+                <div key={key} className={`offer ocard no${sameBank ? ' tucard' : ''}`}>
+                  {tag}
+                  <div className="oct">
+                    <BankMono bank={bank} />
+                    <div><b>{bank.bankName}</b><span>{[status, bank.category === 'Unlisted' ? 'Unlisted company' : ''].filter(Boolean).join(' · ')}</span></div>
+                  </div>
+                  <div className="why">{bank.reason || 'Does not match this bank’s criteria.'}</div>
+                </div>
+              );
+            }
+
+            const v = cardVals(bank);
+            const on = selectedBanks.includes(bank.bankName);
+            const open = isOpen(bank);
+            // The ★ badge marks the same bank as the best-offer card above, whatever sort tab is open.
+            const first = !sameBank && rank++ >= 0 && Boolean(bestOffer) && bank.bankName === bestOffer.bankName && sortedEligibleBanks.length > 1;
+            const sub = sameBank
+              ? ['Your running loan is here', bank.category === 'Unlisted' ? 'Unlisted company' : ''].filter(Boolean).join(' · ')
+              : (k === 'od' ? ['OD partner bank', bank.category === 'Unlisted' ? 'Unlisted company' : ''].filter(Boolean).join(' · ')
+                : (k === 'topup' ? ['Bank of your running loan', bank.category === 'Unlisted' ? 'Unlisted company' : ''].filter(Boolean).join(' · ')
+                  : tierText(bank)));
+            const tenureText = v.od ? 'No fixed EMI' : yrs(v.t);
+            return (
+              <div key={key} className={`offer ocard${on ? ' sel' : ''}${sameBank ? ' tucard' : ''}${open ? ' open' : ''}`} onClick={(e) => onCardClick(e, bank)}>
+                {first ? <span className="obest">★ Top pick</span> : tag}
+                <div className="oct">
+                  <BankMono bank={bank} />
+                  <div><b>{bank.bankName}</b><span>{sub}</span></div>
+                  <span className="chk" role="checkbox" aria-checked={on} aria-label={`Select ${bank.bankName}`}>{on ? <Ico name="check" /> : null}</span>
+                </div>
+                <div className="oca"><small>{v.main[0]}</small><b>{v.main[1]}</b></div>
+                <div className="ocs">
+                  <span>{v.m1Short || v.m1[0]} <b>{v.m1[1]}</b><i> · </i><br className="obr" />{pct(v.rate)} · {tenureText}</span>
+                  <em>{open ? 'Hide' : 'Details'}</em>
+                </div>
+                <div className="ocm">
+                  <div><small>{v.m1[0]}</small><b>{v.m1[1]}</b></div>
+                  <div><small>Rate</small><b>{pct(v.rate)}</b></div>
+                  <div>
+                    <small>{v.od ? 'Repayment' : 'Tenure'}</small>
+                    {v.fixed ? <b>{tenureText}</b> : (
+                      <select className="tsel" aria-label={`Tenure for ${bank.bankName}`} value={v.t}
+                        onChange={(e) => setOfferChoice(bank, null, Number(e.target.value))}>
+                        {v.opts.map(t => <option key={t} value={t}>{yrs(t)}</option>)}
+                      </select>
+                    )}
+                  </div>
+                </div>
+                <div className={`occ ${v.hi[0]}`}><span>{v.hi[1]}</span><b>{v.hi[2]}</b></div>
+                {bank.form16Note && <div className="rs-pnote">{bank.form16Note}</div>}
+                <span className="btn btn-line btn-sm selbtn">{on ? '✓ Selected' : (bank.isTopUp ? 'Select this top-up' : 'Select this bank')}</span>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="reshelp">
+          <div><b>Not sure which bank to pick?</b><span>Talk to a loan advisor — Mon to Sat, 9:30 AM to 7:00 PM.</span></div>
+          <div className="callnum"><i><Ico name="phone" size={16} /></i><b>{ADVISOR_PHONE}</b></div>
+        </div>
+
+        <p className="note rs-note">
+          {k !== 'od' && <>*Cashback: 50% of your first EMI, paid by Laxmi Credit — not by the bank. T&amp;C apply.<br /></>}
+          Pre-approved, indicative figures worked out from each bank&rsquo;s lending policy for the details you entered. Loans are subject to lender approval.
+          {' '}<button type="button" className="rs-link" onClick={onNewCalculation}>Edit details / check again</button>
+        </p>
+        {nSel > 0 && <div className="rs-barspace" aria-hidden="true" />}
+      </div>
+
+      <div className={`abar${nSel > 0 ? ' show' : ''}`}>
+        <div className="wrap">
+          <div>
+            <b>{nSel} {nSel === 1 ? 'bank' : 'banks'} selected</b>
+            <small>{!nSel ? 'Select banks to apply' : (maxCashback ? `Cashback up to ${inr(maxCashback)} from Laxmi Credit. *T&C apply` : 'An expert will call you to proceed')}</small>
+          </div>
+          <button type="button" className="btn btn-o" onClick={handleSubmitSelection} disabled={nSel === 0 || submitting}>
+            {submitting ? 'Sending…' : 'Apply with selected →'}
+          </button>
+        </div>
+      </div>
+
+      <div className={`toast${toastOn ? ' show' : ''}`} role="status">{toastMsg}</div>
+
+      {/* Submission status */}
+      <div className={`modal${submitStatus === 'success' || submitStatus === 'error' ? ' show' : ''}`}
+        onClick={(e) => { if (e.target === e.currentTarget) setSubmitStatus(null); }}>
+        {(submitStatus === 'success' || submitStatus === 'error') && (
+          <div className="mbox" role="dialog" aria-modal="true">
+            <div className={`okc2${submitStatus === 'error' ? ' rs-err' : ''}`}><Ico name={submitStatus === 'success' ? 'check' : 'cross'} /></div>
+            <h3>{submitStatus === 'success' ? 'Application received' : 'Could not send your selection'}</h3>
+            <p>
+              {submitStatus === 'success'
+                ? 'Your selected banks have been noted. A Laxmi Credit loan expert will call you shortly to take your application forward.'
+                : `Something went wrong while sending your selection. Please try again, or call us on ${ADVISOR_PHONE}.`}
             </p>
-          </div>
-        </div>
-      )}
-
-      {/* 🗣️ LINGUISTIC AI INSIGHT (Human Voice) */}
-      {aiInsight && (
-        <div className={`ai-insight-bubble ${aiInsight.tone}`}>
-          <div className="advisor-header">
-            <span className="advisor-label">Personal Financial Advisor</span>
-            <div className="pulse-indicator"></div>
-          </div>
-          <div className="insight-text">
-            {aiInsight.message.split('**').map((part, i) => 
-              i % 2 === 1 ? <strong key={i}>{part}</strong> : part
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* 📊 VISUAL ANALYTICS SUITE (Pie/Bars Comparison) */}
-      {eligibleBanks.length > 0 && (
-        <div className="visual-analytics-container">
-          {/* Bar Comparison Chart */}
-          <div className="chart-card">
-            <h4>Top Eligible Offer Comparison</h4>
-            <div className="bar-chart-wrapper">
-              {sortedEligibleBanks.slice(0, 5).map((bank, i) => {
-                const maxPossibleInView = sortedEligibleBanks[0].loanAmount || 1;
-                const percentage = ((bank.loanAmount || 0) / maxPossibleInView) * 100;
-                return (
-                  <div key={i} className="comparison-bar-row">
-                    <div className="bar-info">
-                      <span className="bar-bank-name">{bank.bankName}</span>
-                      <span className="bar-amount">{formatCurrency(bank.loanAmount)}</span>
-                    </div>
-                    <div className="bar-track">
-                      <motion.div 
-                        className="bar-fill"
-                        initial={{ width: 0 }}
-                        whileInView={{ width: `${percentage}%` }}
-                        viewport={{ once: true }}
-                        transition={{ duration: 1, delay: i * 0.1, ease: "easeOut" }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Success Pie Gauge */}
-          <div className="chart-card">
-            <h4>Approval Success Rate</h4>
-            <div className="gauge-flex">
-              <div className="gauge-svg-container">
-                <svg className="gauge-svg" viewBox="0 0 100 100">
-                  <defs>
-                    <linearGradient id="gradientGauge" x1="0%" y1="0%" x2="100%" y2="100%">
-                      <stop offset="0%" stopColor="#1E40AF" />
-                      <stop offset="50%" stopColor="#2563EB" />
-                      <stop offset="100%" stopColor="#F58220" />
-                    </linearGradient>
-                  </defs>
-                  {/* Background Ring */}
-                  <circle className="gauge-bg" cx="50" cy="50" r="40" />
-                  {/* Filled Ring */}
-                  <motion.circle 
-                    className="gauge-fill" 
-                    cx="50" cy="50" r="40"
-                    initial={{ strokeDasharray: "0, 251.2" }}
-                    whileInView={{ strokeDasharray: `${(Math.round((stats.eligibleCount / stats.totalBanks) * 100) / 100) * 251.2}, 251.2` }}
-                    viewport={{ once: true }}
-                    transition={{ duration: 1.5, ease: "easeOut", delay: 0.3 }}
-                  />
-                </svg>
-                <div className="gauge-content-center">
-                  <div className="gauge-percentage" style={{ color: '#1E40AF' }}>
-                    {Math.round((stats.eligibleCount / stats.totalBanks) * 100)}%
-                  </div>
-                  <div className="gauge-label" style={{ color: 'rgb(66, 66, 66)' }}>Approved</div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Statistics Cards */}
-      <div className="stats-grid">
-        <div className="stat-card" style={{ background: '#ffffff', border: '1.5px solid #e2e8f0', padding: '22px 18px', borderRadius: '16px', textAlign: 'center', boxShadow: '0 4px 16px rgba(0,0,0,0.04)' }}>
-          <div className="stat-value" style={{ fontFamily: 'Outfit, sans-serif', fontSize: '1.85rem', fontWeight: 800, color: '#1E40AF', marginBottom: '8px' }}>
-            {stats.eligibleCount}/{stats.totalBanks}
-          </div>
-          <div className="stat-label" style={{ fontSize: '0.82rem', color: 'rgb(66, 66, 66)', fontWeight: 750, textTransform: 'uppercase', letterSpacing: '0.5px', opacity: 1, display: 'block' }}>
-            {isTopUpMode ? 'Target Bank Evaluated' : (isODMode ? 'OD Partners Evaluated' : 'Institutions Evaluated')}
-          </div>
-        </div>
-
-        {bestOffer && isTopUpMode ? (
-          <>
-            <div className="stat-card highlight" style={{ background: '#F0F9FF', border: '2px solid #0284C7', padding: '22px 18px', borderRadius: '16px', textAlign: 'center', boxShadow: '0 6px 20px rgba(2, 132, 199, 0.12)' }}>
-              <div className="stat-value" style={{ fontFamily: 'Outfit, sans-serif', fontSize: '1.85rem', fontWeight: 800, color: '#0284C7', marginBottom: '8px' }}>
-                {formatCurrency(bestOffer.topUpAmount || bestOffer.loanAmount)}
-              </div>
-              <div className="stat-label" style={{ fontSize: '0.82rem', color: '#0369A1', fontWeight: 750, textTransform: 'uppercase', letterSpacing: '0.5px', opacity: 1, display: 'block' }}>
-                Net Cash Top-Up Disbursal
-              </div>
-            </div>
-
-            <div className="stat-card" style={{ background: '#ffffff', border: '1.5px solid #e2e8f0', padding: '22px 18px', borderRadius: '16px', textAlign: 'center', boxShadow: '0 4px 16px rgba(0,0,0,0.04)' }}>
-              <div className="stat-value" style={{ fontFamily: 'Outfit, sans-serif', fontSize: '1.85rem', fontWeight: 800, color: '#1E40AF', marginBottom: '8px' }}>
-                {formatCurrency(bestOffer.totalCapacity)}
-              </div>
-              <div className="stat-label" style={{ fontSize: '0.82rem', color: 'rgb(66, 66, 66)', fontWeight: 750, textTransform: 'uppercase', letterSpacing: '0.5px', opacity: 1, display: 'block' }}>
-                Total Bank Capacity (E)
-              </div>
-            </div>
-          </>
-        ) : bestOffer && isODBT ? (
-          <>
-            <div className="stat-card highlight" style={{ background: '#ECFDF5', border: '2px solid #059669', padding: '22px 18px', borderRadius: '16px', textAlign: 'center', boxShadow: '0 6px 20px rgba(5, 150, 105, 0.12)' }}>
-              <div className="stat-value" style={{ fontFamily: 'Outfit, sans-serif', fontSize: '1.85rem', fontWeight: 800, color: '#059669', marginBottom: '8px' }}>
-                {formatCurrency(bestOffer.totalSanctionedLimit || bestOffer.odLimit)}
-              </div>
-              <div className="stat-label" style={{ fontSize: '0.82rem', color: '#059669', fontWeight: 750, textTransform: 'uppercase', letterSpacing: '0.5px', opacity: 1, display: 'block' }}>
-                Total Sanctioned OD Limit
-              </div>
-            </div>
-
-            <div className="stat-card" style={{ background: '#F0FDF4', border: '1.5px solid #86EFAC', padding: '22px 18px', borderRadius: '16px', textAlign: 'center', boxShadow: '0 4px 16px rgba(0,0,0,0.04)' }}>
-              <div className="stat-value" style={{ fontFamily: 'Outfit, sans-serif', fontSize: '1.85rem', fontWeight: 800, color: '#0284C7', marginBottom: '8px' }}>
-                {formatCurrency(bestOffer.availableODLimit)}
-              </div>
-              <div className="stat-label" style={{ fontSize: '0.82rem', color: '#0369A1', fontWeight: 750, textTransform: 'uppercase', letterSpacing: '0.5px', opacity: 1, display: 'block' }}>
-                Available Free Limit
-              </div>
-            </div>
-          </>
-        ) : bestOffer && isODMode ? (
-          <>
-            <div className="stat-card highlight" style={{ background: '#ECFDF5', border: '2px solid #059669', padding: '22px 18px', borderRadius: '16px', textAlign: 'center', boxShadow: '0 6px 20px rgba(5, 150, 105, 0.12)' }}>
-              <div className="stat-value" style={{ fontFamily: 'Outfit, sans-serif', fontSize: '1.85rem', fontWeight: 800, color: '#059669', marginBottom: '8px' }}>
-                {formatCurrency(bestOffer.odLimit || bestOffer.loanAmount)}
-              </div>
-              <div className="stat-label" style={{ fontSize: '0.82rem', color: '#059669', fontWeight: 750, textTransform: 'uppercase', letterSpacing: '0.5px', opacity: 1, display: 'block' }}>
-                Highest Sanctioned OD Limit
-              </div>
-            </div>
-
-            <div className="stat-card" style={{ background: '#ffffff', border: '1.5px solid #e2e8f0', padding: '22px 18px', borderRadius: '16px', textAlign: 'center', boxShadow: '0 4px 16px rgba(0,0,0,0.04)' }}>
-              <div className="stat-value" style={{ fontFamily: 'Outfit, sans-serif', fontSize: '1.85rem', fontWeight: 800, color: '#1E40AF', marginBottom: '8px' }}>
-                ₹{bestOffer.dailyInterestPerLakh || Math.round((100000 * ((bestOffer.interestRate || 10.75) / 100)) / 365)}/day
-              </div>
-              <div className="stat-label" style={{ fontSize: '0.82rem', color: 'rgb(66, 66, 66)', fontWeight: 750, textTransform: 'uppercase', letterSpacing: '0.5px', opacity: 1, display: 'block' }}>
-                Daily Cost per ₹1L Drawn
-              </div>
-            </div>
-          </>
-        ) : bestOffer ? (
-          <>
-            <div className="stat-card highlight" style={{ background: '#FFF4EC', border: '2px solid #f58220', padding: '22px 18px', borderRadius: '16px', textAlign: 'center', boxShadow: '0 6px 20px rgba(245, 130, 32, 0.12)' }}>
-              <div className="stat-value" style={{ fontFamily: 'Outfit, sans-serif', fontSize: '1.85rem', fontWeight: 800, color: '#f58220', marginBottom: '8px' }}>
-                {formatCurrency(bestOffer.loanAmount)}
-              </div>
-              <div className="stat-label" style={{ fontSize: '0.82rem', color: '#f58220', fontWeight: 750, textTransform: 'uppercase', letterSpacing: '0.5px', opacity: 1, display: 'block' }}>
-                Maximum Opportunity ({bestOffer.bankName})
-              </div>
-            </div>
-
-            <div className="stat-card" style={{ background: '#ffffff', border: '1.5px solid #e2e8f0', padding: '22px 18px', borderRadius: '16px', textAlign: 'center', boxShadow: '0 4px 16px rgba(0,0,0,0.04)' }}>
-              <div className="stat-value" style={{ fontFamily: 'Outfit, sans-serif', fontSize: '1.85rem', fontWeight: 800, color: '#1E40AF', marginBottom: '8px' }}>
-                {formatNumber(bestOffer.monthlyEMI)}
-              </div>
-              <div className="stat-label" style={{ fontSize: '0.82rem', color: 'rgb(66, 66, 66)', fontWeight: 750, textTransform: 'uppercase', letterSpacing: '0.5px', opacity: 1, display: 'block' }}>
-                Optimal Monthly Obligation
-              </div>
-            </div>
-          </>
-        ) : null}
-
-        <div className="stat-card" style={{ background: '#ffffff', border: '1.5px solid #e2e8f0', padding: '22px 18px', borderRadius: '16px', textAlign: 'center', boxShadow: '0 4px 16px rgba(0,0,0,0.04)' }}>
-          <div className="stat-value" style={{ fontFamily: 'Outfit, sans-serif', fontSize: '1.85rem', fontWeight: 800, color: (isTopUpMode || isODBT) ? '#DC2626' : (isODMode ? '#059669' : '#1E40AF'), marginBottom: '8px' }}>
-            {isODBT 
-              ? (bestOffer?.debtClearedPOS ? `- ${formatCurrency(bestOffer.debtClearedPOS)}` : '₹0')
-              : isTopUpMode 
-                ? (bestOffer?.runningLoanOutstanding ? `- ${formatCurrency(bestOffer.runningLoanOutstanding)}` : '₹0')
-                : (isODMode ? '₹0' : formatCurrency(stats.avgLoanAmount))}
-          </div>
-          <div className="stat-label" style={{ fontSize: '0.82rem', color: 'rgb(66, 66, 66)', fontWeight: 750, textTransform: 'uppercase', letterSpacing: '0.5px', opacity: 1, display: 'block' }}>
-            {isODBT ? 'Existing Debt Cleared (POS)' : isTopUpMode ? 'Running Loan Deducted (L)' : (isODMode ? 'Charges on Unused Limit' : 'Mean Approval Value')}
-          </div>
-        </div>
-      </div>
-
-      {/* Best Offer Highlight */}
-      {bestOffer && (
-        <div className="best-offer-card" style={{
-          background: isTopUpMode ? '#F0F9FF' : (isODMode ? '#ECFDF5' : '#FFF4EC'),
-          border: `2px solid ${isTopUpMode ? '#0284C7' : (isODMode ? '#059669' : '#f58220')}`,
-          borderRadius: '20px',
-          padding: '32px',
-          marginBottom: '36px',
-          boxShadow: `0 10px 30px ${isTopUpMode ? 'rgba(2, 132, 199, 0.12)' : (isODMode ? 'rgba(5, 150, 105, 0.12)' : 'rgba(245, 130, 32, 0.12)')}`
-        }}>
-          <div className="best-offer-badge" style={{
-            background: isTopUpMode ? '#0284C7' : (isODMode ? '#059669' : '#f58220'),
-            color: '#ffffff',
-            padding: '5px 14px',
-            borderRadius: '50px',
-            fontSize: '0.72rem',
-            fontWeight: 750,
-            letterSpacing: '0.08em',
-            textTransform: 'uppercase',
-            display: 'inline-block',
-            marginBottom: '16px'
-          }}>
-            {isTopUpMode ? '⚡ TOP-UP RECOMMENDED OFFER' : (isODBT ? '💳 OVERDRAFT WITH BALANCE TRANSFER (TAKEOVER)' : (isODMode ? '💳 TOP OVERDRAFT (OD) LIMIT' : 'OPTIMAL SELECTION'))}
-          </div>
-          <div className="best-offer-content">
-            <h3 style={{ fontFamily: 'Outfit, sans-serif', fontSize: '1.6rem', fontWeight: 750, color: 'rgb(66, 66, 66)', margin: '0 0 24px 0' }}>{bestOffer.bankName}</h3>
-            <div className="best-offer-details" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '20px' }}>
-              <div className="detail-item">
-                <span className="label" style={{ fontSize: '0.8rem', color: 'rgb(66, 66, 66)', marginBottom: '4px', fontWeight: 650, textTransform: 'uppercase', display: 'block' }}>
-                  {isTopUpMode ? 'Net Top-Up Disbursal' : (isODBT ? 'Total Sanctioned Limit' : (isODMode ? 'Sanctioned OD Limit' : 'Loan Amount'))}
-                </span>
-                <span className="value large" style={{ fontFamily: 'Outfit, sans-serif', fontSize: '2rem', fontWeight: 800, color: isTopUpMode ? '#0284C7' : (isODMode ? '#059669' : '#f58220'), display: 'block' }}>
-                  {formatCurrency(isTopUpMode ? (bestOffer.topUpAmount || bestOffer.loanAmount) : (isODBT ? (bestOffer.totalSanctionedLimit || bestOffer.odLimit) : (isODMode ? (bestOffer.odLimit || bestOffer.loanAmount) : bestOffer.loanAmount)))}
-                </span>
-              </div>
-              <div className="detail-item">
-                <span className="label" style={{ fontSize: '0.8rem', color: 'rgb(66, 66, 66)', marginBottom: '4px', fontWeight: 650, textTransform: 'uppercase', display: 'block' }}>
-                  {isODBT ? 'Used Limit Interest' : (isODMode ? 'Daily Cost (₹1L Used)' : (isTopUpMode ? 'Top-Up Monthly EMI' : 'Monthly EMI'))}
-                </span>
-                <span className="value" style={{ fontFamily: 'Outfit, sans-serif', fontSize: '1.4rem', fontWeight: 800, color: '#1E40AF', display: 'block' }}>
-                  {isODBT 
-                    ? `₹${Number(bestOffer.monthlyInterestOnUsed || 0).toLocaleString('en-IN')}/mo` 
-                    : (isODMode ? `₹${bestOffer.dailyInterestPerLakh || Math.round((100000 * ((bestOffer.interestRate || 11.25) / 100)) / 365)}/day` : formatNumber(bestOffer.monthlyEMI))}
-                </span>
-              </div>
-              <div className="detail-item">
-                <span className="label" style={{ fontSize: '0.8rem', color: 'rgb(66, 66, 66)', marginBottom: '4px', fontWeight: 650, textTransform: 'uppercase', display: 'block' }}>
-                  {isODMode ? 'Annual OD ROI' : 'Interest Rate'}
-                </span>
-                <span className="value" style={{ fontFamily: 'Outfit, sans-serif', fontSize: '1.4rem', fontWeight: 800, color: isTopUpMode ? '#0284C7' : (isODMode ? '#059669' : '#f58220'), display: 'block' }}>{bestOffer.interestRate}%</span>
-              </div>
-              <div className="detail-item">
-                <span className="label" style={{ fontSize: '0.8rem', color: 'rgb(66, 66, 66)', marginBottom: '4px', fontWeight: 650, textTransform: 'uppercase', display: 'block' }}>
-                  {isODBT ? 'Available Free Limit' : (isODMode ? 'Repayment Facility' : 'Loan Tenure')}
-                </span>
-                <span className="value" style={{ fontFamily: 'Outfit, sans-serif', fontSize: '1.4rem', fontWeight: 800, color: isODBT ? '#0284C7' : '#1E40AF', display: 'block' }}>
-                  {isODBT ? formatCurrency(bestOffer.availableODLimit) : (isODMode ? 'Flexi (Zero Fixed EMI)' : `${bestOffer.loanTenure} years`)}
-                </span>
-              </div>
-            </div>
-            {isODMode && isODBT && (
-              <div style={{ marginTop: '16px', padding: '12px 16px', background: '#FFFFFF', borderRadius: '8px', border: '1px solid #A7F3D0', display: 'flex', gap: '16px', fontSize: '0.88rem', color: '#047857', flexWrap: 'wrap' }}>
-                <span><strong>Total OD Sanction:</strong> {formatCurrency(bestOffer.totalSanctionedLimit || bestOffer.odLimit)}</span>
-                <span>•</span>
-                <span><strong>Old Debt Cleared (POS):</strong> - {formatCurrency(bestOffer.debtClearedPOS || bestOffer.utilizedODLimit)}</span>
-                <span>•</span>
-                <span><strong>Available Free Limit:</strong> {formatCurrency(bestOffer.availableODLimit)} (₹0 charges until drawn)</span>
-                <span>•</span>
-                <span><strong>Used Limit Interest:</strong> ₹{Number(bestOffer.monthlyInterestOnUsed || 0).toLocaleString('en-IN')}/mo</span>
-              </div>
-            )}
-            {isODMode && !isODBT && (
-              <div style={{ marginTop: '16px', padding: '12px 16px', background: '#FFFFFF', borderRadius: '8px', border: '1px solid #A7F3D0', display: 'flex', gap: '16px', fontSize: '0.88rem', color: '#047857', flexWrap: 'wrap' }}>
-                <span><strong>Revolving Credit:</strong> Sanctioned limit available 24x7 for withdrawal.</span>
-                <span>•</span>
-                <span><strong>Zero Fixed EMI:</strong> Pay interest only on drawn funds for actual days used.</span>
-                <span>•</span>
-                <span><strong>Unused Limit:</strong> ₹0 Charges.</span>
-              </div>
-            )}
-            {isTopUpMode && (
-              <div style={{ marginTop: '16px', padding: '12px 16px', background: '#FFFFFF', borderRadius: '8px', border: '1px solid #BAE6FD', display: 'flex', gap: '16px', fontSize: '0.88rem', color: '#0369A1', flexWrap: 'wrap' }}>
-                <span><strong>Total Bank Capacity (E):</strong> {formatCurrency(bestOffer.totalCapacity)}</span>
-                <span>•</span>
-                <span><strong>Current Running Loan (L):</strong> - {formatCurrency(bestOffer.runningLoanOutstanding)}</span>
-                <span>•</span>
-                <span><strong>Net Disbursal (E - L):</strong> {formatCurrency(bestOffer.topUpAmount || bestOffer.loanAmount)}</span>
-              </div>
-            )}
-            {bestOffer.calculationMethod && (
-              <div className="calculation-method" style={{ textAlign: 'right', marginTop: '10px', opacity: 0.6 }}>
-                <small>Method: {bestOffer.calculationMethod}</small>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Filter and Sort Controls */}
-      <div className="controls-bar">
-        <div className="filter-group">
-          <label>Show:</label>
-          <select 
-            value={filterEligible} 
-            onChange={(e) => setFilterEligible(e.target.value)}
-          >
-            <option value="all">All Banks ({results.length})</option>
-            <option value="eligible">Approved Only ({eligibleBanks.length})</option>
-            <option value="rejected">Rejected Only ({rejectedBanks.length})</option>
-          </select>
-        </div>
-
-        {filterEligible !== 'rejected' && (
-          <div className="sort-group">
-            <label>Sort by:</label>
-            <select 
-              value={sortBy} 
-              onChange={(e) => setSortBy(e.target.value)}
-            >
-              <option value="loanAmount">{isODMode ? 'Highest OD Limit' : 'Highest Loan Amount'}</option>
-              {!isODMode && <option value="emi">Lowest EMI</option>}
-              {isODMode && <option value="roi">Lowest OD Rate</option>}
-              <option value="bank">Bank Name (A-Z)</option>
-            </select>
+            <button type="button" className="btn btn-o" onClick={() => setSubmitStatus(null)}>Close</button>
           </div>
         )}
       </div>
-
-      {/* Explicit Clean Page Break for PDF Export */}
-      <div className="pdf-page-break" style={{ pageBreakBefore: 'always', breakBefore: 'always' }} />
-
-      {/* All Bank Results */}
-      <div className="all-banks-results">
-        <h3 style={{ fontFamily: 'Outfit, "Plus Jakarta Sans", Inter, sans-serif', fontWeight: 750, color: 'rgb(66, 66, 66)', fontSize: '1.5rem', marginBottom: '20px' }}>
-          {isTopUpMode ? (
-            <>Your Existing Loan <span style={{ color: '#059669' }}>Top-Up Offer</span></>
-          ) : isODMode ? (
-            <>Your Approved <span style={{ color: '#7C3AED' }}>Overdraft (OD) Limits</span> (Partner Banks)</>
-          ) : (
-            <>Your Pre-Approved <span style={{ color: '#F58220' }}>Loan Amount Options</span></>
-          )}
-        </h3>
-
-        <div className="banks-grid">
-          {(filterEligible === 'eligible' ? sortedEligibleBanks :
-            filterEligible === 'rejected' ? rejectedBanks :
-              [...sortedEligibleBanks, ...rejectedBanks]).map((bank, index) => (
-                <div
-                  key={index}
-                  className={`bank-card ${bank.eligible ? 'eligible' : 'rejected'} ${bank === bestOffer ? 'best' : ''}`}
-                  onClick={() => bank.eligible && handleBankSelect(bank.bankName, true)}
-                >
-                  <div className="bank-card-header">
-                    {bank.eligible && (
-                      <div 
-                        className={`selection-checkbox ${selectedBanks.includes(bank.bankName) ? 'selected' : ''}`}
-                        style={{
-                          position: 'absolute',
-                          left: '16px',
-                          width: '22px',
-                          height: '22px',
-                          minWidth: '22px',
-                          borderRadius: '6px',
-                          border: selectedBanks.includes(bank.bankName) ? '2px solid #ffffff' : '2px solid rgba(255, 255, 255, 0.7)',
-                          background: selectedBanks.includes(bank.bankName) ? '#ffffff' : 'rgba(255, 255, 255, 0.2)',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          transition: 'all 0.2s',
-                          boxShadow: selectedBanks.includes(bank.bankName) ? '0 2px 8px rgba(0, 0, 0, 0.2)' : 'none',
-                          cursor: 'pointer'
-                        }}
-                      >
-                        {selectedBanks.includes(bank.bankName) && <span style={{ color: '#1E40AF', fontSize: '14px', fontWeight: 'bold' }}>✓</span>}
-                      </div>
-                    )}
-
-                    <h4>{bank.bankName}</h4>
-
-                    {!bank.eligible && (
-                      <div 
-                        className="status-badge rejected" 
-                        style={{ 
-                          position: 'absolute', 
-                          right: '16px',
-                          background: (bank.btNotAllowed || bank.isBTMode || bank.reason?.toLowerCase().includes('not allow') || bank.reason?.toLowerCase().includes('fresh funding')) ? '#FEE2E2' : undefined,
-                          color: (bank.btNotAllowed || bank.isBTMode || bank.reason?.toLowerCase().includes('not allow') || bank.reason?.toLowerCase().includes('fresh funding')) ? '#B91C1C' : undefined,
-                          border: '1px solid #FCA5A5',
-                          fontWeight: 700
-                        }}
-                      >
-                        {(bank.btNotAllowed || bank.isBTMode || bank.reason?.toLowerCase().includes('not allow') || bank.reason?.toLowerCase().includes('fresh funding')) ? '✕ Not Allowed' : '✕ Ineligible'}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="bank-card-body">
-                    {bank.eligible ? (
-                      <>
-                        {/* CAPPING ALERTS */}
-                        {(bank.loanCappedByBank || bank.bachelorCapped) && (
-                          <div className="capping-alert-box" style={{ 
-                            background: '#FFF4EC', 
-                            border: '1px solid #FED7AA', 
-                            padding: '12px', 
-                            borderRadius: '10px', 
-                            marginBottom: '15px' 
-                          }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#F58220', fontSize: '0.8rem', fontWeight: 'bold', marginBottom: '4px' }}>
-                              <span style={{ fontSize: '1.1rem' }}>⚠️</span> 
-                              {bank.bachelorCapped ? 'BACHELOR LIMIT APPLIED' : 'BANK MAXIMUM CAP APPLIED'}
-                            </div>
-                            <div style={{ fontSize: '0.82rem', color: 'rgb(66, 66, 66)' }}>
-                              Total Eligibility: <span style={{ textDecoration: 'line-through' }}>{formatCurrency(bank.calculatedLoanBeforeCap || bank.regularMaxLoan)}</span>
-                            </div>
-                            {bank.bachelorCapped && bank.bachelorCapReason && (
-                              <div style={{ fontSize: '0.72rem', marginTop: '4px', fontStyle: 'italic', color: 'rgb(66, 66, 66)' }}>
-                                Reason: {bank.bachelorCapReason}
-                              </div>
-                            )}
-                          </div>
-                        )}
-
-                        {/* SPECIAL POLICY NOTES (E.G. FORM 16 VERIFICATION FOR FINNABLE) */}
-                        {bank.form16Note && (
-                          <div className="policy-note-box" style={{
-                            background: '#F0FDF4',
-                            border: '1px solid #BBF7D0',
-                            padding: '10px 14px',
-                            borderRadius: '10px',
-                            marginBottom: '15px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '8px',
-                            color: '#166534',
-                            fontSize: '0.8rem',
-                            fontWeight: 500
-                          }}>
-                            <span style={{ fontSize: '1.1rem' }}>📋</span>
-                            <span>{bank.form16Note}</span>
-                          </div>
-                        )}
-
-                        {/* BT MODE DISPLAY */}
-                        {(!isODMode && (bank.isBTMode || bank.btType?.includes('BT') || bank.calculationMethod?.includes('BT'))) ? (
-                          <div className="bt-mode-display" style={{ background: '#EEF3FA', border: '1px solid #BFDBFE', padding: '14px 16px', borderRadius: '10px', marginBottom: '16px' }}>
-                            <div className="bt-badge" style={{ fontSize: '0.75rem', fontWeight: 750, color: '#1E40AF', marginBottom: '10px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Liability Consolidation</div>
-                            <div className="bt-breakdown" style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                              <div className="bt-item" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem' }}>
-                                <span className="bt-label" style={{ color: 'rgb(66, 66, 66)', fontWeight: 500 }}>Total Loan Amount</span>
-                                <span className="bt-value" style={{ fontWeight: 750, color: '#1E40AF' }}>{formatCurrency(bank.loanAmount)}</span>
-                              </div>
-                              <div className="bt-item" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem', color: 'rgb(66, 66, 66)' }}>
-                                <span className="bt-label" style={{ fontWeight: 500 }}>Existing Liabilities Clear</span>
-                                <span className="bt-value" style={{ fontWeight: 750 }}>- {formatCurrency(bank.totalDebtCleared || bank.btTotalOutstanding)}</span>
-                              </div>
-                              <div style={{ height: '1px', background: '#BFDBFE', margin: '4px 0' }}></div>
-                              <div className="bt-item" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.98rem', color: '#1E40AF', fontWeight: 800 }}>
-                                <span className="bt-label">Net Disbursement</span>
-                                <span className="bt-value">{formatCurrency(bank.freshAmountDisbursed)}</span>
-                              </div>
-                            </div>
-                          </div>
-                        ) : bank.isTopUp ? (
-                          <div className="topup-mode-display" style={{ background: '#ECFDF5', border: '1px solid #A7F3D0', padding: '14px 16px', borderRadius: '10px', marginBottom: '16px' }}>
-                            <div style={{ fontSize: '0.75rem', fontWeight: 750, color: '#047857', marginBottom: '10px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Top-Up Calculation (E - L)</div>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem' }}>
-                                <span style={{ color: 'rgb(66, 66, 66)', fontWeight: 500 }}>Total Bank Capacity (E)</span>
-                                <span style={{ fontWeight: 750, color: '#047857' }}>{formatCurrency(bank.totalCapacity)}</span>
-                              </div>
-                              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem', color: 'rgb(66, 66, 66)' }}>
-                                <span style={{ fontWeight: 500 }}>Running Loan Outstanding (L)</span>
-                                <span style={{ fontWeight: 750 }}>- {formatCurrency(bank.runningLoanOutstanding)}</span>
-                              </div>
-                              <div style={{ height: '1px', background: '#A7F3D0', margin: '4px 0' }}></div>
-                              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.98rem', color: '#047857', fontWeight: 800 }}>
-                                <span>Approved Top-Up Disbursal</span>
-                                <span>{formatCurrency(bank.loanAmount)}</span>
-                              </div>
-                            </div>
-                          </div>
-                        ) : ((isODMode || bank.isOD) && (isODBT || bank.isODBT)) ? (
-                          <div className="od-bt-display" style={{ background: '#ECFDF5', border: '1px solid #A7F3D0', padding: '14px 16px', borderRadius: '10px', marginBottom: '16px' }}>
-                            <div style={{ fontSize: '0.75rem', fontWeight: 750, color: '#047857', marginBottom: '10px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>OD Balance Transfer & Debt Takeover</div>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem' }}>
-                                <span style={{ color: 'rgb(66, 66, 66)', fontWeight: 500 }}>Total Sanctioned OD Limit</span>
-                                <span style={{ fontWeight: 750, color: '#047857' }}>{formatCurrency(bank.totalSanctionedLimit || bank.odLimit)}</span>
-                              </div>
-                              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem', color: 'rgb(66, 66, 66)' }}>
-                                <span style={{ fontWeight: 500 }}>Existing Debt Cleared (POS)</span>
-                                <span style={{ fontWeight: 750, color: '#DC2626' }}>- {formatCurrency(bank.debtClearedPOS || bank.utilizedODLimit)}</span>
-                              </div>
-                              <div style={{ height: '1px', background: '#A7F3D0', margin: '4px 0' }}></div>
-                              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.98rem', color: '#0284C7', fontWeight: 800 }}>
-                                <span>Available Free OD Limit</span>
-                                <span>{formatCurrency(bank.availableODLimit)}</span>
-                              </div>
-                              <div style={{ marginTop: '4px', fontSize: '0.78rem', color: '#065F46', background: '#D1FAE5', padding: '4px 8px', borderRadius: '4px', fontWeight: 650, display: 'flex', justifyContent: 'space-between' }}>
-                                <span>Interest on Used Balance:</span>
-                                <span style={{ fontWeight: 800 }}>₹{Number(bank.monthlyInterestOnUsed || 0).toLocaleString('en-IN')}/mo</span>
-                              </div>
-                            </div>
-                          </div>
-                        ) : (isODMode || bank.isOD) ? (
-                          <div className="main-amount">
-                            <span className="label" style={{ color: '#059669', fontWeight: 700 }}>Sanctioned OD Limit</span>
-                            <span className="amount" style={{ color: '#059669' }}>{formatCurrency(bank.odLimit || bank.loanAmount)}</span>
-                            <div style={{ marginTop: '4px', fontSize: '0.78rem', color: '#047857', fontWeight: 600 }}>
-                              ⚡ Revolving Credit • Zero Fixed EMI
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="main-amount">
-                            <span className="label">Approved Loan Amount</span>
-                            <span className="amount">{formatCurrency(bank.loanAmount)}</span>
-                          </div>
-                        )}
-
-                        {/* DETAILED ANALYSIS SECTION */}
-                        <div className="detailed-analysis-section" style={{ borderTop: '1px solid #f1f5f9', paddingTop: '10px' }}>
-                          {(() => {
-                            const method = (bank.calculationMethod || '').toLowerCase();
-                            const isCombined = method.includes('combined') || method.includes('dual') || method.includes('both');
-                            const isFoir = method.includes('foir');
-                            const isMultiplier = method.includes('multiplier');
-                            
-                            const showFoir = isCombined || isFoir || (!isMultiplier);
-                            const showMultiplier = isCombined || isMultiplier || (!isFoir);
-                            
-                            return (
-                              <div className="details-expanded-content" style={{ display: 'flex', flexDirection: 'column', gap: '8px', background: '#f8fafc', border: '1px solid #e2e8f0', padding: '12px 14px', borderRadius: '10px' }}>
-                                <div className="detail-row" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem' }}>
-                                  <span className="d-label" style={{ color: 'rgb(66, 66, 66)', fontWeight: 500 }}>Company Tier</span>
-                                  <span className="d-value" style={{ fontWeight: 700, color: 'rgb(66, 66, 66)' }}>Category {bank.category || 'A'}</span>
-                                </div>
-                                
-                                {showFoir && bank.details?.foirPercentage && (
-                                  <div className="detail-row" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem' }}>
-                                    <span className="d-label" style={{ color: 'rgb(66, 66, 66)', fontWeight: 500 }}>FOIR Cap</span>
-                                    <span className="d-value" style={{ fontWeight: 700, color: '#1E40AF' }}>{bank.details.foirPercentage}</span>
-                                  </div>
-                                )}
-
-                                {showMultiplier && bank.details?.multiplier && (
-                                  <div className="detail-row" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem' }}>
-                                    <span className="d-label" style={{ color: 'rgb(66, 66, 66)', fontWeight: 500 }}>Multiplier</span>
-                                    <span className="d-value" style={{ fontWeight: 700, color: '#1E40AF' }}>{bank.details.multiplier}</span>
-                                  </div>
-                                )}
-
-                                {(bank.incentiveConsidered > 0 || bank.details?.incentiveConsidered > 0) && (
-                                  <div className="detail-row" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', color: '#1E40AF' }}>
-                                    <span className="d-label" style={{ fontWeight: 500 }}>Incentive Credit</span>
-                                    <span className="d-value" style={{ fontWeight: 750 }}>+{formatNumber(bank.incentiveConsidered || bank.details.incentiveConsidered)}</span>
-                                  </div>
-                                )}
-
-                                {(bank.ccObligation > 0 || bank.details?.creditCardObligation > 0) && (
-                                  <div className="detail-row" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', color: 'rgb(66, 66, 66)' }}>
-                                    <span className="d-label" style={{ fontWeight: 500 }}>CC Obligation Deduction</span>
-                                    <span className="d-value" style={{ fontWeight: 750 }}>-{formatNumber(bank.ccObligation || bank.details.creditCardObligation)}</span>
-                                  </div>
-                                )}
-
-                                {bank.nonSelectedEMI > 0 && (
-                                  <div className="detail-row" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', color: 'rgb(66, 66, 66)' }}>
-                                    <span className="d-label" style={{ fontWeight: 500 }}>External EMI Adjustment</span>
-                                    <span className="d-value" style={{ fontWeight: 750 }}>-{formatNumber(bank.nonSelectedEMI)}</span>
-                                  </div>
-                                )}
-                                
-                                {bank.details?.limitingFactor && (
-                                  <div className="detail-row" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', borderTop: '1px solid #e2e8f0', paddingTop: '6px', marginTop: '4px' }}>
-                                    <span className="d-label" style={{ color: 'rgb(66, 66, 66)', fontWeight: 500 }}>Limiting Parameter</span>
-                                    <span className="d-value" style={{ color: '#F58220', fontWeight: 700 }}>{bank.details.limitingFactor}</span>
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })()}
-                        </div>
-                      </>
-                    ) : (
-                      <div className="rejected-body">
-                        {(bank.btNotAllowed || bank.isBTMode || bank.reason?.toLowerCase().includes('not allow') || bank.reason?.toLowerCase().includes('fresh funding')) ? (
-                          <div style={{
-                            background: '#FEF2F2',
-                            border: '1.5px solid #F87171',
-                            borderRadius: '8px',
-                            padding: '12px 14px',
-                            marginBottom: '10px'
-                          }}>
-                            <div style={{ color: '#991B1B', fontWeight: 800, fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
-                              <span>🚫</span>
-                              <span>Not Allowed</span>
-                            </div>
-                            <div style={{ color: '#B91C1C', fontSize: '0.82rem', lineHeight: '1.4' }}>
-                              {bank.reason || 'Balance Transfer is not permitted as per bank policy.'}
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="rejection-reason">
-                            <span style={{ fontWeight: 'bold' }}>Exclusion:</span> {bank.reason || 'Criteria mismatch'}
-                          </div>
-                        )}
-                        {bank.category && (
-                          <div className="rejected-meta" style={{ marginTop: '8px', color: 'rgb(66, 66, 66)', fontSize: '0.78rem' }}>
-                            Identified Profile: Category {bank.category}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="details-grid">
-                    {((isODMode || bank.isOD) && (isODBT || bank.isODBT)) ? (
-                      <>
-                        <div className="detail">
-                          <span className="detail-label" style={{ color: '#475569', fontWeight: 700, fontSize: '0.72rem' }}>
-                            USED LIMIT INTEREST
-                          </span>
-                          <span className="detail-value" style={{ color: '#059669', fontWeight: 800 }}>
-                            ₹{Number(bank.monthlyInterestOnUsed || 0).toLocaleString('en-IN')}/mo
-                          </span>
-                        </div>
-                        <div className="detail">
-                          <span className="detail-label" style={{ color: '#475569', fontWeight: 700, fontSize: '0.72rem' }}>
-                            OD ROI
-                          </span>
-                          <span className="detail-value" style={{ color: '#059669', fontWeight: 800 }}>{bank.interestRate}%</span>
-                        </div>
-                        <div className="detail">
-                          <span className="detail-label" style={{ color: '#475569', fontWeight: 700, fontSize: '0.72rem' }}>
-                            FREE LIMIT
-                          </span>
-                          <span className="detail-value" style={{ color: '#0284C7', fontWeight: 800 }}>{formatCurrency(bank.availableODLimit)}</span>
-                        </div>
-                      </>
-                    ) : (isODMode || bank.isOD) ? (
-                      <>
-                        <div className="detail">
-                          <span className="detail-label" style={{ color: '#475569', fontWeight: 700, fontSize: '0.72rem' }}>
-                            DAILY PER ₹1L
-                          </span>
-                          <span className="detail-value" style={{ color: '#059669', fontWeight: 800 }}>
-                            ₹{bank.dailyInterestPerLakh || Math.round((100000 * ((bank.interestRate || 10.75) / 100)) / 365)}/day
-                          </span>
-                        </div>
-                        <div className="detail">
-                          <span className="detail-label" style={{ color: '#475569', fontWeight: 700, fontSize: '0.72rem' }}>
-                            OD ROI
-                          </span>
-                          <span className="detail-value" style={{ color: '#059669', fontWeight: 800 }}>{bank.interestRate}%</span>
-                        </div>
-                        <div className="detail">
-                          <span className="detail-label" style={{ color: '#475569', fontWeight: 700, fontSize: '0.72rem' }}>
-                            FACILITY
-                          </span>
-                          <span className="detail-value" style={{ color: '#1E40AF', fontWeight: 750 }}>Flexi OD</span>
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div className="detail">
-                          <span className="detail-label" style={{ color: '#475569', fontWeight: 700, fontSize: '0.72rem' }}>
-                            {bank.isTopUp ? 'TOP-UP EMI' : 'EMI'}
-                          </span>
-                          <span className="detail-value" style={{ color: '#1E40AF' }}>
-                            {formatNumber(bank.monthlyEMI)}
-                          </span>
-                        </div>
-                        <div className="detail">
-                          <span className="detail-label" style={{ color: '#475569', fontWeight: 700, fontSize: '0.72rem' }}>
-                            MIN ROI
-                          </span>
-                          <span className="detail-value" style={{ color: '#F58220' }}>{bank.interestRate}%</span>
-                        </div>
-                        <div className="detail">
-                          <span className="detail-label" style={{ color: '#475569', fontWeight: 700, fontSize: '0.72rem' }}>
-                            MAX TENURE
-                          </span>
-                          <span className="detail-value" style={{ color: 'rgb(66, 66, 66)' }}>{bank.maxTenure || bank.loanTenure || bank.tenure}Y</span>
-                        </div>
-                      </>
-                    )}
-                  </div>
-                </div>
-              ))}
-        </div>
-      </div>
-
-      {/* Floating Submit Bar */}
-      {eligibleBanks.length > 0 && (
-        <div className="selection-submit-bar">
-          <div>
-            <div style={{ color: '#111827', fontWeight: 750, fontSize: '1rem', fontFamily: 'Outfit, sans-serif' }}>
-              {selectedBanks.length} Bank{selectedBanks.length !== 1 ? 's' : ''} Selected
-            </div>
-            <div style={{ fontSize: '0.82rem', color: '#64748b' }}>
-              Select the banks you prefer to proceed with
-            </div>
-          </div>
-
-          <button 
-            onClick={handleSubmitSelection}
-            disabled={selectedBanks.length === 0 || submitting}
-            className="table-submit-btn"
-            style={{ margin: 0 }}
-          >
-            {submitting ? 'Processing...' : 'Proceed with Selected Banks'}
-          </button>
-        </div>
-      )}
-
-      {/* Submission Status Overlay */}
-      {submitStatus && (
-        <div className="status-overlay" style={{
-          position: 'fixed',
-          top: 0, left: 0, right: 0, bottom: 0,
-          background: 'rgba(0,0,0,0.6)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 2000,
-          backdropFilter: 'blur(4px)'
-        }}>
-          <div style={{
-            background: '#ffffff',
-            border: `2px solid ${submitStatus === 'success' ? '#16a34a' : '#ef4444'}`,
-            padding: '40px',
-            borderRadius: '20px',
-            textAlign: 'center',
-            maxWidth: '500px',
-            boxShadow: '0 20px 50px rgba(0,0,0,0.15)',
-            color: '#111827'
-          }}>
-            <div style={{ fontSize: '3rem', marginBottom: '20px' }}>
-              {submitStatus === 'success' ? '✅' : '❌'}
-            </div>
-            <h3 style={{ fontSize: '1.5rem', marginBottom: '10px', color: '#111827', fontFamily: 'Outfit, sans-serif', fontWeight: 750 }}>
-              {submitStatus === 'success' ? 'Application Received!' : 'Submission Failed'}
-            </h3>
-            <p style={{ color: '#4b5563', marginBottom: '30px', fontSize: '0.95rem' }}>
-              {submitStatus === 'success' 
-                ? 'Your preferred banks have been notified. Our customer support team will contact you shortly to process your application.'
-                : 'There was an error communicating with our server. Please try again or contact support.'}
-            </p>
-            <button 
-              onClick={() => setSubmitStatus(null)}
-              style={{
-                background: '#F58220',
-                color: '#ffffff',
-                border: 'none',
-                padding: '12px 36px',
-                borderRadius: '50px',
-                fontWeight: 700,
-                fontSize: '0.95rem',
-                cursor: 'pointer'
-              }}
-            >
-              Close
-            </button>
-          </div>
-        </div>
-      )}
-    </div>
+    </main>
   );
 };
 

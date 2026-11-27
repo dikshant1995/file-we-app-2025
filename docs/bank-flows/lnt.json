@@ -1,0 +1,752 @@
+{
+  "id": "lnt",
+  "name": "L&T Finance",
+  "codeFile": "src/banks/lnt/calculator.js",
+  "policyFile": "src/config/lntBankPolicy.js",
+  "overview": "L&T uses its own company list to find the category. It checks age, CIBIL 720+, salary 25,000+, no new-to-credit and no existing L&T loan, then gives the lowest of: FOIR capacity, salary × multiplier and the ₹30L cap. FOIR % and multiplier both depend on the income slab (below ₹50K / ₹50K–₹1L / ₹1L–₹2L / ₹2L+), and ROI depends on the loan amount (below ₹10L / ₹10L–₹20L / ₹20L+). Same-bank rule (owner 2026-11-26): if the customer already has a running personal loan with this lender, this lender's card shows a TOP-UP (capacity minus that loan's outstanding; needs 6-12 EMIs paid) instead of a fresh or BT offer - in fresh-loan and BT requests alike. OD limits are a separate product and are not affected. BT type not allowed (owner 2026-11-27): when the customer selects a BT type this lender does not take (count 0 on the dashboard, e.g. credit-card BT), the lender is still shown in the results, marked not allowed with the reason - it is no longer hidden. Card dues that are NOT transferred always count as an obligation (card obligation % of outstanding), whether or not the lender allows card BT.",
+  "flowchart": [
+    {
+      "type": "start",
+      "text": "Customer details received"
+    },
+    {
+      "type": "process",
+      "text": "Category = L&T company list (Super CAT A / CAT A–D); not found → form category, else B (code); Govt employee → Govt · company listed twice: negative wins, else the lower category"
+    },
+    {
+      "type": "decision",
+      "text": "If BT list has a L&T loan: this card becomes a Top-up from L&T (EMIs paid 6–12+?)",
+      "no": "Yes but EMIs < 6–12 → Top-up card: not eligible. Top-up cards are shown last",
+      "yes": "No L&T loan in BT → continue"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has credit cards: is card BT allowed? (dashboard CC BT 0 = No)",
+      "no": "L&T not shown in results"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has personal loans: PL ≤ 6 (dashboard PL BT 6)?",
+      "no": "Reject: max 6 PL BT"
+    },
+    {
+      "type": "decision",
+      "text": "Age between 21 and 60 (same for Govt)?",
+      "no": "Reject: age"
+    },
+    {
+      "type": "decision",
+      "text": "CIBIL blank or ≥ 720?",
+      "no": "Reject: CIBIL below 720"
+    },
+    {
+      "type": "decision",
+      "text": "Net salary ≥ ₹25,000?",
+      "no": "Reject: min salary"
+    },
+    {
+      "type": "decision",
+      "text": "Company not in lnt list (unlisted): min ₹25K (age < 30: ₹30K); ROI = Cat D rate + 2%?",
+      "no": "Reject: below unlisted minimum salary"
+    },
+    {
+      "type": "decision",
+      "text": "Not new to credit (CIBIL not -1 / 0)? (code)",
+      "no": "Reject: NTC not funded"
+    },
+    {
+      "type": "decision",
+      "text": "Total exp ≥ 6 months and total experience ≥ 6 months (code)?",
+      "no": "Reject: experience"
+    },
+    {
+      "type": "process",
+      "text": "Income = net salary + incentive × 0%"
+    },
+    {
+      "type": "process",
+      "text": "FOIR / multiplier by category row and income: <50K / 50K–<1L / 1L–<2L / ≥2L (Excel: SA/A/B/Govt have a multiplier, 18×, only below ₹50K — from ₹50K they are FOIR only; C and D have FOIR + multiplier in every slab)"
+    },
+    {
+      "type": "process",
+      "text": "Obligations = running loan EMIs (BT loans excluded) + 5% of card outstanding"
+    },
+    {
+      "type": "decision",
+      "text": "EMI room = income × FOIR − obligations > 0?",
+      "no": "Reject: EMIs use up FOIR"
+    },
+    {
+      "type": "process",
+      "text": "Tenure = min(72 months, months to retirement at 60, requested tenure)"
+    },
+    {
+      "type": "decision",
+      "text": "At least 12 months to retirement?",
+      "no": "Reject: too close to retirement"
+    },
+    {
+      "type": "process",
+      "text": "Cap = ₹30L; Cat D living in a rented house → ₹20L; marital status Single (bachelor) → max ₹20L"
+    },
+    {
+      "type": "process",
+      "text": "ROI: loan = ₹30L (max) → SA/A 10.99 (owned house AND income ≥ ₹1.75L AND CIBIL ≥ 775; else 12; blank house = not owned) · B/Govt 11.50 · C 13.50 · D 14 (assumed); else ≥20L 12 (C 13.5, D 14) · 10–20L 14 (D 14.5) · <10L 14 (D 14.5)"
+    },
+    {
+      "type": "process",
+      "text": "Eligible = min(FOIR capacity at ROI, (income − obligations) × multiplier, cap); re-pick ROI, up to 6 rounds"
+    },
+    {
+      "type": "decision",
+      "text": "Eligible ≥ ₹1,00,000?",
+      "no": "Reject: below min loan"
+    },
+    {
+      "type": "process",
+      "text": "Offer = max amount at max tenure, EMI at ROI & tenure"
+    },
+    {
+      "type": "decision",
+      "text": "BT case: eligible ≥ total BT outstanding?",
+      "no": "Reject: cannot clear BT"
+    },
+    {
+      "type": "end",
+      "text": "Offer: amount, ROI, tenure, EMI"
+    }
+  ],
+  "steps": [
+    {
+      "no": 1,
+      "title": "Company category",
+      "dependsOn": [
+        "Company name",
+        "Employment type",
+        "Category selected on the form (fallback only)"
+      ],
+      "source": "public/data/lt_companies.json (Company Category List): 82,723 companies, 5 raw labels",
+      "how": "Government employee → category 'Govt' (no lookup). Otherwise the company name is looked up (exact match after normalising, never a partial match) in L&T's list (key 'lt'). The raw label is kept and also converted by mapCategoryToConfigKey: 'Super CAT A' → Super A, 'CAT A' → A, 'CAT B' → B, 'CAT C' → C, 'CAT D' → D. If the company is not in the list, the category the customer chose on the form is used, and if nothing was chosen the code uses 'B'. A category of 'Caution' is rejected straight away (no L&T label maps to Caution today). When rows are picked from the policy tables, the raw label is tried first, then the converted one (rowForCategory).",
+      "table": {
+        "headers": [
+          "Raw label in L&T list",
+          "Companies",
+          "Category used by code"
+        ],
+        "rows": [
+          [
+            "CAT D",
+            "29,456",
+            "D"
+          ],
+          [
+            "CAT B",
+            "25,026",
+            "B"
+          ],
+          [
+            "CAT C",
+            "22,231",
+            "C"
+          ],
+          [
+            "CAT A",
+            "4,960",
+            "A"
+          ],
+          [
+            "Super CAT A",
+            "1,050",
+            "Super A"
+          ],
+          [
+            "Not in list",
+            "-",
+            "Category picked on form, else B"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "calculateLoanEligibility realLoanService.js:421-456; getCompanyCategoriesForBanks companyDatabaseService.js:203; mapCategoryToConfigKey companyDatabaseService.js:464; Caution check realLoanService.js:234"
+    },
+    {
+      "no": 2,
+      "title": "Basic eligibility checks",
+      "dependsOn": [
+        "Age",
+        "CIBIL score",
+        "Net salary",
+        "Work experience (total and current)",
+        "Existing loans with L&T"
+      ],
+      "source": "policy.demographics (Demographic & Age Rules) + constants in calculator.js",
+      "how": "Checked in this order; the first failure rejects. (1) Age: rejected if age < 21 or age > 60 (demographics.minAge / maxAge). The same max 60 is used for Govt; maxAgeGovt is not read. (2) CIBIL: rejected if CIBIL is above 0 and below 720 (demographics.minCibilScore). If CIBIL is blank this check is skipped. (3) Salary: rejected if net salary < ₹25,000 (demographics.minSalary). Same for every category; the minSalary column in the Loan Capping rows is NOT read. Incentive is not counted here. (4) New to credit (CIBIL -1 or 0): rejected (constant ALLOW_NTC = false). (5) Existing L&T loan: if not a BT case and any existing loan's lender text contains 'l&t', 'l & t' or 'lnt', rejected. It looks at every loan type, not only personal loans. (6) Total experience must be ≥ 6 months (demographics.minExperienceTotal). Current-company experience must be ≥ 6 months (constant; demographics.minExperienceCurrent is NOT read). The form's experience choice becomes months like this: 'below 3 months' = 2, '3 to 24 months' = 12, 'above 24 months' = 25.",
+      "table": {
+        "headers": [
+          "Check",
+          "Rule in code",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Min age",
+            "age < value → reject",
+            "21"
+          ],
+          [
+            "Max age (all, incl. Govt)",
+            "age > value → reject",
+            "60"
+          ],
+          [
+            "Min CIBIL",
+            "0 < CIBIL < value → reject (blank CIBIL passes)",
+            "720"
+          ],
+          [
+            "Min net salary",
+            "salary < value → reject",
+            "₹25,000"
+          ],
+          [
+            "New to credit (-1 / 0)",
+            "reject",
+            "always"
+          ],
+          [
+            "Existing L&T loan (non-BT)",
+            "reject",
+            "always"
+          ],
+          [
+            "Total experience",
+            "months < value → reject",
+            "6"
+          ],
+          [
+            "Current company experience",
+            "months < value → reject",
+            "6 (code constant)"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "evaluateLender realLoanService.js:274-289; dashboardRules.ageLimits/minSalary policyHelpers.js:172-178; rules.checkEligibility lnt/calculator.js:37-45; experienceGate policyHelpers.js:214"
+    },
+    {
+      "no": 3,
+      "title": "Balance-transfer checks",
+      "dependsOn": [
+        "Loans/cards selected for BT",
+        "Their lender",
+        "Their outstanding",
+        "Net salary"
+      ],
+      "source": "policy.demographics plBtAllowedCount / ccBtAllowedCount / totalBtCaseCap / maxCreditCardBTMultiplier",
+      "how": "Runs only when the customer wants BT, and before the age/CIBIL checks. In order: (1) any BT loan whose lender text contains 'l&t' or 'lnt' → reject (same lender). (2) if PL count limit and card count limit are both 0 → reject (not the case here). (3) more card BTs than 0 → reject: L&T does not allow credit-card BT. (4) more than 6 PL BTs → reject. (5) more than 6 loans in total → reject. (6) card BT outstanding > 6 × salary → reject (can't happen here since card BT is 0). The allowPlBt / allowCcBt true/false flags are not read; only the counts are. A loan is a 'card' if its type contains 'card', 'cc' or 'credit'; an 'app loan' if it contains 'app'; anything else is a PL. App loans have no own limit for L&T. The EMIs of BT loans are removed from obligations (Step 7). At the end (Step 11) if the eligible amount is less than the total BT outstanding → not eligible.",
+      "table": {
+        "headers": [
+          "Limit",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Max personal-loan BT",
+            "6"
+          ],
+          [
+            "Max credit-card BT",
+            "0 (not allowed)"
+          ],
+          [
+            "Max loans in one BT",
+            "6"
+          ],
+          [
+            "Card BT outstanding limit",
+            "6 × monthly salary (not reachable)"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "evaluateLender realLoanService.js:244-271 and 405; dashboardRules.btLimits policyHelpers.js:185; sameLender realLoanService.js:218"
+    },
+    {
+      "no": 4,
+      "title": "Income counted",
+      "dependsOn": [
+        "Net salary",
+        "Average incentive"
+      ],
+      "source": "policy.demographics.incentivePercent",
+      "how": "Income = net salary + (average incentive × incentivePercent ÷ 100, rounded). incentivePercent is 0, so income = net salary only. This income is used for the FOIR slab, multiplier and special-rate check.",
+      "table": {
+        "headers": [
+          "Field",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Incentive counted",
+            "0%"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "evaluateLender realLoanService.js:292-295; dashboardRules.incentivePercent policyHelpers.js:179"
+    },
+    {
+      "no": 5,
+      "title": "FOIR",
+      "dependsOn": [
+        "Category",
+        "Income"
+      ],
+      "source": "policy.foirMultiplier row for the category: slab1Foir / slab2Foir / slab3Foir / maxFoir",
+      "how": "Code picks the category row, then the column by income: income ≥ ₹2,00,000 → maxFoir; else ≥ ₹1,00,000 → slab3Foir; else ≥ ₹50,000 → slab2Foir; else → slab1Foir. Boundaries are constants in code (50000, 100000, 200000). Exactly ₹50,000 is in the ₹50K–₹1L slab. FOIR limit = income × FOIR %. EMI room = FOIR limit − obligations; if room ≤ 0 → reject.",
+      "table": {
+        "headers": [
+          "Category",
+          "Income < ₹50K",
+          "₹50K to < ₹1L",
+          "₹1L to < ₹2L",
+          "≥ ₹2L"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "55%",
+            "70%",
+            "75%",
+            "80%"
+          ],
+          [
+            "A",
+            "55%",
+            "70%",
+            "75%",
+            "80%"
+          ],
+          [
+            "B",
+            "55%",
+            "70%",
+            "75%",
+            "80%"
+          ],
+          [
+            "C",
+            "50%",
+            "60%",
+            "70%",
+            "75%"
+          ],
+          [
+            "D",
+            "50%",
+            "55%",
+            "65%",
+            "70%"
+          ],
+          [
+            "Govt",
+            "55%",
+            "70%",
+            "75%",
+            "80%"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "rules.foirAndMultiplier lnt/calculator.js:47-54; EMI room realLoanService.js:302-310"
+    },
+    {
+      "no": 6,
+      "title": "Multiplier",
+      "dependsOn": [
+        "Category",
+        "Income",
+        "Obligations"
+      ],
+      "source": "policy.foirMultiplier row: mult1 / mult2 / mult3 / mult4",
+      "how": "Same income slabs as FOIR: < ₹50K → mult1, ₹50K–<₹1L → mult2, ₹1L–<₹2L → mult3, ≥ ₹2L → mult4. An empty (null) multiplier means FOIR only for that slab: Super A, A, B and Govt have mult2 / mult3 / mult4 empty (owner 2026-11-27, Excel LNT rows 26-28), so from ₹50K their loan is limited only by FOIR and the ₹30L cap. The single 'multiplier' column (24/20/16) is NOT read. Multiplier capacity = (income − total obligations) × multiplier, so existing EMIs also reduce it.",
+      "table": {
+        "headers": [
+          "Category",
+          "Income < ₹50K",
+          "₹50K to < ₹1L",
+          "₹1L to < ₹2L",
+          "≥ ₹2L"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "18×",
+            "20×",
+            "24×",
+            "24×"
+          ],
+          [
+            "A",
+            "18×",
+            "20×",
+            "24×",
+            "24×"
+          ],
+          [
+            "B",
+            "18×",
+            "20×",
+            "24×",
+            "24×"
+          ],
+          [
+            "C",
+            "16×",
+            "18×",
+            "20×",
+            "20×"
+          ],
+          [
+            "D",
+            "14×",
+            "15×",
+            "16×",
+            "16×"
+          ],
+          [
+            "Govt",
+            "18×",
+            "20×",
+            "24×",
+            "24×"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "rules.foirAndMultiplier lnt/calculator.js:47-54; multiplierAmount realLoanService.js:324"
+    },
+    {
+      "no": 7,
+      "title": "Existing obligations",
+      "dependsOn": [
+        "Existing loan EMIs",
+        "Credit-card outstanding",
+        "BT selection"
+      ],
+      "source": "policy.foirMultiplier row ccObligation",
+      "how": "Loan obligation = sum of EMIs of listed running loans that are not being transferred. If no loan list was given, it is the EMI typed on the form minus the BT loans' EMI (never below 0). Card obligation = 5% of total outstanding on credit cards not marked for BT (ccObligation of the category row; all rows are 5). No special rule for gold loan / KCC: their EMI counts like any loan. Total obligations = loan EMIs + card obligation.",
+      "table": {
+        "headers": [
+          "Item",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Credit card",
+            "5% of outstanding (all categories)"
+          ],
+          [
+            "Running loans",
+            "full EMI"
+          ],
+          [
+            "Gold loan / KCC",
+            "full EMI (no special rule)"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "buildProfile realLoanService.js:134-151; standardRules.loanObligations realLoanService.js:64; ccObligationFromFoirRow policyHelpers.js:210; realLoanService.js:302-306"
+    },
+    {
+      "no": 8,
+      "title": "Tenure",
+      "dependsOn": [
+        "Category",
+        "Age",
+        "Employment type",
+        "Requested tenure"
+      ],
+      "source": "policy.tenureRules maxMonths; policy.demographics retirementSalaried / retirementGovt",
+      "how": "Max tenure = maxMonths of the category row (72 for all). Then capped by months left to retirement = floor((retirement age − age) × 12); retirement age is 60 for both private and Govt. If less than 12 months are left → reject. If the customer asked for a tenure (years × 12), the smaller of that and the max is used. Example: age 58 → 24 months.",
+      "table": {
+        "headers": [
+          "Item",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Max tenure (all categories)",
+            "72 months"
+          ],
+          [
+            "Retirement age private",
+            "60"
+          ],
+          [
+            "Retirement age Govt",
+            "60"
+          ],
+          [
+            "Min months left",
+            "12, else reject"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "dashboardRules.maxTenureMonths policyHelpers.js:201; evaluateLender realLoanService.js:313-321"
+    },
+    {
+      "no": 9,
+      "title": "Loan limits",
+      "dependsOn": [
+        "Category",
+        "Living status (rented)"
+      ],
+      "source": "policy.loanCapping row: maxLoan, rentedCap, minLoan",
+      "how": "Cap = maxLoan of the category row (₹30,00,000 for all). If the row has a rentedCap and the living status text contains 'rent', cap = smaller of maxLoan and rentedCap. Only the D row has rentedCap (₹25,00,000). bachelorCap is not read. Min loan = minLoan of the row (₹1,00,000); if the final eligible amount is below it → reject.",
+      "table": {
+        "headers": [
+          "Category",
+          "Max loan",
+          "Max if rented",
+          "Min loan"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "₹30,00,000",
+            "same",
+            "₹1,00,000"
+          ],
+          [
+            "A",
+            "₹30,00,000",
+            "same",
+            "₹1,00,000"
+          ],
+          [
+            "B",
+            "₹30,00,000",
+            "same",
+            "₹1,00,000"
+          ],
+          [
+            "C",
+            "₹30,00,000",
+            "same",
+            "₹1,00,000"
+          ],
+          [
+            "D",
+            "₹30,00,000",
+            "₹25,00,000",
+            "₹1,00,000"
+          ],
+          [
+            "Govt",
+            "₹30,00,000",
+            "same",
+            "₹1,00,000"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "rules.maxLoan lnt/calculator.js:69-75; dashboardRules.minLoan policyHelpers.js:198; realLoanService.js:339-342"
+    },
+    {
+      "no": 10,
+      "title": "Interest rate (ROI)",
+      "dependsOn": [
+        "Category",
+        "Loan amount",
+        "Living status",
+        "Income",
+        "CIBIL"
+      ],
+      "source": "policy.interestRates row: specialRate, roi20Lto30L, roi10Lto20L, roi1Lto10L (fallback roiBelow10L)",
+      "how": "First the special rate: if the row has specialRate AND category is Super A or A AND living status contains 'own' AND income ≥ ₹1,75,000 AND CIBIL ≥ 775 → specialRate (10.99%) for any amount. Otherwise by loan amount: amount ≥ ₹20,00,000 → roi20Lto30L; else amount ≥ ₹10,00,000 → roi10Lto20L; else → roi1Lto10L (if empty, roiBelow10L). There is no upper end for the ₹20L–₹30L slab (cap is 30L anyway). Columns minRoi, maxRoi, defaultRoi, roiAbove15L, roi10Lto15L are NOT read. Note: for Super A, A, B and Govt the ₹10L–₹20L rate (14%) is HIGHER than both the lower slab (13.5%) and the higher slab (11.5%).",
+      "table": {
+        "headers": [
+          "Category",
+          "< ₹10L",
+          "₹10L to < ₹20L",
+          "≥ ₹20L",
+          "Special rate"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "13.50%",
+            "14.00%",
+            "11.50%",
+            "10.99%"
+          ],
+          [
+            "A",
+            "13.50%",
+            "14.00%",
+            "11.50%",
+            "10.99%"
+          ],
+          [
+            "B",
+            "13.50%",
+            "14.00%",
+            "11.50%",
+            "-"
+          ],
+          [
+            "C",
+            "14.00%",
+            "14.00%",
+            "13.50%",
+            "-"
+          ],
+          [
+            "D",
+            "15.00%",
+            "14.50%",
+            "14.00%",
+            "-"
+          ],
+          [
+            "Govt",
+            "13.50%",
+            "14.00%",
+            "11.50%",
+            "-"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "rules.interestRate lnt/calculator.js:56-67"
+    },
+    {
+      "no": 11,
+      "title": "Final eligible amount and EMI",
+      "dependsOn": [
+        "EMI room",
+        "Multiplier capacity",
+        "Cap",
+        "ROI",
+        "Tenure",
+        "Requested amount"
+      ],
+      "source": "Engine (same for every lender)",
+      "how": "(a) First ROI is picked for the smaller of cap and multiplier capacity. (b) FOIR capacity = largest loan whose EMI at that ROI and tenure fits in the EMI room. (c) Eligible = smallest of FOIR capacity, multiplier capacity, cap. (d) ROI is picked again for that amount; if it changed, repeat from (b), at most 6 rounds. Then rounded down to the rupee. (e) Below min loan (₹1L) → reject. (f) If the customer typed a wanted amount smaller than the eligible amount, the loan = wanted amount and the ROI is picked again for it (so asking ₹12L can mean 14% while asking ₹8L means 13.5%). (g) EMI = normal reducing-balance EMI. (h) 'Limited by' label: cap if eligible = cap, else multiplier if eligible = multiplier capacity, else FOIR. Because L&T's ROI goes up at ₹10L, step (d) can flip between 13.5% and 14% and stop after 6 rounds with the amount worked out at 13.5% but shown at 14%. Real run: salary ₹1,00,000, EMIs ₹54,500 → EMI room ₹20,500, result ₹10,07,918 at 14%, EMI ₹20,769 (more than the room).",
+      "table": null,
+      "notOnDashboard": true,
+      "code": "evaluateLender realLoanService.js:323-355 and 400-414; principalFor / emiFor policyHelpers.js"
+    }
+  ],
+  "example": {
+    "profile": "Category A (given directly, as in scripts/check-eligibility.mjs profile 'A 60k'), net salary ₹60,000, age 30, CIBIL 760, Mumbai, experience 'above 24 months', no loans, no cards, no BT, no wanted amount or tenure.",
+    "walkthrough": [
+      "Step 1: Category A (the test sets it directly; live, it comes from the L&T list).",
+      "Step 2: Age 30 is within 21–60. CIBIL 760 ≥ 720. Salary ₹60,000 ≥ ₹25,000. Not new to credit. No L&T loan. Experience 25 months ≥ 6 total and ≥ 6 current. Pass.",
+      "Step 3: No BT.",
+      "Step 4: Income = ₹60,000 (incentive 0%).",
+      "Step 5: ₹60,000 is ≥ ₹50K and < ₹1L → slab2Foir 70%. FOIR limit = ₹42,000. EMI room = ₹42,000.",
+      "Step 6: mult2 = 20×. Multiplier capacity = ₹60,000 × 20 = ₹12,00,000.",
+      "Step 7: Obligations ₹0.",
+      "Step 8: Max 72 months; 30 years to retirement at 60 → 72 months.",
+      "Step 9: Cap ₹30,00,000 (not D). Min loan ₹1,00,000.",
+      "Step 10: First ROI for min(₹30L, ₹12L) = ₹12L → ₹10L–₹20L slab → 14%. No special rate (salary below ₹1.75L).",
+      "Step 11: FOIR capacity at 14%/72 months for ₹42,000 = ₹20,38,267. Smallest of ₹20,38,267 / ₹12,00,000 / ₹30,00,000 = ₹12,00,000. ROI for ₹12L is still 14% → stop."
+    ],
+    "result": "Max eligible ₹12,00,000 at 14% for 72 months, EMI ₹24,727 (limited by salary multiplier 20×). If the customer asks for ₹8,00,000 the ROI becomes 13.5% and EMI ₹16,271."
+  },
+  "example2": {
+    "profile": "Category Super A, net salary ₹1,80,000, age 40, CIBIL 780, Mumbai, living status 'Owned', experience above 24 months, no loans.",
+    "walkthrough": [
+      "Step 2: All checks pass.",
+      "Step 5: Income ₹1,80,000 is ≥ ₹1L and < ₹2L → slab3Foir 75%. EMI room ₹1,35,000.",
+      "Step 6: mult3 24× → ₹43,20,000.",
+      "Step 9: Cap ₹30,00,000.",
+      "Step 10: Super A + 'Owned' + income ≥ ₹1,75,000 + CIBIL ≥ 775 → special rate 10.99%.",
+      "Step 11: FOIR capacity at 10.99%/72 months = ₹70,94,451. Smallest = cap ₹30,00,000."
+    ],
+    "result": "Max eligible ₹30,00,000 at 10.99% for 72 months, EMI ₹57,087 (limited by lender cap). Same income as category D with living status 'Rented' (₹2,00,000 salary) gives ₹25,00,000 at 14% (rented cap)."
+  },
+  "codeOnlyRules": [
+    {
+      "rule": "New-to-credit (CIBIL -1 or 0) rejected",
+      "value": "not allowed",
+      "where": "calculator.js constant ALLOW_NTC = false",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Minimum months in current company",
+      "value": "6",
+      "where": "calculator.js constant MIN_EXPERIENCE_CURRENT_MONTHS (policy minExperienceCurrent is ignored)",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Existing L&T loan (any type, matched on lender name) rejected unless BT",
+      "value": "reject",
+      "where": "calculator.js constant REJECT_IF_EXISTING_LNT_LOAN = true",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Income slab boundaries for FOIR and multiplier",
+      "value": "₹50,000 / ₹1,00,000 / ₹2,00,000 (≥)",
+      "where": "calculator.js constants SLAB2_FROM, SLAB3_FROM, SLAB4_FROM",
+      "dashboardStatus": "shown as text on dashboard (column labels only)"
+    },
+    {
+      "rule": "Special-rate conditions",
+      "value": "Super A or A, living status contains 'own', income ≥ ₹1,75,000, CIBIL ≥ 775",
+      "where": "calculator.js constants SPECIAL_RATE_MIN_SALARY, SPECIAL_RATE_MIN_CIBIL; category list in interestRate()",
+      "dashboardStatus": "shown as text on dashboard (specialRateCondition text is not read)"
+    },
+    {
+      "rule": "ROI amount boundaries",
+      "value": "₹10,00,000 and ₹20,00,000 (≥)",
+      "where": "calculator.js interestRate(), 10 * L and 20 * L",
+      "dashboardStatus": "shown as text on dashboard (column labels only)"
+    },
+    {
+      "rule": "Rented cap applies when living status contains 'rent'",
+      "value": "text match",
+      "where": "calculator.js livingIs()",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Form experience choice to months",
+      "value": "below 3m = 2, 3–24m = 12, above 24m = 25",
+      "where": "realLoanService.js experienceMonths (line 128)",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Blank CIBIL skips the CIBIL check",
+      "value": "passes",
+      "where": "realLoanService.js:279",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Category when company not found and none chosen",
+      "value": "B",
+      "where": "realLoanService.js:445",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "ROI re-check rounds",
+      "value": "max 6",
+      "where": "realLoanService.js:328",
+      "dashboardStatus": "not on dashboard"
+    }
+  ],
+  "toVerify": [
+    "ROI for Super A / A / B / Govt is 13.5% below ₹10L, 14% for ₹10L–₹20L and 11.5% from ₹20L. A bigger loan in the middle slab costs more than a smaller one. Is that right?",
+    "Near ₹10L the ROI can flip between 13.5% and 14%. The engine then shows 14% on an amount worked out at 13.5%, so the EMI can be above the FOIR room (real run: room ₹20,500, EMI ₹20,769).",
+    "Govt uses the same max age 60 and retirement 60 as private. maxAgeGovt is not read.",
+    "Any loan from L&T (any product) blocks a new loan, matched only on the lender name text.",
+    "The minSalary column in Loan Capping (₹25,000) is ignored. Only demographics.minSalary is used.",
+    "Current-company experience is fixed at 6 months in code. The policy's minExperienceCurrent is not read.",
+    "A blank CIBIL passes the 720 check. Only -1 / 0 are treated as new to credit.",
+    "The special rate needs living status 'own'. It applies to Super A and A only, not Govt.",
+    "Columns not read by the code: interestRates minRoi / maxRoi / defaultRoi / roiAbove15L / roi10Lto15L; foirMultiplier multiplier; loanCapping bachelorCap / minSalary; tenureRules minMonths; demographics maxAgeGovt / minExperienceCurrent / allowPlBt / allowCcBt."
+  ]
+}

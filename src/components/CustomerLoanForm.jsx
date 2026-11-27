@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import './CustomerLoanForm.css';
-import { loadUniversalCompanies, getCompanySuggestions, initializeBankDatabases } from '../services/companyDatabaseService.js';
+import { fetchCompanySuggestions } from '../services/companyDatabaseService.js';
 import { indianStates, stateCityData } from '../data/locationData.js';
 
 export const LENDER_OPTIONS = [
@@ -48,6 +49,66 @@ export const DASHBOARD_TOPUP_BANKS = [
   { value: "Bandhan Bank", label: "Bandhan Bank" }
 ];
 
+/**
+ * Experience choice → months used by the bank rules (lower end of each range, so a bank's
+ * minimum is only passed when the customer surely meets it). Must match realLoanService.
+ */
+const experienceToMonths = (code) => ({
+  below_3m: 2, '3m_to_6m': 3, '6m_to_12m': 6, '1y_to_2y': 12, '3m_to_24m': 12, above_24m: 25
+}[code] ?? 25);
+
+const STEP_COUNT = 4;
+const FORM_TITLES = { pl: 'Personal loan eligibility', bt: 'Balance transfer check', topup: 'Loan top-up check', od: 'OD limit check' };
+const PRODUCT_NAMES = { pl: 'Personal Loan', bt: 'Balance Transfer', topup: 'Top-Up Loan', od: 'OD Limit' };
+const SIDE_NEXT = {
+  pl: ['We check your profile against 15+ bank policies', 'You see exact amount, EMI, rate & tenure per bank', 'You choose — nothing is sent until you do'],
+  bt: ['We check which banks take over your loans', 'You see the new EMI and your monthly saving', 'You choose — nothing is sent until you do'],
+  topup: ['We check today’s capacity at your loan’s bank', 'You see the top-up amount and its EMI', 'You choose — nothing is sent until you do'],
+  od: ['We check the 5 OD partner banks', 'You see each limit, rate and interest per ₹1 lakh', 'You choose — nothing is sent until you do']
+};
+
+/** Digits-only stored value → Indian comma format for display (state keeps plain digits). */
+const fmtNum = (v) => {
+  if (v === '' || v === null || v === undefined) return '';
+  const s = String(v);
+  return /^\d+$/.test(s) ? Number(s).toLocaleString('en-IN') : s;
+};
+const inr = (n) => '₹' + (Number(n) || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+const lenderLabel = (value) => {
+  if (!value) return '';
+  const hit = LENDER_OPTIONS.find(opt => opt.value === String(value).toLowerCase());
+  return hit ? hit.label : String(value);
+};
+/** Lenders in the list that are not our partner banks (no top-up / balance transfer from us). */
+const NON_PARTNER_LENDERS = ['other', 'sbi cards / sbi bank', 'rbl bank', 'standard chartered bank', 'hsbc bank'];
+/** Personal loan running with one of our partner banks. Only personal loans are topped up or transferred (owner 2026-11-27). */
+const isPartnerPL = (loan) => (loan.loanType || 'pl') === 'pl' && Boolean(loan.lender) && !NON_PARTNER_LENDERS.includes(String(loan.lender).toLowerCase());
+/** A loan row the customer left completely empty. */
+const isBlankLoanRow = (l) => !l.lender && !(parseFloat(l.monthlyEMI) > 0) && !(parseFloat(l.outstandingAmount) > 0) && !l.hlLoanAmount;
+/** House answer is two choices only; older saved answers ("owned - with family" etc.) map onto them. */
+const normalizeLiving = (v) => (v ? (/own/.test(String(v).toLowerCase()) ? 'owned' : 'rented') : '');
+
+const CheckIcon = () => (
+  <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10" /></svg>
+);
+
+const MoneyInput = ({ id, name, value, onChange, placeholder }) => (
+  <div className="pre">
+    <em>₹</em>
+    <input
+      type="text"
+      id={id}
+      name={name}
+      value={fmtNum(value)}
+      onChange={onChange}
+      onWheel={(e) => e.target.blur()}
+      placeholder={placeholder}
+      inputMode="numeric"
+      autoComplete="off"
+    />
+  </div>
+);
+
 const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode = 'pl' }) => {
   const [formData, setFormData] = useState(() => {
     let saved = null;
@@ -55,7 +116,7 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
       saved = initialData;
     } else {
       try {
-        const cached = localStorage.getItem('laxmi_last_form_data');
+        const cached = sessionStorage.getItem('laxmi_last_form_data');
         if (cached) saved = JSON.parse(cached);
       } catch (e) {}
     }
@@ -68,8 +129,10 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
         id: l.id || Date.now() + Math.random(),
         loanType: l.loanType || (l.type === 'Home Loan' ? 'hl' : (l.type === 'Other Loan' ? 'other' : 'pl')),
         outstandingAmount: l.outstandingAmount || '',
+        hlLoanAmount: l.hlLoanAmount || '',
         monthlyEMI: l.monthlyEMI || '',
-        lender: l.lender || ''
+        lender: l.lender || '',
+        ...(typeof l.emisPaidOk === 'boolean' ? { emisPaidOk: l.emisPaidOk } : {})
       }));
 
     const initialCards = Array.isArray(saved?.creditCards) && saved.creditCards.length > 0
@@ -91,6 +154,7 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
       customerName: saved?.customerName || '',
       mobileNumber: saved?.mobileNumber || '',
       basicSalary: saved?.basicSalary || '',
+      askedLoanAmount: saved?.askedLoanAmount ? String(saved.askedLoanAmount) : '',
       incentiveMonth1: saved?.incentiveMonth1 || '',
       incentiveMonth2: saved?.incentiveMonth2 || '',
       incentiveMonth3: saved?.incentiveMonth3 || '',
@@ -99,7 +163,7 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
       isNewToCredit: isNewCreditSaved,
       category: saved?.category || 'B',
       employmentType: saved?.employmentType || 'salaried',
-      salaryMode: saved?.salaryMode || 'bank',
+      salaryMode: 'bank',
       hasPpfDeduction: saved?.hasPpfDeduction !== undefined ? saved.hasPpfDeduction : (saved?.hasPfDeduction !== undefined ? saved.hasPfDeduction : true),
       hasPfDeduction: saved?.hasPfDeduction !== undefined ? saved.hasPfDeduction : (saved?.hasPpfDeduction !== undefined ? saved.hasPpfDeduction : true),
       companyName: saved?.companyName || '',
@@ -127,7 +191,7 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
       state: saved?.state || '',
       city: saved?.city || '',
       maritalStatus: saved?.maritalStatus || '',
-      livingStatus: saved?.livingStatus || '',
+      livingStatus: normalizeLiving(saved?.livingStatus),
       workExperience: saved?.workExperience || 'above_24m'
     };
   });
@@ -139,9 +203,12 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
         .filter(l => l.type !== 'Credit Card')
         .map(l => ({
           id: l.id || Date.now() + Math.random(),
+          loanType: l.loanType || (l.type === 'Home Loan' ? 'hl' : (l.type === 'Other Loan' ? 'other' : 'pl')),
           outstandingAmount: l.outstandingAmount || '',
+          hlLoanAmount: l.hlLoanAmount || '',
           monthlyEMI: l.monthlyEMI || '',
-          lender: l.lender || ''
+          lender: l.lender || '',
+          ...(typeof l.emisPaidOk === 'boolean' ? { emisPaidOk: l.emisPaidOk } : {})
         }));
 
       const initialCards = Array.isArray(initialData.creditCards) && initialData.creditCards.length > 0
@@ -162,6 +229,8 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
       setFormData(prev => ({
         ...prev,
         ...initialData,
+        salaryMode: 'bank',
+        livingStatus: normalizeLiving(initialData.livingStatus !== undefined ? initialData.livingStatus : prev.livingStatus),
         creditScore: isNewInit ? '-1' : (initialData.creditScore !== undefined ? String(initialData.creditScore) : (prev.creditScore || '750')),
         isNewToCredit: isNewInit !== undefined ? isNewInit : (prev.isNewToCredit || false),
         hasExistingLoans: initialData.hasExistingLoans !== undefined ? initialData.hasExistingLoans : (initialLoans.length > 0 || prev.hasExistingLoans),
@@ -174,49 +243,48 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
     }
   }, [initialData]);
 
-  // Continuously sync all input changes to localStorage so going back always has all form data
+  // Sync input changes to sessionStorage (cleared when the tab closes) so going back keeps form data
   useEffect(() => {
     try {
-      localStorage.setItem('laxmi_last_form_data', JSON.stringify(formData));
+      sessionStorage.setItem('laxmi_last_form_data', JSON.stringify(formData));
     } catch (e) {}
   }, [formData]);
 
   const [companySuggestions, setCompanySuggestions] = useState([]);
+  // Text typed in the company field that still needs suggestions (null = nothing pending)
+  const [companyQuery, setCompanyQuery] = useState(null);
 
-  // Load company databases on mount
+  // Nothing to preload: company lists are looked up on demand (a few KB per lender).
   useEffect(() => {
-    const loadDatabases = async () => {
-      await loadUniversalCompanies();
-      await initializeBankDatabases();
-      console.log('✅ Company databases ready');
-    };
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
-    loadDatabases();
   }, []);
+
+  // Debounced company autocomplete: loads one small word-prefix shard per query.
+  useEffect(() => {
+    if (companyQuery === null) return undefined;
+    if (companyQuery.trim().length < 3) { setCompanySuggestions([]); return undefined; }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      fetchCompanySuggestions(companyQuery)
+        .then(list => { if (!cancelled) setCompanySuggestions(list); })
+        .catch(() => { if (!cancelled) setCompanySuggestions([]); });
+    }, 200);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [companyQuery]);
 
   const handleInputChange = (e) => {
     const { name, value, type, checked } = e.target;
 
     // Pure typed numeric inputs: allow ONLY digits, prevent any stepper/range shifts
-    const numericFields = ['basicSalary', 'incentiveMonth1', 'incentiveMonth2', 'incentiveMonth3', 'age', 'creditScore', 'topUpRunningAmount', 'topUpRunningEMI'];
+    const numericFields = ['basicSalary', 'askedLoanAmount', 'incentiveMonth1', 'incentiveMonth2', 'incentiveMonth3', 'age', 'creditScore', 'topUpRunningAmount', 'topUpRunningEMI'];
     let finalValue = value;
     if (numericFields.includes(name)) {
       finalValue = value.replace(/[^0-9]/g, '');
     }
 
-    // Debug logging for salary input
-    if (name === 'basicSalary') {
-      console.log('💰 Salary Input Changed:', {
-        rawValue: finalValue,
-        type: typeof finalValue,
-        parsed: parseFloat(finalValue)
-      });
-    }
-
     // Handle company name autocomplete
     if (name === 'companyName') {
-      const suggestions = getCompanySuggestions(finalValue);
-      setCompanySuggestions(suggestions);
+      setCompanyQuery(finalValue);
     }
 
     // Auto-initialize first item if user checks the box and list is empty
@@ -297,7 +365,7 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
   };
 
   const handleLoanChange = (id, field, value) => {
-    const numericLoanFields = ['monthlyEMI', 'outstandingAmount'];
+    const numericLoanFields = ['monthlyEMI', 'outstandingAmount', 'hlLoanAmount'];
     let finalValue = value;
     if (numericLoanFields.includes(field)) {
       finalValue = value.replace(/[^0-9]/g, '');
@@ -368,197 +436,299 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
     });
   };
 
-  const handleAddTopUpLoan = () => {
-    setFormData(prev => ({
-      ...prev,
-      topUpLoans: [
-        ...(prev.topUpLoans || []),
-        {
-          id: Date.now().toString(),
-          bank: '',
-          runningAmount: '',
-          runningEMI: '',
-          tenurePassed: '6_to_12m'
-        }
-      ]
-    }));
-  };
-
-  const handleRemoveTopUpLoan = (loanId) => {
-    setFormData(prev => ({
-      ...prev,
-      topUpLoans: (prev.topUpLoans || []).filter(l => l.id !== loanId)
-    }));
-  };
-
-  const handleTopUpLoanChange = (loanId, field, value) => {
-    let cleanVal = value;
-    if (field === 'runningAmount' || field === 'runningEMI') {
-      cleanVal = value.replace(/[^0-9]/g, '');
-    }
-    setFormData(prev => ({
-      ...prev,
-      topUpLoans: (prev.topUpLoans || []).map(l => {
-        if (l.id === loanId) {
-          return { ...l, [field]: cleanVal };
-        }
-        return l;
-      })
-    }));
-  };
+  // ── Product mode ────────────────────────────────────────────────────────
+  // 'bt' is its own product page, but the engine runs it as a personal loan with wantsBT switched on.
+  const isBT = mode === 'bt';
+  const engineMode = isBT ? 'pl' : mode;
+  // Fresh personal loan never does a balance transfer; balance transfer always does; OD / top-up keep the stored choice.
+  const wantsBT = isBT ? true : (mode === 'pl' ? false : Boolean(formData.wantsBT));
+  const selectedForBT = mode === 'pl' ? [] : (formData.selectedLoansForBT || []);
+  const showBTPicker = isBT || mode === 'od';
 
   const hasBTObligations = (formData.hasExistingLoans && formData.existingLoans?.length > 0) ||
     (formData.hasCreditCards && formData.creditCards?.length > 0);
-  const isBTSelectionPending = (mode === 'pl' || mode === 'od') && hasBTObligations && Boolean(formData.wantsBT) && (!formData.selectedLoansForBT || formData.selectedLoansForBT.length === 0);
+  const btItems = [
+    ...(formData.hasExistingLoans ? (formData.existingLoans || []).map((l, i) => ((l.loanType || 'pl') === 'pl' ? {
+      id: l.id, title: `Loan ${i + 1}`, bank: lenderLabel(l.lender),
+      line: `Outstanding (POS): ₹${fmtNum(l.outstandingAmount) || '0'} · EMI: ₹${fmtNum(l.monthlyEMI) || '0'}`
+    } : null)).filter(Boolean) : []),
+    ...(formData.hasCreditCards ? (formData.creditCards || []).map((c, i) => ({
+      id: c.id, title: `Credit Card ${i + 1}`, bank: lenderLabel(c.lender),
+      line: `Outstanding used: ₹${fmtNum(c.creditLimitUsed) || '0'} · Limit: ₹${fmtNum(c.creditLimit) || '0'}`
+    })) : [])
+  ];
+  const btSelectedCount = btItems.filter(it => selectedForBT.includes(it.id)).length;
+  const isBTSelectionPending = isBT
+    ? btSelectedCount === 0
+    : (mode === 'od' && hasBTObligations && wantsBT && selectedForBT.length === 0);
 
   const [validationError, setValidationError] = useState('');
+  const [step, setStep] = useState(0);
 
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    setValidationError('');
+  // Any edit clears the last error message
+  useEffect(() => { setValidationError(''); }, [formData]);
 
-    // ── Guard: BT Selection Required if user chose Balance Transfer ─────────
-    if (isBTSelectionPending) {
-      setValidationError('Please select at least one loan or credit card for Balance Transfer, or uncheck "Yes, I want to do Balance Transfer".');
-      return;
+  // Balance transfer needs at least one loan or card: open the loan list with one empty row
+  useEffect(() => {
+    if (!isBT && mode !== 'topup') return;
+    setFormData(prev => {
+      const hasLoans = prev.hasExistingLoans && prev.existingLoans?.length > 0;
+      const hasAny = hasLoans || (isBT && prev.hasCreditCards && prev.creditCards?.length > 0);
+      // Top-up: loans entered on another form (e.g. personal loan) are reused; only a first-time visitor gets an empty row.
+      if (hasAny) return mode === 'topup' && !prev.hasExistingLoans ? { ...prev, hasExistingLoans: true } : prev;
+      return {
+        ...prev,
+        hasExistingLoans: true,
+        existingLoans: [{ id: Date.now(), loanType: 'pl', lender: '', outstandingAmount: '', monthlyEMI: '' }]
+      };
+    });
+  }, [isBT, mode]);
+
+  // OD page: an OD takeover is chosen here. A balance-transfer pick saved from another product page is not carried over.
+  useEffect(() => {
+    if (mode !== 'od' || initialData?.uiMode === 'od') return;
+    setFormData(prev => (prev.wantsBT || prev.selectedLoansForBT?.length ? { ...prev, wantsBT: false, selectedLoansForBT: [] } : prev));
+  }, [mode, initialData]);
+
+  // Balance-transfer page: loans and cards entered on another page arrive ticked for transfer (personal loans and
+  // cards with dues only), so the customer does not have to pick them again. They can untick any of them.
+  useEffect(() => {
+    if (!isBT) return;
+    setFormData(prev => {
+      if ((prev.selectedLoansForBT || []).length) return prev;
+      const ids = [
+        ...(prev.hasExistingLoans ? (prev.existingLoans || []).filter(l => (l.loanType || 'pl') === 'pl' && !isBlankLoanRow(l)).map(l => l.id) : []),
+        ...(prev.hasCreditCards ? (prev.creditCards || []).filter(c => parseFloat(c.creditLimitUsed) > 0).map(c => c.id) : [])
+      ];
+      return ids.length ? { ...prev, selectedLoansForBT: ids } : prev;
+    });
+  }, [isBT, initialData]);
+
+  // Switching product (other than personal loan <-> balance transfer) starts again from step 1
+  const [lastEngineMode, setLastEngineMode] = useState(engineMode);
+  if (lastEngineMode !== engineMode) {
+    setLastEngineMode(engineMode);
+    setStep(0);
+    // The OD takeover choice is made on the OD page itself: a balance-transfer pick from another page is not carried over.
+    if (engineMode === 'od') setFormData(prev => ({ ...prev, wantsBT: false, selectedLoansForBT: [] }));
+  }
+
+  const goToStep = (i) => {
+    setStep(i);
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+  };
+
+  const parsedAskedAmount = parseFloat(formData.askedLoanAmount) || 0;
+  const parsedSalary = parseFloat(formData.basicSalary) || 0;
+  const isNtc = Boolean(formData.isNewToCredit || formData.creditScore === '-1' || formData.creditScore === -1);
+
+  /** Checks one step. Returns null when fine, or { msg, focus } for the first problem. */
+  const validateStep = (i) => {
+    if (i === 0) {
+      const trimmedName = formData.customerName.trim();
+      if (!trimmedName || trimmedName.length < 2) {
+        return { msg: 'Please enter your full name to continue.', focus: 'customerName' };
+      }
+      const disallowedNames = ['test', 'tester', 'dummy', 'customer', 'anonymous', 'applicant', 'admin', 'user', 'asdf', 'qwerty'];
+      if (disallowedNames.includes(trimmedName.toLowerCase())) {
+        return { msg: 'Please enter your genuine legal name as per PAN card.', focus: 'customerName' };
+      }
+      const cleanMobile = formData.mobileNumber.replace(/\D/g, '');
+      if (!/^[6-9][0-9]{9}$/.test(cleanMobile)) {
+        return { msg: 'Please enter a valid 10-digit mobile number to continue.', focus: 'mobileNumber' };
+      }
+      if (/^(\d)\1{9}$/.test(cleanMobile) || cleanMobile === '9876543210' || cleanMobile === '1234567890' || cleanMobile === '9898989898') {
+        return { msg: 'Please enter a genuine, active 10-digit mobile number.', focus: 'mobileNumber' };
+      }
+      if (!formData.state) return { msg: 'Please select your state.', focus: 'state' };
+      if (!formData.city) return { msg: 'Please select your city.', focus: 'city' };
+      return null;
     }
 
-    // ── Guard: Top-Up specific validations ─────────────────────────────────
+    if (i === 1) {
+      if (parsedSalary < 25000) {
+        return { msg: 'Basic salary must be at least ₹25,000 to process through the institutional banking engine.', focus: 'basicSalary' };
+      }
+      if (parsedSalary >= 10000000) {
+        return { msg: 'Please enter your monthly salary (must be below ₹1 crore per month).', focus: 'basicSalary' };
+      }
+      if (engineMode === 'pl' && (parsedAskedAmount < 50000 || parsedAskedAmount > 10000000)) {
+        return { msg: 'Loan amount required must be between ₹50,000 and ₹1 crore.', focus: 'askedLoanAmount' };
+      }
+      // Security Hook: Prevent any negative numbers from breaking FOIR math
+      const financialFields = [
+        { name: 'Basic Salary', value: parsedSalary },
+        { name: 'Current Month Incentive', value: parseFloat(formData.incentiveMonth1) || 0 },
+        { name: 'Last Month Incentive', value: parseFloat(formData.incentiveMonth2) || 0 },
+        { name: '2 Months Ago Incentive', value: parseFloat(formData.incentiveMonth3) || 0 }
+      ];
+      for (const field of financialFields) {
+        if (field.value < 0) {
+          return { msg: `Security Error: ${field.name} cannot be a negative mathematical value.` };
+        }
+      }
+      return null;
+    }
+
+    if (i === 2) {
+      if (formData.employmentType === 'salaried' && !String(formData.companyName || '').trim()) {
+        return { msg: 'Please enter your company name.', focus: 'companyName' };
+      }
+      const parsedAge = parseInt(formData.age);
+      if (!parsedAge || parsedAge < 21 || parsedAge > 65) {
+        return { msg: `Age must be between 21 and 65. You entered ${formData.age || 'nothing'}.`, focus: 'age' };
+      }
+      if (!isNtc && !formData.creditScore) {
+        return { msg: 'Please enter your CIBIL score, or tick "New to Credit" if you have never taken a loan or card.', focus: 'creditScore' };
+      }
+      const parsedScore = parseInt(formData.creditScore, 10);
+      if (!isNtc && formData.creditScore && (parsedScore < 300 || parsedScore > 900)) {
+        return { msg: 'CIBIL score must be between 300 and 900.', focus: 'creditScore' };
+      }
+      if (!formData.maritalStatus) return { msg: 'Please select your marital status.' };
+      if (!formData.livingStatus) return { msg: 'Please select whether your house is owned or rented.' };
+      return null;
+    }
+
+    // ── Step 4: running loans, obligations, balance transfer ──────────────
     if (mode === 'topup') {
-      const tLoans = formData.topUpLoans || [];
-      if (tLoans.length === 0) {
-        setValidationError('Please add at least one existing running loan for top-up.');
-        return;
+      const loans = formData.existingLoans || [];
+      if (!loans.some(l => isPartnerPL(l) && !isBlankLoanRow(l))) {
+        return { msg: 'Please add the loan you want a top-up on: loan type Personal Loan, and the partner bank it is running with.' };
       }
-      for (let i = 0; i < tLoans.length; i++) {
-        const l = tLoans[i];
-        if (!l.bank) {
-          setValidationError(`Please select the bank for Running Loan ${i + 1}.`);
-          return;
+      for (let n = 0; n < loans.length; n++) {
+        const l = loans[n];
+        if (!isPartnerPL(l) || isBlankLoanRow(l)) continue;
+        if (!(parseFloat(l.outstandingAmount) > 0)) return { msg: `Please enter the outstanding amount (POS) for Loan ${n + 1}.` };
+        if (typeof l.emisPaidOk !== 'boolean') return { msg: `Please choose how many EMIs you have paid on Loan ${n + 1}.` };
+      }
+    }
+
+    // A row left completely blank is ignored (it is dropped on submit) instead of blocking the customer —
+    // except in balance transfer, where the listed loans are the whole point.
+    const isBlankCard = (c) => !c.lender && !(parseFloat(c.creditLimit) > 0) && !(parseFloat(c.creditLimitUsed) > 0);
+    if (formData.hasExistingLoans || mode === 'topup') {
+      for (let n = 0; n < formData.existingLoans.length; n++) {
+        const loan = formData.existingLoans[n];
+        if (!isBT && isBlankLoanRow(loan)) continue;
+        if (!loan.lender) {
+          return { msg: `Please select the current lender for Loan ${n + 1}.` };
         }
-        const runningAmt = parseFloat(l.runningAmount) || 0;
-        if (runningAmt <= 0) {
-          setValidationError(`Please enter your current running loan balance / POS for Running Loan ${i + 1}.`);
-          return;
+        if (loan.loanType === 'hl' && !loan.hlLoanAmount) {
+          return { msg: `Please enter the home loan amount taken for Loan ${n + 1}.` };
         }
-      }
-    }
-
-    // ── Guard: Name & Mobile required ──────────────────────────────────────
-    const trimmedName = formData.customerName.trim();
-    if (!trimmedName || trimmedName.length < 2) {
-      setValidationError('Please enter your full name to continue.');
-      document.getElementById('customerName')?.focus();
-      return;
-    }
-    const lowerName = trimmedName.toLowerCase();
-    const disallowedNames = ['test', 'tester', 'dummy', 'customer', 'anonymous', 'applicant', 'admin', 'user', 'asdf', 'qwerty'];
-    if (disallowedNames.includes(lowerName)) {
-      setValidationError('Please enter your genuine legal name as per PAN card.');
-      document.getElementById('customerName')?.focus();
-      return;
-    }
-
-    const cleanMobile = formData.mobileNumber.replace(/\D/g, '');
-    const mobileRegex = /^[6-9][0-9]{9}$/;
-    if (!mobileRegex.test(cleanMobile)) {
-      setValidationError('Please enter a valid 10-digit mobile number to continue.');
-      document.getElementById('mobileNumber')?.focus();
-      return;
-    }
-    if (/^(\d)\1{9}$/.test(cleanMobile) || cleanMobile === '9876543210' || cleanMobile === '1234567890' || cleanMobile === '9898989898') {
-      setValidationError('Please enter a genuine, active 10-digit mobile number.');
-      document.getElementById('mobileNumber')?.focus();
-      return;
-    }
-
-    // ── Guard: Edge Case Mathematical Boundaries ───────────────────────────
-    const parsedAge = parseInt(formData.age);
-    if (!parsedAge || parsedAge < 21 || parsedAge > 65) {
-      setValidationError(`Age must be between 21 and 65. You entered ${formData.age || 'nothing'}.`);
-      document.getElementById('age')?.focus();
-      return;
-    }
-    
-    const parsedSalary = parseFloat(formData.basicSalary) || 0;
-    if (parsedSalary < 25000) {
-      setValidationError(`Basic salary must be at least ₹25,000 to process through the institutional banking engine.`);
-      document.getElementById('basicSalary')?.focus();
-      return;
-    }
-    
-    // Security Hook: Prevent any negative numbers from breaking FOIR math
-    const financialFields = [
-      { name: 'Basic Salary', value: parsedSalary },
-      { name: 'Current Month Incentive', value: parseFloat(formData.incentiveMonth1) || 0 },
-      { name: 'Last Month Incentive', value: parseFloat(formData.incentiveMonth2) || 0 },
-      { name: '2 Months Ago Incentive', value: parseFloat(formData.incentiveMonth3) || 0 }
-    ];
-    
-    for (const field of financialFields) {
-      if (field.value < 0) {
-        setValidationError(`Security Error: ${field.name} cannot be a negative mathematical value.`);
-        return;
-      }
-    }
-    
-    // Security Hook: Negative numbers on Liabilities
-    if (formData.hasExistingLoans) {
-      for (let i = 0; i < formData.existingLoans.length; i++) {
-        const loan = formData.existingLoans[i];
-        if (
-          (parseFloat(loan.monthlyEMI) < 0) || 
-          (parseFloat(loan.outstandingAmount) < 0)
-        ) {
-          setValidationError(`Security Error: Loan parameters cannot be negative numbers (Review Loan ${i + 1}).`);
-          return;
+        if ((parseFloat(loan.monthlyEMI) < 0) || (parseFloat(loan.outstandingAmount) < 0)) {
+          return { msg: `Security Error: Loan parameters cannot be negative numbers (Review Loan ${n + 1}).` };
         }
       }
     }
     if (formData.hasCreditCards && formData.creditCards) {
-      for (let i = 0; i < formData.creditCards.length; i++) {
-        const card = formData.creditCards[i];
-        if (
-          (parseFloat(card.creditLimit) < 0) || 
-          (parseFloat(card.creditLimitUsed) < 0)
-        ) {
-          setValidationError(`Security Error: Credit card parameters cannot be negative numbers (Review Credit Card ${i + 1}).`);
-          return;
+      for (let n = 0; n < formData.creditCards.length; n++) {
+        const card = formData.creditCards[n];
+        if (!isBT && isBlankCard(card)) continue;
+        if (!card.lender) {
+          return { msg: `Please select the card issuer for Credit Card ${n + 1}.` };
+        }
+        if ((parseFloat(card.creditLimit) < 0) || (parseFloat(card.creditLimitUsed) < 0)) {
+          return { msg: `Security Error: Credit card parameters cannot be negative numbers (Review Credit Card ${n + 1}).` };
         }
       }
     }
-    // ───────────────────────────────────────────────────────────────────────
+
+    // Guard: BT selection required
+    if (isBTSelectionPending) {
+      return {
+        msg: isBT
+          ? 'Please add and select at least one loan or credit card for Balance Transfer.'
+          : 'Please select at least one loan or credit card for Balance Transfer, or uncheck "Yes, I want to transfer existing loans to OD Limit".'
+      };
+    }
+
+    // Guard: EMIs paid is needed on every personal loan to transfer (BT), and on a personal loan with a partner bank on the
+    // personal-loan page, because that bank then shows a top-up card that depends on it.
+    if ((isBT || mode === 'pl') && formData.hasExistingLoans) {
+      const idx = (formData.existingLoans || []).findIndex(l => (l.loanType || 'pl') === 'pl' && !isBlankLoanRow(l) && (isBT || isPartnerPL(l)) && typeof l.emisPaidOk !== 'boolean');
+      if (idx !== -1) {
+        return { msg: `Please choose how many EMIs you have paid on Loan ${idx + 1}.` };
+      }
+    }
+    return null;
+  };
+
+  const showError = (err) => {
+    setValidationError(err.msg);
+    if (err.focus) setTimeout(() => document.getElementById(err.focus)?.focus(), 60);
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    if (loading) return;
+    setValidationError('');
+
+    // Continue → next step
+    if (step < STEP_COUNT - 1) {
+      const err = validateStep(step);
+      if (err) { showError(err); return; }
+      goToStep(step + 1);
+      return;
+    }
+
+    // Final step: every step is checked again before the report is generated
+    for (let i = 0; i < STEP_COUNT; i++) {
+      const err = validateStep(i);
+      if (err) {
+        if (i !== step) goToStep(i);
+        showError(err);
+        return;
+      }
+    }
+
+    // Answers as the engine reads them (balance transfer page = wantsBT on; salary always by bank transfer)
+    const fd = { ...formData, wantsBT, selectedLoansForBT: selectedForBT, salaryMode: 'bank' };
+    // Top-up: one loan list. Personal loans with a partner bank are the loans to top up (same ids as in existingLoans,
+    // so the top-up engine does not count them again as obligations); every other loan stays an obligation.
+    if (mode === 'topup') fd.hasExistingLoans = true;
+    fd.topUpLoans = mode === 'topup'
+      ? (fd.existingLoans || []).filter(l => isPartnerPL(l) && !isBlankLoanRow(l)).map(l => ({
+          id: l.id,
+          bank: lenderLabel(l.lender),
+          runningAmount: l.outstandingAmount,
+          runningEMI: l.monthlyEMI,
+          tenurePassed: l.emisPaidOk === false ? 'below_6m' : '6_to_12m'
+        }))
+      : [];
+    fd.topUpBank = '';
 
     // Parse data EXACTLY as backend expects
-    const basicSalary = parseFloat(formData.basicSalary) || 0;
+    const basicSalary = parseFloat(fd.basicSalary) || 0;
 
     // Calculate average incentive from last 3 months
-    const incentiveMonth1 = parseFloat(formData.incentiveMonth1) || 0;
-    const incentiveMonth2 = parseFloat(formData.incentiveMonth2) || 0;
-    const incentiveMonth3 = parseFloat(formData.incentiveMonth3) || 0;
+    const incentiveMonth1 = parseFloat(fd.incentiveMonth1) || 0;
+    const incentiveMonth2 = parseFloat(fd.incentiveMonth2) || 0;
+    const incentiveMonth3 = parseFloat(fd.incentiveMonth3) || 0;
     const averageIncentive = (incentiveMonth1 + incentiveMonth2 + incentiveMonth3) / 3;
 
     // Total monthly income = basic + incentive (frontend provides total, banks apply their %)
     const totalMonthlyIncome = basicSalary + averageIncentive;
 
     // Calculate total existing EMI (from active loans)
-    const totalExistingEMI = formData.hasExistingLoans
-      ? formData.existingLoans.reduce((sum, loan) => sum + (parseFloat(loan.monthlyEMI) || 0), 0)
+    const totalExistingEMI = fd.hasExistingLoans
+      ? fd.existingLoans.reduce((sum, loan) => sum + (parseFloat(loan.monthlyEMI) || 0), 0)
       : 0;
 
     // Directly use credit card obligation internally (5% of credit limit used)
-    const activeCreditCards = (formData.hasCreditCards && Array.isArray(formData.creditCards))
-      ? formData.creditCards
+    const activeCreditCards = (fd.hasCreditCards && Array.isArray(fd.creditCards))
+      ? fd.creditCards
       : [];
     const totalCreditCardObligation = activeCreditCards.reduce((sum, card) => {
       // If credit card is selected for BT, don't count it as active monthly obligation
-      if (formData.wantsBT && formData.selectedLoansForBT.includes(card.id)) return sum;
+      if (fd.wantsBT && fd.selectedLoansForBT.includes(card.id)) return sum;
       const creditLimitUsed = parseFloat(card.creditLimitUsed) || 0;
       return sum + (creditLimitUsed * 0.05);
     }, 0);
 
     // Extract existing loan bank names and loan types
-    const activeLoans = formData.hasExistingLoans ? formData.existingLoans : [];
+    const activeLoans = fd.hasExistingLoans ? fd.existingLoans : [];
     const existingLoanBanks = activeLoans
       .filter(loan =>
         loan.lender &&
@@ -577,45 +747,43 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
 
     // Prepare loans and credit cards selected for Balance Transfer
     const selectedLoans = activeLoans
-      .filter(loan => formData.selectedLoansForBT.includes(loan.id))
-      .map(loan => ({ 
-        ...loan, 
+      .filter(loan => fd.selectedLoansForBT.includes(loan.id))
+      .map(loan => ({
+        ...loan,
         type: loan.loanType === 'hl' ? 'Home Loan' : (loan.loanType === 'other' ? 'Other Loan' : 'Personal Loan')
       }));
 
     const selectedCards = activeCreditCards
-      .filter(card => formData.selectedLoansForBT.includes(card.id))
+      .filter(card => fd.selectedLoansForBT.includes(card.id))
       .map(card => ({
         ...card,
         type: 'Credit Card',
         outstandingAmount: parseFloat(card.creditLimitUsed || 0)
       }));
 
-    const loansForBT = formData.wantsBT ? [...selectedLoans, ...selectedCards] : [];
-
-    // DEBUG: Log extracted bank names
-    console.log('='.repeat(80));
-    console.log('🔍 EXISTING LIABILITIES CHECK:');
-    console.log('Existing loans count:', activeLoans.length);
-    console.log('Credit cards count:', activeCreditCards.length);
-    console.log('Total Existing EMI (Loans):', totalExistingEMI);
-    console.log('Internal CC Obligation (5%):', Math.round(totalCreditCardObligation));
-    console.log('Existing Loan Types:', existingLoanTypes);
-    console.log('Has Home Loan / LAP:', hasHlOrLap);
-    console.log('Loans/Cards selected for BT:', loansForBT.length);
-    console.log('='.repeat(80));
+    const loansForBT = fd.wantsBT ? [...selectedLoans, ...selectedCards] : [];
 
     // Prepare data EXACTLY as realLoanService expects
+    // Lead info only (admin can filter big / small customers). Not sent as desiredLoanAmount and not shown on results.
+    const askedLoanAmount = engineMode === 'pl' ? parsedAskedAmount : null;
+
+    const scoreValue = (fd.isNewToCredit || fd.creditScore === '-1' || fd.creditScore === -1)
+      ? -1
+      : (fd.creditScore ? parseInt(fd.creditScore, 10) : null);
+    const ntcValue = Boolean(fd.isNewToCredit || fd.creditScore === '-1' || fd.creditScore === -1);
+    const categoryValue = fd.employmentType === 'government' ? 'GOVT' : fd.category;
+
     const submissionData = {
       basicSalary: basicSalary,
+      askedLoanAmount: askedLoanAmount,
       averageIncentive: averageIncentive,
       monthlyIncome: totalMonthlyIncome,
-      age: parseInt(formData.age),
-      category: formData.employmentType === 'government' ? 'GOVT' : formData.category,
-      employmentType: formData.employmentType,
-      companyName: formData.companyName,
-      hasExistingLoans: Boolean(formData.hasExistingLoans),
-      hasCreditCards: Boolean(formData.hasCreditCards),
+      age: parseInt(fd.age),
+      category: categoryValue,
+      employmentType: fd.employmentType,
+      companyName: fd.companyName,
+      hasExistingLoans: Boolean(fd.hasExistingLoans),
+      hasCreditCards: Boolean(fd.hasCreditCards),
       existingEMI: totalExistingEMI,
       creditCardObligation: Math.round(totalCreditCardObligation), // Directly computed 5% internally
       creditCards: activeCreditCards.map(card => ({
@@ -625,7 +793,7 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
         outstandingAmount: parseFloat(card.creditLimitUsed || 0),
         creditLimit: parseFloat(card.creditLimit || 0),
         creditLimitUsed: parseFloat(card.creditLimitUsed || 0),
-        isBT: formData.wantsBT && formData.selectedLoansForBT.includes(card.id)
+        isBT: fd.wantsBT && fd.selectedLoansForBT.includes(card.id)
       })),
       existingLoanBanks: existingLoanBanks,
       existingLoanTypes: existingLoanTypes,
@@ -635,1299 +803,673 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
         loanType: loan.loanType || 'pl',
         type: loan.loanType === 'hl' ? 'Home Loan' : (loan.loanType === 'other' ? 'Other Loan' : 'Personal Loan')
       })),
-      wantsBT: formData.wantsBT,
-      selectedLoansForBT: formData.wantsBT ? formData.selectedLoansForBT : [],
+      wantsBT: fd.wantsBT,
+      selectedLoansForBT: fd.wantsBT ? fd.selectedLoansForBT : [],
       loansForBT: loansForBT,
-      creditScore: (formData.isNewToCredit || formData.creditScore === '-1' || formData.creditScore === -1)
-        ? -1
-        : (formData.creditScore ? parseInt(formData.creditScore, 10) : 750),
-      cibilScore: (formData.isNewToCredit || formData.creditScore === '-1' || formData.creditScore === -1)
-        ? -1
-        : (formData.creditScore ? parseInt(formData.creditScore, 10) : 750),
-      isNewToCredit: Boolean(formData.isNewToCredit || formData.creditScore === '-1' || formData.creditScore === -1),
-      state: formData.state,
-      city: formData.city,
-      salaryMode: formData.salaryMode || 'bank',
-      hasPpfDeduction: Boolean(formData.hasPpfDeduction),
-      hasPfDeduction: Boolean(formData.hasPpfDeduction),
-      maritalStatus: formData.maritalStatus,
-      livingStatus: formData.livingStatus,
-      workExperience: formData.workExperience || 'above_24m',
-      workExperienceMonths: formData.workExperience === 'below_3m' ? 2 : (formData.workExperience === '3m_to_24m' ? 12 : 25),
-      totalWorkExperience: formData.workExperience === 'below_3m' ? 2 : (formData.workExperience === '3m_to_24m' ? 12 : 25),
-      currentCompanyExperience: formData.workExperience === 'below_3m' ? 2 : (formData.workExperience === '3m_to_24m' ? 12 : 25),
-      mode,
-      productMode: mode,
-      topUpLoans: (formData.topUpLoans || []).map(l => ({
+      creditScore: scoreValue,
+      cibilScore: scoreValue,
+      isNewToCredit: ntcValue,
+      state: fd.state,
+      city: fd.city,
+      salaryMode: 'bank',
+      hasPpfDeduction: Boolean(fd.hasPpfDeduction),
+      hasPfDeduction: Boolean(fd.hasPpfDeduction),
+      maritalStatus: fd.maritalStatus,
+      livingStatus: fd.livingStatus,
+      workExperience: fd.workExperience || 'above_24m',
+      workExperienceMonths: experienceToMonths(fd.workExperience),
+      totalWorkExperience: experienceToMonths(fd.workExperience),
+      currentCompanyExperience: experienceToMonths(fd.workExperience),
+      mode: engineMode,
+      productMode: engineMode,
+      // Which of the four product pages the customer used: 'pl' | 'bt' | 'topup' | 'od'
+      uiMode: mode,
+      topUpLoans: (fd.topUpLoans || []).map(l => ({
         id: l.id,
         bank: l.bank,
         runningAmount: parseFloat(l.runningAmount) || 0,
         runningEMI: parseFloat(l.runningEMI) || 0,
         tenurePassed: l.tenurePassed || '6_to_12m'
       })),
-      topUpBank: formData.topUpLoans?.[0]?.bank || formData.topUpBank,
-      topUpRunningAmount: parseFloat(formData.topUpLoans?.[0]?.runningAmount || formData.topUpRunningAmount || 0),
-      topUpRunningEMI: parseFloat(formData.topUpLoans?.[0]?.runningEMI || formData.topUpRunningEMI || 0),
-      topUpTenurePassed: formData.topUpLoans?.[0]?.tenurePassed || formData.topUpTenurePassed || '6_to_12m',
+      topUpBank: fd.topUpLoans?.[0]?.bank || fd.topUpBank,
+      topUpRunningAmount: parseFloat(fd.topUpLoans?.[0]?.runningAmount || fd.topUpRunningAmount || 0),
+      topUpRunningEMI: parseFloat(fd.topUpLoans?.[0]?.runningEMI || fd.topUpRunningEMI || 0),
+      topUpTenurePassed: fd.topUpLoans?.[0]?.tenurePassed || fd.topUpTenurePassed || '6_to_12m',
 
       // Additional data for display purposes
       _metadata: {
-        mode,
-        productMode: mode,
-        topUpLoans: formData.topUpLoans || [],
-        topUpBank: formData.topUpLoans?.[0]?.bank || formData.topUpBank,
-        topUpRunningAmount: parseFloat(formData.topUpLoans?.[0]?.runningAmount || formData.topUpRunningAmount || 0),
-        topUpRunningEMI: parseFloat(formData.topUpLoans?.[0]?.runningEMI || formData.topUpRunningEMI || 0),
-        topUpTenurePassed: formData.topUpLoans?.[0]?.tenurePassed || formData.topUpTenurePassed || '6_to_12m',
-        customerName: formData.customerName,
-        mobileNumber: formData.mobileNumber,
-        companyName: formData.companyName,
-        category: formData.employmentType === 'government' ? 'GOVT' : formData.category,
+        mode: engineMode,
+        productMode: engineMode,
+        topUpLoans: fd.topUpLoans || [],
+        topUpBank: fd.topUpLoans?.[0]?.bank || fd.topUpBank,
+        topUpRunningAmount: parseFloat(fd.topUpLoans?.[0]?.runningAmount || fd.topUpRunningAmount || 0),
+        topUpRunningEMI: parseFloat(fd.topUpLoans?.[0]?.runningEMI || fd.topUpRunningEMI || 0),
+        topUpTenurePassed: fd.topUpLoans?.[0]?.tenurePassed || fd.topUpTenurePassed || '6_to_12m',
+        customerName: fd.customerName,
+        mobileNumber: fd.mobileNumber,
+        companyName: fd.companyName,
+        category: categoryValue,
         basicSalary: basicSalary,
+        askedLoanAmount: askedLoanAmount,
         averageIncentive: averageIncentive,
         incentiveMonth1: incentiveMonth1,
         incentiveMonth2: incentiveMonth2,
         incentiveMonth3: incentiveMonth3,
-        existingLoans: formData.existingLoans,
-        creditCards: formData.creditCards,
-        wantsBT: formData.wantsBT,
-        selectedLoansForBT: formData.selectedLoansForBT,
-        state: formData.state,
-        city: formData.city,
-        age: formData.age,
-        creditScore: (formData.isNewToCredit || formData.creditScore === '-1' || formData.creditScore === -1)
-          ? -1
-          : (formData.creditScore ? parseInt(formData.creditScore, 10) : 750),
-        cibilScore: (formData.isNewToCredit || formData.creditScore === '-1' || formData.creditScore === -1)
-          ? -1
-          : (formData.creditScore ? parseInt(formData.creditScore, 10) : 750),
-        isNewToCredit: Boolean(formData.isNewToCredit || formData.creditScore === '-1' || formData.creditScore === -1),
-        employmentType: formData.employmentType,
-        salaryMode: formData.salaryMode,
-        hasPpfDeduction: Boolean(formData.hasPpfDeduction),
-        hasPfDeduction: Boolean(formData.hasPpfDeduction),
-        maritalStatus: formData.maritalStatus,
-        livingStatus: formData.livingStatus,
-        workExperience: formData.workExperience || 'above_24m',
-        workExperienceMonths: formData.workExperience === 'below_3m' ? 2 : (formData.workExperience === '3m_to_24m' ? 12 : 25)
+        existingLoans: fd.existingLoans,
+        creditCards: fd.creditCards,
+        wantsBT: fd.wantsBT,
+        selectedLoansForBT: fd.selectedLoansForBT,
+        state: fd.state,
+        city: fd.city,
+        age: fd.age,
+        creditScore: scoreValue,
+        cibilScore: scoreValue,
+        isNewToCredit: ntcValue,
+        employmentType: fd.employmentType,
+        salaryMode: 'bank',
+        hasPpfDeduction: Boolean(fd.hasPpfDeduction),
+        hasPfDeduction: Boolean(fd.hasPpfDeduction),
+        maritalStatus: fd.maritalStatus,
+        livingStatus: fd.livingStatus,
+        workExperience: fd.workExperience || 'above_24m',
+        workExperienceMonths: experienceToMonths(fd.workExperience)
       }
     };
 
     // Pass submissionData to loan engine AND raw formData to lead service
-    onSubmit(submissionData, { ...formData, mode, productMode: mode });
+    onSubmit(submissionData, { ...fd, mode: engineMode, productMode: engineMode, uiMode: mode });
   };
 
+  // ── Display values ──────────────────────────────────────────────────────
+  const incentiveTotal = (parseFloat(formData.incentiveMonth1) || 0) +
+    (parseFloat(formData.incentiveMonth2) || 0) +
+    (parseFloat(formData.incentiveMonth3) || 0);
+  const totalIncome = parsedSalary + incentiveTotal / 3;
+  const totalLoanEMI = (formData.existingLoans || []).reduce((sum, loan) => sum + (parseFloat(loan.monthlyEMI) || 0), 0);
+
+  // Running personal loans with a partner bank: that bank shows a top-up instead of a fresh loan
+  const partnerLoans = engineMode === 'pl' && formData.hasExistingLoans
+    ? formData.existingLoans.filter(loan =>
+        loan.lender &&
+        loan.lender.trim() !== '' &&
+        loan.lender !== 'other' &&
+        loan.loanType === 'pl' &&
+        LENDER_OPTIONS.some(opt => opt.value === loan.lender.toLowerCase() && opt.value !== 'other' && !opt.value.includes('sbi') && !opt.value.includes('standard') && !opt.value.includes('hsbc') && !opt.value.includes('rbl'))
+      )
+    : [];
+
+  const btEmiToTransfer = (formData.hasExistingLoans ? formData.existingLoans : [])
+    .filter(loan => selectedForBT.includes(loan.id))
+    .reduce((sum, loan) => sum + (parseFloat(loan.monthlyEMI) || 0), 0);
+  const btOutstandingToTransfer =
+    (formData.hasExistingLoans ? formData.existingLoans : [])
+      .filter(loan => selectedForBT.includes(loan.id))
+      .reduce((sum, loan) => sum + (parseFloat(loan.outstandingAmount) || 0), 0) +
+    (formData.hasCreditCards && formData.creditCards ? formData.creditCards : [])
+      .filter(card => selectedForBT.includes(card.id))
+      .reduce((sum, card) => sum + (parseFloat(card.creditLimitUsed) || 0), 0);
+
+  const stepLabels = [
+    'Personal identification',
+    'Financial compensation',
+    'Employment & profile',
+    { pl: 'Financial commitments', bt: 'Loans to transfer', topup: 'Running loan', od: 'Financial commitments' }[mode] || 'Financial commitments'
+  ];
+  const isLastStep = step === STEP_COUNT - 1;
+  const submitLabel = {
+    pl: 'Generate Eligibility Report',
+    bt: 'Check Balance Transfer Offers',
+    topup: 'Check Top-Up Loan Eligibility',
+    od: 'Check Overdraft (OD) Limit'
+  }[mode] || 'Generate Eligibility Report';
+  const mobileLen = formData.mobileNumber.length;
+
   return (
-    <form onSubmit={handleSubmit} className="customer-loan-form" autoComplete="off">
-      <div className="form-header">
-        <h2 style={{
-          fontFamily: 'Outfit, "Plus Jakarta Sans", Inter, sans-serif',
-          fontStyle: 'normal',
-          fontWeight: 750,
-          color: 'rgb(66, 66, 66)',
-          fontSize: 'clamp(28px, 4vw, 43px)',
-          lineHeight: '54px',
-          margin: '0 0 8px 0'
-        }}>
-          {mode === 'topup' ? (
-            <>Existing Loan <span style={{ color: '#1E40AF' }}>Top-Up Application</span></>
-          ) : mode === 'od' ? (
-            <>Overdraft (OD) <span style={{ color: '#059669' }}>Limit Application</span></>
-          ) : (
-            <>Personal Loan <span style={{ color: '#F58220' }}>Eligibility Application</span></>
-          )}
-        </h2>
-        <div style={{
-          width: '42px',
-          height: '3.5px',
-          backgroundColor: mode === 'topup' ? '#1E40AF' : (mode === 'od' ? '#059669' : '#F58220'),
-          borderRadius: '2px',
-          margin: '0 auto 12px'
-        }} />
-        {mode === 'pl' && (
-          <p>
-            Enter your details to discover instant pre-approved personal loan offers tailored to your profile with zero impact on CIBIL score.
-          </p>
-        )}
-      </div>
-
-      {/* Personal Details */}
-      <div className="form-section">
-        <h3>Personal Identification</h3>
-        <div className="form-row-two">
-          <div className="form-group">
-            <label htmlFor="customerName">
-              Full Name <span className="required">*</span>
-            </label>
-            <input
-              type="text"
-              id="customerName"
-              name="customerName"
-              value={formData.customerName}
-              onChange={handleInputChange}
-              placeholder="Enter your full name"
-              required
-              autoComplete="off"
-              style={{ color: '#111827', WebkitTextFillColor: '#111827', backgroundColor: '#ffffff', fontWeight: 600 }}
-            />
+    <form onSubmit={handleSubmit} className="lxform" autoComplete="off" noValidate>
+      <div className="ahead">
+        <div className="wrap">
+          <div className="crumbs">
+            <a href="/" onClick={(e) => { e.preventDefault(); if (onBackToHome) onBackToHome(); }}>Home</a> / {PRODUCT_NAMES[mode] || PRODUCT_NAMES.pl} / Check eligibility
           </div>
-          <div className="form-group">
-            <label htmlFor="mobileNumber">
-              Mobile Number <span className="required">*</span>
-            </label>
-            <input
-              type="tel"
-              id="mobileNumber"
-              name="mobileNumber"
-              value={formData.mobileNumber}
-              onChange={handleInputChange}
-              placeholder="10-digit mobile number"
-              required
-              maxLength={10}
-              autoComplete="off"
-              pattern="[6-9][0-9]{9}"
-              title="Enter a valid 10-digit Indian mobile number"
-              inputMode="numeric"
-              style={{
-                color: '#111827',
-                WebkitTextFillColor: '#111827',
-                backgroundColor: '#ffffff',
-                fontWeight: 600,
-                ...(formData.mobileNumber.length > 0 && formData.mobileNumber.length < 10
-                  ? { borderColor: '#ef4444', boxShadow: '0 0 0 2px rgba(239,68,68,0.2)' }
-                  : {})
-              }}
-            />
-            {/* Live validation feedback */}
-            {formData.mobileNumber.length > 0 && formData.mobileNumber.length < 10 && (
-              <small style={{ color: '#f87171', fontWeight: '600', marginTop: '4px', display: 'block' }}>
-                ⚠️ Mobile number must be exactly 10 digits ({10 - formData.mobileNumber.length} more needed)
-              </small>
-            )}
-            {formData.mobileNumber.length === 10 && (
-              <small className="help-text" style={{ color: '#00ff88', fontWeight: '600' }}>
-                ✓ Valid mobile number
-              </small>
-            )}
-          </div>
-        </div>
-
-        <div className="form-row-two" style={{ marginTop: '20px' }}>
-          <div className="form-group">
-            <label htmlFor="state">
-              State <span className="required">*</span>
-            </label>
-            <select
-              id="state"
-              name="state"
-              value={formData.state}
-              onChange={(e) => {
-                const newState = e.target.value;
-                setFormData(prev => ({ ...prev, state: newState, city: '' }));
-              }}
-              required
-              style={{ color: '#111827', WebkitTextFillColor: '#111827', backgroundColor: '#ffffff', fontWeight: 600 }}
-            >
-              <option value="">-- Select State --</option>
-              {indianStates.map(state => (
-                <option key={state} value={state}>{state}</option>
-              ))}
-            </select>
-          </div>
-
-          <div className="form-group">
-            <label htmlFor="city">
-              City <span className="required">*</span>
-            </label>
-            <select
-              id="city"
-              name="city"
-              value={formData.city}
-              onChange={handleInputChange}
-              required
-              disabled={!formData.state}
-              style={{ color: '#111827', WebkitTextFillColor: '#111827', backgroundColor: '#ffffff', fontWeight: 600 }}
-            >
-              <option value="">-- Select City --</option>
-              {formData.state && stateCityData[formData.state]?.map(city => (
-                <option key={city} value={city}>{city}</option>
-              ))}
-            </select>
-          </div>
+          <h1>{FORM_TITLES[mode] || FORM_TITLES.pl}</h1>
+          <p>About 60 seconds · Soft check only · Your CIBIL score is not affected</p>
         </div>
       </div>
 
-      {/* Validation Error Banner */}
-      {validationError && (
-        <div style={{
-          width: '100%',
-          padding: '14px 18px',
-          marginBottom: '8px',
-          background: 'rgba(239, 68, 68, 0.08)',
-          border: '1px solid rgba(239, 68, 68, 0.4)',
-          borderLeft: '3px solid #ef4444',
-          borderRadius: '8px',
-          color: '#fca5a5',
-          fontSize: '0.92rem',
-          fontWeight: '600',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '10px',
-        }}>
-          Attention: {validationError}
-        </div>
-      )}
-
-      {/* Salary Information */}
-      <div className="form-section">
-        <h3>Financial Compensation</h3>
-
-        <div className="form-group">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px', flexWrap: 'wrap', gap: '8px' }}>
-            <label htmlFor="basicSalary" style={{ margin: 0, fontWeight: 700, color: '#1f2937' }}>
-              Monthly Basic / In-Hand Salary <span style={{ fontSize: '0.8rem', color: '#6b7280', fontWeight: 600 }}>(Min: ₹25,000)</span> <span className="required">*</span>
-            </label>
-            <label style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              cursor: 'pointer',
-              fontSize: '12.5px',
-              fontWeight: 700,
-              color: formData.hasPpfDeduction ? '#047857' : '#4b5563',
-              margin: 0,
-              backgroundColor: formData.hasPpfDeduction ? '#ecfdf5' : '#f3f4f6',
-              padding: '4px 10px',
-              borderRadius: '6px',
-              border: formData.hasPpfDeduction ? '1.5px solid #10b981' : '1px solid #d1d5db',
-              transition: 'all 0.2s ease'
-            }}>
-              <input
-                type="checkbox"
-                id="hasPpfDeductionToggle"
-                checked={Boolean(formData.hasPpfDeduction)}
-                onChange={handleTogglePpfDeduction}
-                style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: '#10b981' }}
-              />
-              PF / PPF Deducted in Salary
-            </label>
+      <div className="wrap agrid">
+        <div className="fcard">
+          <div className="mprog">
+            <div className="mprogt"><b>Step {step + 1} of {STEP_COUNT}</b><span>{stepLabels[step]}</span></div>
+            <div className="mprogb"><span style={{ width: `${((step + 1) / STEP_COUNT) * 100}%` }} /></div>
           </div>
-          <input
-            type="text"
-            id="basicSalary"
-            name="basicSalary"
-            value={formData.basicSalary}
-            onChange={handleInputChange}
-            onWheel={(e) => e.target.blur()}
-            placeholder="₹ 50,000"
-            required
-            inputMode="numeric"
-            pattern="[0-9]*"
-            autoComplete="off"
-            style={{ color: '#111827', WebkitTextFillColor: '#111827', backgroundColor: '#ffffff', fontWeight: 600 }}
-          />
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '4px', flexWrap: 'wrap', gap: '6px' }}>
-            {formData.basicSalary && (
-              <small className="help-text" style={{ color: '#27ae60', fontWeight: '600' }}>
-                Value stored: ₹{parseFloat(formData.basicSalary).toLocaleString('en-IN')}
-              </small>
-            )}
-          </div>
-        </div>
-
-        <div className="form-group">
-          <label htmlFor="averageIncentive">
-            Monthly Incentive Details <span className="optional">(optional)</span>
-          </label>
-          <small className="help-text" style={{ display: 'block', marginBottom: '10px' }}>
-            Enter your incentive/variable pay for the last 3 months. Different banks consider different percentages (25%, 50%, or 100%).
-          </small>
-
-          <div className="incentive-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '15px' }}>
-            <div>
-              <label htmlFor="incentiveMonth1" style={{ fontSize: '0.9em', fontWeight: '600', color: '#555' }}>
-                Current Month
-              </label>
-              <input
-                type="text"
-                id="incentiveMonth1"
-                name="incentiveMonth1"
-                value={formData.incentiveMonth1}
-                onChange={handleInputChange}
-                onWheel={(e) => e.target.blur()}
-                placeholder="₹ 0"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                autoComplete="off"
-                style={{ marginTop: '5px', color: '#111827', WebkitTextFillColor: '#111827', backgroundColor: '#ffffff', fontWeight: 600 }}
-              />
-            </div>
-
-            <div>
-              <label htmlFor="incentiveMonth2" style={{ fontSize: '0.9em', fontWeight: '600', color: '#555' }}>
-                Last Month
-              </label>
-              <input
-                type="text"
-                id="incentiveMonth2"
-                name="incentiveMonth2"
-                value={formData.incentiveMonth2}
-                onChange={handleInputChange}
-                onWheel={(e) => e.target.blur()}
-                placeholder="₹ 0"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                autoComplete="off"
-                style={{ marginTop: '5px', color: '#111827', WebkitTextFillColor: '#111827', backgroundColor: '#ffffff', fontWeight: 600 }}
-              />
-            </div>
-
-            <div>
-              <label htmlFor="incentiveMonth3" style={{ fontSize: '0.9em', fontWeight: '600', color: '#555' }}>
-                2 Months Ago
-              </label>
-              <input
-                type="text"
-                id="incentiveMonth3"
-                name="incentiveMonth3"
-                value={formData.incentiveMonth3}
-                onChange={handleInputChange}
-                onWheel={(e) => e.target.blur()}
-                placeholder="₹ 0"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                autoComplete="off"
-                style={{ marginTop: '5px', color: '#111827', WebkitTextFillColor: '#111827', backgroundColor: '#ffffff', fontWeight: 600 }}
-              />
-            </div>
-          </div>
-        </div>
-
-        {(formData.incentiveMonth1 || formData.incentiveMonth2 || formData.incentiveMonth3) && (
-          <div className="incentive-summary" style={{
-            marginTop: '15px',
-            padding: '15px',
-            background: '#f0f7ff',
-            borderRadius: '8px',
-            borderLeft: '4px solid #2196f3'
-          }}>
-            <div style={{ marginBottom: '8px' }}>
-              <strong>Incentive Summary:</strong>
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '10px', fontSize: '0.9em' }}>
-              <div>
-                <span style={{ color: '#666' }}>Total (3 months):</span>
-                <strong style={{ marginLeft: '8px' }}>
-                  ₹{((parseFloat(formData.incentiveMonth1) || 0) +
-                    (parseFloat(formData.incentiveMonth2) || 0) +
-                    (parseFloat(formData.incentiveMonth3) || 0)).toLocaleString('en-IN')}
-                </strong>
+          <div className="stepper">
+            {stepLabels.map((label, i) => (
+              <div key={label} className={i === step ? 'on' : (i < step ? 'done' : undefined)}>
+                <i>{i < step ? '✓' : i + 1}</i><span>{label}</span>
               </div>
-              <div>
-                <span style={{ color: '#666' }}>Average per month:</span>
-                <strong style={{ marginLeft: '8px' }}>
-                  ₹{(((parseFloat(formData.incentiveMonth1) || 0) +
-                    (parseFloat(formData.incentiveMonth2) || 0) +
-                    (parseFloat(formData.incentiveMonth3) || 0)) / 3).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                </strong>
-              </div>
-            </div>
-            <div style={{ marginTop: '10px', fontSize: '0.85em', fontStyle: 'italic', color: '#555' }}>
-              Note: Banks will apply their own percentage (25%-100%) to this average based on their policies.
-            </div>
-          </div>
-        )}
-
-        {(formData.basicSalary || formData.incentiveMonth1 || formData.incentiveMonth2 || formData.incentiveMonth3) && (
-          <div className="total-income-display">
-            <strong>Total Monthly Income (Basic + Avg Incentive):</strong> ₹{(
-              (parseFloat(formData.basicSalary) || 0) +
-              ((parseFloat(formData.incentiveMonth1) || 0) +
-                (parseFloat(formData.incentiveMonth2) || 0) +
-                (parseFloat(formData.incentiveMonth3) || 0)) / 3
-            ).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-          </div>
-        )}
-      </div>
-
-      {/* Personal & Employment Details */}
-      <div className="form-section">
-        <h3>Employment & Personal Profile</h3>
-
-        <div className="form-group">
-          <label htmlFor="age">
-            Current Age <span className="required">*</span>
-          </label>
-          <input
-            type="text"
-            id="age"
-            name="age"
-            value={formData.age}
-            onChange={handleInputChange}
-            onWheel={(e) => e.target.blur()}
-            placeholder="30"
-            required
-            maxLength={2}
-            inputMode="numeric"
-            pattern="[0-9]*"
-            autoComplete="off"
-            style={{ color: '#111827', WebkitTextFillColor: '#111827', backgroundColor: '#ffffff', fontWeight: 600 }}
-          />
-          <small className="help-text">
-            Banks use age to decide maximum loan tenure (retirement age limit)
-          </small>
-        </div>
-
-        {/* CIBIL Score & New To Credit (-1) Toggle */}
-        <div className="form-group" style={{ position: 'relative' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px', flexWrap: 'wrap', gap: '8px' }}>
-            <label htmlFor="creditScore" style={{ margin: 0, fontWeight: 700, color: '#1f2937' }}>
-              CIBIL / Credit Score <span className="required">*</span>
-            </label>
-            <label style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              cursor: 'pointer',
-              fontSize: '12.5px',
-              fontWeight: 700,
-              color: (formData.isNewToCredit || formData.creditScore === '-1') ? '#1d4ed8' : '#4b5563',
-              margin: 0,
-              backgroundColor: (formData.isNewToCredit || formData.creditScore === '-1') ? '#eff6ff' : '#f3f4f6',
-              padding: '4px 10px',
-              borderRadius: '6px',
-              border: (formData.isNewToCredit || formData.creditScore === '-1') ? '1.5px solid #3b82f6' : '1px solid #d1d5db',
-              transition: 'all 0.2s ease'
-            }}>
-              <input
-                type="checkbox"
-                id="isNewToCreditToggle"
-                checked={Boolean(formData.isNewToCredit || formData.creditScore === '-1')}
-                onChange={handleToggleNewToCredit}
-                style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: '#2563eb' }}
-              />
-              New to Credit / No CIBIL (-1)
-            </label>
+            ))}
           </div>
 
-          {(formData.isNewToCredit || formData.creditScore === '-1') ? (
-            <div style={{
-              padding: '10px 14px',
-              backgroundColor: '#eff6ff',
-              border: '2px dashed #3b82f6',
-              borderRadius: '8px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              fontWeight: 600,
-              color: '#1d4ed8'
-            }}>
-              <span>🌟 First Time Borrower / New to Credit</span>
-              <span style={{ backgroundColor: '#2563eb', color: '#ffffff', padding: '3px 10px', borderRadius: '6px', fontSize: '12px', fontWeight: 800 }}>
-                Score: -1
-              </span>
-            </div>
-          ) : (
-            <input
-              type="text"
-              id="creditScore"
-              name="creditScore"
-              value={formData.creditScore}
-              onChange={handleInputChange}
-              onWheel={(e) => e.target.blur()}
-              placeholder="e.g. 750"
-              maxLength={3}
-              inputMode="numeric"
-              pattern="[0-9]*"
-              autoComplete="off"
-              required={!formData.isNewToCredit}
-              style={{ color: '#111827', WebkitTextFillColor: '#111827', backgroundColor: '#ffffff', fontWeight: 600 }}
-            />
-          )}
-          <small className="help-text">
-            Enter CIBIL score (300-900) or check toggle if customer has no past credit history (-1)
-          </small>
-        </div>
-
-        <div className="form-group">
-          <label htmlFor="maritalStatus">
-            Marital Status <span className="required">*</span>
-          </label>
-          <select
-            id="maritalStatus"
-            name="maritalStatus"
-            value={formData.maritalStatus}
-            onChange={(e) => {
-              setFormData(prev => ({ ...prev, maritalStatus: e.target.value, livingStatus: '' }));
-            }}
-            required
-            style={{ color: '#111827', WebkitTextFillColor: '#111827', backgroundColor: '#ffffff', fontWeight: 600 }}
-          >
-            <option value="">-- Select Status --</option>
-            <option value="single">Single / Unmarried</option>
-            <option value="married">Married</option>
-          </select>
-        </div>
-
-        {formData.maritalStatus && (
-          <div className="form-group" style={{ animation: 'fadeIn 0.3s ease-out' }}>
-            <label htmlFor="livingStatus">
-              Current Living Arrangement <span className="required">*</span>
-            </label>
-            <select
-              id="livingStatus"
-              name="livingStatus"
-              value={formData.livingStatus}
-              onChange={handleInputChange}
-              required
-              style={{ color: '#111827', WebkitTextFillColor: '#111827', backgroundColor: '#ffffff', fontWeight: 600 }}
-            >
-              <option value="">-- Select Living Arrangement --</option>
-              <option value="rented">Rented / Living Alone / Flatmates</option>
-              <option value="family">Living with Family (Parents/Relatives)</option>
-            </select>
-          </div>
-        )}
-
-        <div className="form-group">
-          <label htmlFor="employmentType">
-            Employment Type <span className="required">*</span>
-          </label>
-          <select
-            id="employmentType"
-            name="employmentType"
-            value={formData.employmentType}
-            onChange={handleInputChange}
-            required
-            style={{ color: '#111827', WebkitTextFillColor: '#111827', backgroundColor: '#ffffff', fontWeight: 600 }}
-          >
-            <option value="salaried">Private</option>
-            <option value="government">Government Employee</option>
-          </select>
-        </div>
-
-        <div className="form-group">
-          <label htmlFor="workExperience">
-            Total Work Experience <span className="required">*</span>
-          </label>
-          <select
-            id="workExperience"
-            name="workExperience"
-            value={formData.workExperience || 'above_24m'}
-            onChange={handleInputChange}
-            required
-            style={{ color: '#111827', WebkitTextFillColor: '#111827', backgroundColor: '#ffffff', fontWeight: 600 }}
-          >
-            <option value="below_3m">Less than 3 Months</option>
-            <option value="3m_to_24m">3 Months to 2 Years</option>
-            <option value="above_24m">&gt; 2 Years</option>
-          </select>
-        </div>
-
-        {formData.employmentType === 'salaried' && (
-          <div className="form-group">
-            <label htmlFor="companyName">
-              Company Name <span className="required">*</span>
-            </label>
-            <input
-              type="text"
-              id="companyName"
-              name="companyName"
-              value={formData.companyName}
-              onChange={handleInputChange}
-              onBlur={() => setTimeout(() => setCompanySuggestions([]), 200)}
-              placeholder="Start typing company name..."
-              required={formData.employmentType === 'salaried'}
-              autoComplete="off"
-              style={{ color: '#111827', WebkitTextFillColor: '#111827', backgroundColor: '#ffffff', fontWeight: 600 }}
-            />
-            {companySuggestions.length > 0 && (
-              <div className="autocomplete-dropdown">
-                {companySuggestions.map((company, idx) => (
-                  <div
-                    key={idx}
-                    className="autocomplete-item"
-                    onMouseDown={(e) => {
-                      e.preventDefault(); // Prevent blur from firing before click
-                      console.log('🏢 Company Selected:', company);
-                      setFormData(prev => ({ ...prev, companyName: company }));
-                      setCompanySuggestions([]);
+          <div className="fbody">
+            {/* ── Step 1: Personal identification ── */}
+            <div className={`fstep${step === 0 ? ' on' : ''}`}>
+              <h3>Personal identification</h3>
+              <p className="hint">We use this to find the banks that serve your city and to reach you with your offers.</p>
+              <div className="g2">
+                <div className="field full">
+                  <label htmlFor="customerName">Full Name <u>*</u></label>
+                  <input
+                    type="text"
+                    id="customerName"
+                    name="customerName"
+                    value={formData.customerName}
+                    onChange={handleInputChange}
+                    placeholder="Enter your full name"
+                    autoComplete="off"
+                  />
+                </div>
+                <div className="field full">
+                  <label htmlFor="mobileNumber">Mobile Number <u>*</u></label>
+                  <div className="pre ph">
+                    <em>+91</em>
+                    <input
+                      type="tel"
+                      id="mobileNumber"
+                      name="mobileNumber"
+                      value={formData.mobileNumber}
+                      onChange={handleInputChange}
+                      placeholder="10-digit mobile number"
+                      maxLength={10}
+                      autoComplete="off"
+                      inputMode="numeric"
+                      className={mobileLen > 0 && mobileLen < 10 ? 'bad' : undefined}
+                    />
+                  </div>
+                  {mobileLen > 0 && mobileLen < 10 && (
+                    <small className="warn">Mobile number must be exactly 10 digits ({10 - mobileLen} more needed)</small>
+                  )}
+                  {mobileLen === 10 && <small className="okc">✓ Valid mobile number</small>}
+                </div>
+                <div className="field">
+                  <label htmlFor="state">State <u>*</u></label>
+                  <select
+                    id="state"
+                    name="state"
+                    value={formData.state}
+                    onChange={(e) => {
+                      const newState = e.target.value;
+                      setFormData(prev => ({ ...prev, state: newState, city: '' }));
                     }}
                   >
-                    {company}
-                  </div>
-                ))}
+                    <option value="">-- Select State --</option>
+                    {indianStates.map(state => (
+                      <option key={state} value={state}>{state}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="city">City <u>*</u></label>
+                  <select
+                    id="city"
+                    name="city"
+                    value={formData.city}
+                    onChange={handleInputChange}
+                    disabled={!formData.state}
+                  >
+                    <option value="">-- Select City --</option>
+                    {formData.state && stateCityData[formData.state]?.map(city => (
+                      <option key={city} value={city}>{city}</option>
+                    ))}
+                  </select>
+                </div>
               </div>
-            )}
-            <small className="help-text">
-              Type your company name. We'll check each bank's database for your category.
-            </small>
-          </div>
-        )}
+            </div>
 
-        {/* String 8: Salary Mode Selection */}
-        <div className="form-group">
-          <label htmlFor="salaryMode">
-            Salary Received In <span className="required">*</span>
-          </label>
-          <select
-            id="salaryMode"
-            name="salaryMode"
-            value={formData.salaryMode || 'bank'}
-            onChange={handleInputChange}
-            required
-            className="salary-mode-select"
-            style={{ color: '#111827', WebkitTextFillColor: '#111827', backgroundColor: '#ffffff', fontWeight: 600 }}
-          >
-            <option value="bank">Bank Transfer</option>
-            <option value="cash">Cash</option>
-            <option value="cheque">Cheque</option>
-          </select>
-          <small className="help-text" style={{ display: 'block', marginTop: '5px', fontSize: '0.85em', color: '#666' }}>
-            Most institutional banks strictly required a "Bank Transfer" salary.
-          </small>
-        </div>
-      </div>
-
-      {/* Top-Up Running Loans Section (Top-Up Mode Only) */}
-      {mode === 'topup' && (
-        <div className="form-section" style={{ background: '#F0F9FF', borderLeft: '4px solid #0284C7', borderRadius: '12px', padding: '24px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-            <h3 style={{ color: '#0369A1', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span>⚡</span> Existing Running Loans for Top-Up
-            </h3>
-            <button
-              type="button"
-              className="btn-add-loan"
-              onClick={handleAddTopUpLoan}
-              style={{
-                background: '#0284C7',
-                color: '#ffffff',
-                border: 'none',
-                borderRadius: '6px',
-                padding: '8px 16px',
-                fontWeight: 700,
-                fontSize: '0.85rem',
-                cursor: 'pointer'
-              }}
-            >
-              + Add Another Loan
-            </button>
-          </div>
-
-          <div className="existing-topup-loans-list">
-            {(formData.topUpLoans || []).map((loan, index) => (
-              <div 
-                key={loan.id} 
-                style={{ 
-                  background: '#FFFFFF', 
-                  border: '1.5px solid #CBD5E1', 
-                  borderRadius: '10px', 
-                  padding: '18px 20px', 
-                  marginBottom: '16px' 
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', borderBottom: '1px solid #E2E8F0', paddingBottom: '8px' }}>
-                  <span style={{ fontWeight: 800, color: '#1E293B', fontSize: '0.95rem' }}>
-                    Running Loan {index + 1}
-                  </span>
-                  {(formData.topUpLoans || []).length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveTopUpLoan(loan.id)}
-                      style={{
-                        background: '#FEE2E2',
-                        color: '#B91C1C',
-                        border: '1px solid #FCA5A5',
-                        borderRadius: '6px',
-                        padding: '4px 10px',
-                        fontSize: '0.78rem',
-                        fontWeight: 700,
-                        cursor: 'pointer'
-                      }}
-                    >
-                      ✕ Remove
-                    </button>
+            {/* ── Step 2: Financial compensation ── */}
+            <div className={`fstep${step === 1 ? ' on' : ''}`}>
+              <h3>Financial compensation</h3>
+              <p className="hint">Banks size your loan on in-hand salary. Incentives count only where the bank allows.</p>
+              <div className="g2">
+                <div className={`field${engineMode === 'pl' ? '' : ' full'}`}>
+                  <label htmlFor="basicSalary">Monthly Basic / In-Hand Salary <small>(Min: ₹25,000)</small> <u>*</u></label>
+                  <MoneyInput id="basicSalary" name="basicSalary" value={formData.basicSalary} onChange={handleInputChange} placeholder="50,000" />
+                  <label className="chk2">
+                    <input
+                      type="checkbox"
+                      id="hasPpfDeductionToggle"
+                      checked={Boolean(formData.hasPpfDeduction)}
+                      onChange={handleTogglePpfDeduction}
+                    />
+                    <span>PF / PPF deducted in salary</span>
+                  </label>
+                </div>
+                {engineMode === 'pl' && (
+                  <div className="field">
+                    <label htmlFor="askedLoanAmount">Loan Amount Required (₹) <small>(₹50,000 – ₹1 crore)</small> <u>*</u></label>
+                    <MoneyInput id="askedLoanAmount" name="askedLoanAmount" value={formData.askedLoanAmount} onChange={handleInputChange} placeholder="5,00,000" />
+                  </div>
+                )}
+                <div className="field full">
+                  <label>Monthly Incentive Details <small>(optional)</small></label>
+                  <small className="helpt">Enter your incentive / variable pay for the last 3 months. Different banks consider different percentages (25%, 50% or 100%).</small>
+                  <div className="g3">
+                    <div>
+                      <label className="sub" htmlFor="incentiveMonth1">Current Month</label>
+                      <MoneyInput id="incentiveMonth1" name="incentiveMonth1" value={formData.incentiveMonth1} onChange={handleInputChange} placeholder="0" />
+                    </div>
+                    <div>
+                      <label className="sub" htmlFor="incentiveMonth2">Last Month</label>
+                      <MoneyInput id="incentiveMonth2" name="incentiveMonth2" value={formData.incentiveMonth2} onChange={handleInputChange} placeholder="0" />
+                    </div>
+                    <div>
+                      <label className="sub" htmlFor="incentiveMonth3">2 Months Ago</label>
+                      <MoneyInput id="incentiveMonth3" name="incentiveMonth3" value={formData.incentiveMonth3} onChange={handleInputChange} placeholder="0" />
+                    </div>
+                  </div>
+                  {incentiveTotal > 0 && (
+                    <div className="incsum">
+                      <span>Incentive summary</span>
+                      <span>Total (3 months): <b>{inr(incentiveTotal)}</b></span>
+                      <span>Average per month: <b>{inr(incentiveTotal / 3)}</b></span>
+                    </div>
                   )}
                 </div>
-
-                <div className="form-row-two">
-                  <div className="form-group">
-                    <label style={{ fontWeight: 700, color: '#1E293B' }}>
-                      Bank / Lender <span className="required">*</span>
-                    </label>
-                    <select
-                      value={loan.bank || ''}
-                      onChange={(e) => handleTopUpLoanChange(loan.id, 'bank', e.target.value)}
-                      required
-                      style={{
-                        fontWeight: 600,
-                        color: '#1E293B',
-                        backgroundColor: '#FFFFFF',
-                        border: '1.5px solid #CBD5E1',
-                        borderRadius: '8px',
-                        padding: '12px 14px'
-                      }}
-                    >
-                      <option value="">-- Select Bank from Dashboard --</option>
-                      {DASHBOARD_TOPUP_BANKS.map(b => (
-                        <option key={b.value} value={b.value}>{b.label}</option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="form-group">
-                    <label style={{ fontWeight: 700, color: '#1E293B' }}>
-                      Current Running Loan Balance / POS (₹) <span className="required">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      value={loan.runningAmount || ''}
-                      onChange={(e) => handleTopUpLoanChange(loan.id, 'runningAmount', e.target.value)}
-                      placeholder="e.g. 500000"
-                      required
-                      inputMode="numeric"
-                      style={{ fontWeight: 600, color: '#1E293B', backgroundColor: '#FFFFFF' }}
-                    />
-                  </div>
-                </div>
-
-                <div className="form-row-two" style={{ marginTop: '12px' }}>
-                  <div className="form-group">
-                    <label style={{ fontWeight: 700, color: '#1E293B' }}>
-                      Current Monthly EMI (₹)
-                    </label>
-                    <input
-                      type="text"
-                      value={loan.runningEMI || ''}
-                      onChange={(e) => handleTopUpLoanChange(loan.id, 'runningEMI', e.target.value)}
-                      placeholder="e.g. 14000"
-                      inputMode="numeric"
-                      style={{ fontWeight: 600, color: '#1E293B', backgroundColor: '#FFFFFF' }}
-                    />
-                  </div>
-
-                  <div className="form-group">
-                    <label style={{ fontWeight: 700, color: '#1E293B' }}>
-                      Tenure Paid / Vintage
-                    </label>
-                    <select
-                      value={loan.tenurePassed || '6_to_12m'}
-                      onChange={(e) => handleTopUpLoanChange(loan.id, 'tenurePassed', e.target.value)}
-                      style={{
-                        fontWeight: 600,
-                        color: '#1E293B',
-                        backgroundColor: '#FFFFFF',
-                        border: '1.5px solid #CBD5E1',
-                        borderRadius: '8px',
-                        padding: '12px 14px'
-                      }}
-                    >
-                      <option value="below_6m">Less than 6 EMIs Paid</option>
-                      <option value="6_to_12m">6 to 12 EMIs Paid</option>
-                      <option value="above_12m">12+ EMIs Paid</option>
-                    </select>
-                  </div>
-                </div>
               </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Existing Loans and Credit Cards (PL and OD Mode Only) */}
-      {mode !== 'topup' && (
-      <div className="form-section">
-        <h3>{mode === 'topup' ? 'Any Other Obligations & Liabilities (Optional)' : 'Financial Commitments'}</h3>
-
-        {/* 1. Existing Loans First */}
-        <div className="form-group checkbox-group" style={{ marginBottom: formData.hasExistingLoans ? '15px' : '22px' }}>
-          <label>
-            <input
-              type="checkbox"
-              name="hasExistingLoans"
-              checked={formData.hasExistingLoans}
-              onChange={handleInputChange}
-            />
-            <strong>I have existing loans</strong>
-          </label>
-          <small className="help-text" style={{ display: 'block', marginTop: '5px', marginLeft: '24px' }}>
-            Add any active loans you are currently paying EMI for (personal loans, car loans, home loans, etc.)
-          </small>
-        </div>
-
-        {formData.hasExistingLoans && (
-          <div className="existing-loans-section" style={{ marginBottom: '25px' }}>
-            {formData.existingLoans.map((loan, index) => (
-              <div key={loan.id} className="loan-item">
-                <div className="loan-item-header">
-                  <h4>Loan {index + 1}</h4>
-                  <button
-                    type="button"
-                    className="btn-remove"
-                    onClick={() => handleRemoveLoan(loan.id)}
-                  >
-                    ✕ Remove
-                  </button>
-                </div>
-
-                <div className="loan-fields">
-                  <div className="form-group">
-                    <label>Loan Type <span className="required">*</span></label>
-                    <select
-                      value={loan.loanType || 'pl'}
-                      onChange={(e) => handleLoanChange(loan.id, 'loanType', e.target.value)}
-                      required
-                      style={{ color: '#111827', WebkitTextFillColor: '#111827', backgroundColor: '#ffffff', fontWeight: 600 }}
-                    >
-                      <option value="pl">Personal Loan (PL)</option>
-                      <option value="hl">Home Loan (HL)</option>
-                      <option value="other">Any Other Loan</option>
-                    </select>
-                  </div>
-
-                  <div className="form-group">
-                    <label>Current Lender <span className="required">*</span></label>
-                    <select
-                      value={loan.lender}
-                      onChange={(e) => handleLoanChange(loan.id, 'lender', e.target.value)}
-                      required
-                      style={{ color: '#111827', WebkitTextFillColor: '#111827', backgroundColor: '#ffffff', fontWeight: 600 }}
-                    >
-                      <option value="">-- Select Bank / NBFC --</option>
-                      {LENDER_OPTIONS.map(opt => (
-                        <option key={opt.value} value={opt.value}>{opt.label}</option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="form-group">
-                    <label>Outstanding Amount (₹)</label>
-                    <input
-                      type="text"
-                      value={loan.outstandingAmount}
-                      onChange={(e) => handleLoanChange(loan.id, 'outstandingAmount', e.target.value)}
-                      onWheel={(e) => e.target.blur()}
-                      placeholder="₹ 5,00,000"
-                      inputMode="numeric"
-                      pattern="[0-9]*"
-                      autoComplete="off"
-                    />
-                  </div>
-
-                  <div className="form-group">
-                    <label>Current Monthly EMI (₹)</label>
-                    <input
-                      type="text"
-                      value={loan.monthlyEMI}
-                      onChange={(e) => handleLoanChange(loan.id, 'monthlyEMI', e.target.value)}
-                      onWheel={(e) => e.target.blur()}
-                      placeholder="₹ 15,000"
-                      inputMode="numeric"
-                      pattern="[0-9]*"
-                      autoComplete="off"
-                    />
-                  </div>
-                </div>
-              </div>
-            ))}
-
-            <div style={{ marginBottom: '15px' }}>
-              <button
-                type="button"
-                className="btn-add-loan"
-                onClick={handleAddLoan}
-              >
-                + Add Another Loan
-              </button>
+              <div className="total"><span>Total Monthly Income (Basic + Avg Incentive)</span><b>{inr(totalIncome)}</b></div>
             </div>
 
-            {formData.existingLoans.length > 0 && (
-              <div className="loans-summary">
-                <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
-                  <div>
-                    <strong>Total Existing Loan EMI:</strong> ₹{formData.existingLoans
-                      .reduce((sum, loan) => sum + (parseFloat(loan.monthlyEMI) || 0), 0)
-                      .toLocaleString('en-IN')} / mo
+            {/* ── Step 3: Employment & personal profile ── */}
+            <div className={`fstep${step === 2 ? ' on' : ''}`}>
+              <h3>Employment &amp; personal profile</h3>
+              <p className="hint">Your company's category differs bank to bank — we check every bank's list.</p>
+              <div className="g2">
+                <div className="field full">
+                  <label>Employment Type <u>*</u></label>
+                  <div className="seg" role="group" aria-label="Employment type">
+                    {[['salaried', 'Private'], ['government', 'Government Employee']].map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        className={formData.employmentType === value ? 'on' : undefined}
+                        aria-pressed={formData.employmentType === value}
+                        onClick={() => setFormData(prev => ({ ...prev, employmentType: value }))}
+                      >{label}</button>
+                    ))}
                   </div>
                 </div>
-
-                {/* Show which banks will be excluded (Personal Loan Mode Only for matching partner lenders) */}
-                {mode === 'pl' && formData.existingLoans.some(loan =>
-                  loan.lender &&
-                  loan.lender.trim() !== '' &&
-                  loan.lender !== 'other' &&
-                  loan.loanType === 'pl' &&
-                  LENDER_OPTIONS.some(opt => opt.value === loan.lender.toLowerCase() && opt.value !== 'other' && !opt.value.includes('sbi') && !opt.value.includes('standard') && !opt.value.includes('hsbc') && !opt.value.includes('rbl'))
-                ) && (
-                  <div style={{ marginTop: '10px', padding: '10px', background: '#fff3cd', borderRadius: '5px', borderLeft: '4px solid #ffc107' }}>
-                    <strong>Bank Exclusions Detected:</strong>
-                    <div style={{ marginTop: '5px', fontSize: '0.9em' }}>
-                      {formData.existingLoans
-                        .filter(loan =>
-                          loan.lender &&
-                          loan.lender.trim() !== '' &&
-                          loan.lender !== 'other' &&
-                          loan.loanType === 'pl' &&
-                          LENDER_OPTIONS.some(opt => opt.value === loan.lender.toLowerCase() && opt.value !== 'other' && !opt.value.includes('sbi') && !opt.value.includes('standard') && !opt.value.includes('hsbc') && !opt.value.includes('rbl'))
-                        )
-                        .map((loan, idx) => (
-                          <div key={idx} style={{ color: '#856404' }}>
-                            Exclusion: <strong style={{ textTransform: 'capitalize' }}>{loan.lender}</strong> - Active loan detected with this partner institution
+                {formData.employmentType === 'salaried' && (
+                  <div className="field full acwrap">
+                    <label htmlFor="companyName">Company Name <u>*</u></label>
+                    <input
+                      type="text"
+                      id="companyName"
+                      name="companyName"
+                      value={formData.companyName}
+                      onChange={handleInputChange}
+                      onBlur={() => setTimeout(() => { setCompanyQuery(null); setCompanySuggestions([]); }, 200)}
+                      placeholder="Start typing company name..."
+                      autoComplete="off"
+                    />
+                    {companySuggestions.length > 0 && (
+                      <div className="acdrop">
+                        {companySuggestions.map((company, idx) => (
+                          <div
+                            key={idx}
+                            className="acitem"
+                            onMouseDown={(e) => {
+                              e.preventDefault(); // Prevent blur from firing before click
+                              console.log('🏢 Company Selected:', company);
+                              setFormData(prev => ({ ...prev, companyName: company }));
+                              setCompanyQuery(null);
+                              setCompanySuggestions([]);
+                            }}
+                          >
+                            {company}
                           </div>
-                        ))
-                      }
-                      <div style={{ marginTop: '5px', fontSize: '0.85em', fontStyle: 'italic', color: '#666' }}>
-                        Fresh personal loan is restricted with an institution where you already hold an active personal loan.
+                        ))}
                       </div>
-                    </div>
+                    )}
+                    <small>Type your company name. We'll check each bank's database for your category.</small>
                   </div>
                 )}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* 2. Active Credit Cards Second */}
-        <div className="form-group checkbox-group" style={{ marginTop: '18px', marginBottom: formData.hasCreditCards ? '15px' : '20px', paddingTop: '15px', borderTop: '1px solid #e2e8f0' }}>
-          <label>
-            <input
-              type="checkbox"
-              name="hasCreditCards"
-              checked={formData.hasCreditCards}
-              onChange={handleInputChange}
-            />
-            <strong>I have active credit cards</strong>
-          </label>
-          <small className="help-text" style={{ display: 'block', marginTop: '5px', marginLeft: '24px' }}>
-            Add any active credit cards you currently hold and their outstanding balance
-          </small>
-        </div>
-
-        {formData.hasCreditCards && (
-          <div className="existing-credit-cards-section" style={{ marginBottom: '20px' }}>
-            {(formData.creditCards || []).map((card, index) => (
-              <div key={card.id} className="loan-item" style={{ borderLeft: '4px solid #0284c7' }}>
-                <div className="loan-item-header">
-                  <h4>💳 Credit Card {index + 1}</h4>
-                  <button
-                    type="button"
-                    className="btn-remove"
-                    onClick={() => handleRemoveCreditCard(card.id)}
+                <div className="field">
+                  <label htmlFor="workExperience">Total Work Experience (all jobs) <u>*</u></label>
+                  <select
+                    id="workExperience"
+                    name="workExperience"
+                    value={formData.workExperience || 'above_24m'}
+                    onChange={handleInputChange}
                   >
-                    ✕ Remove
-                  </button>
+                    <option value="below_3m">Less than 3 Months</option>
+                    <option value="3m_to_6m">3 to 6 Months</option>
+                    <option value="6m_to_12m">6 to 12 Months</option>
+                    <option value="1y_to_2y">1 to 2 Years</option>
+                    <option value="above_24m">More than 2 Years</option>
+                  </select>
                 </div>
-
-                <div className="loan-fields">
-                  <div className="form-group">
-                    <label>Card Issuer / Bank <span className="required">*</span></label>
-                    <select
-                      value={card.lender}
-                      onChange={(e) => handleCreditCardChange(card.id, 'lender', e.target.value)}
-                      required
-                    >
-                      <option value="">-- Select Bank / Card Issuer --</option>
-                      {LENDER_OPTIONS.map(opt => (
-                        <option key={opt.value} value={opt.value}>{opt.label}</option>
-                      ))}
-                    </select>
+                <div className="field">
+                  <label htmlFor="age">Current Age <u>*</u></label>
+                  <input
+                    type="text"
+                    id="age"
+                    name="age"
+                    value={formData.age}
+                    onChange={handleInputChange}
+                    onWheel={(e) => e.target.blur()}
+                    placeholder="30"
+                    maxLength={2}
+                    inputMode="numeric"
+                    autoComplete="off"
+                  />
+                </div>
+                <div className="field full">
+                  <label htmlFor="creditScore">CIBIL / Credit Score <u>*</u></label>
+                  <div className="cibrow">
+                    {isNtc ? (
+                      <div className="ntcnote">🌟 First time borrower / New to credit</div>
+                    ) : (
+                      <input
+                        type="text"
+                        id="creditScore"
+                        name="creditScore"
+                        value={formData.creditScore}
+                        onChange={handleInputChange}
+                        onWheel={(e) => e.target.blur()}
+                        placeholder="e.g. 750"
+                        maxLength={3}
+                        inputMode="numeric"
+                        autoComplete="off"
+                      />
+                    )}
+                    <label className="chk2 ntc">
+                      <input
+                        type="checkbox"
+                        id="isNewToCreditToggle"
+                        checked={isNtc}
+                        onChange={handleToggleNewToCredit}
+                      />
+                      <span>New to Credit / No CIBIL (-1)</span>
+                    </label>
                   </div>
-
-                  <div className="form-group">
-                    <label>Credit Limit (₹)</label>
-                    <input
-                      type="text"
-                      value={card.creditLimit}
-                      onChange={(e) => handleCreditCardChange(card.id, 'creditLimit', e.target.value)}
-                      onWheel={(e) => e.target.blur()}
-                      placeholder="₹ 2,00,000"
-                      inputMode="numeric"
-                      pattern="[0-9]*"
-                      autoComplete="off"
-                    />
+                  <small>Don't know your score? Tick "New to Credit" only if you have never taken a loan or card.</small>
+                </div>
+                <div className="field">
+                  <label>Marital Status <u>*</u></label>
+                  <div className="seg" role="group" aria-label="Marital status">
+                    {[['married', 'Married'], ['single', 'Unmarried (Single)']].map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        className={formData.maritalStatus === value ? 'on' : undefined}
+                        aria-pressed={formData.maritalStatus === value}
+                        onClick={() => setFormData(prev => ({ ...prev, maritalStatus: value }))}
+                      >{label}</button>
+                    ))}
                   </div>
-
-                  <div className="form-group">
-                    <label>Credit Limit Used / Outstanding (₹)</label>
-                    <input
-                      type="text"
-                      value={card.creditLimitUsed}
-                      onChange={(e) => handleCreditCardChange(card.id, 'creditLimitUsed', e.target.value)}
-                      onWheel={(e) => e.target.blur()}
-                      placeholder="₹ 50,000"
-                      inputMode="numeric"
-                      pattern="[0-9]*"
-                      autoComplete="off"
-                    />
+                </div>
+                <div className="field">
+                  <label>House <u>*</u></label>
+                  <div className="seg" role="group" aria-label="House">
+                    {[['owned', 'Owned'], ['rented', 'Rented']].map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        className={formData.livingStatus === value ? 'on' : undefined}
+                        aria-pressed={formData.livingStatus === value}
+                        onClick={() => setFormData(prev => ({ ...prev, livingStatus: value }))}
+                      >{label}</button>
+                    ))}
                   </div>
                 </div>
               </div>
-            ))}
-
-            <div style={{ marginBottom: '15px' }}>
-              <button
-                type="button"
-                className="btn-add-loan"
-                style={{ background: '#0284c7', color: '#fff', border: 'none' }}
-                onClick={handleAddCreditCard}
-              >
-                + Add Another Credit Card
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
-      )}
-
-      {/* Balance Transfer Section */}
-      {
-        (mode === 'pl' || mode === 'od') &&
-        ((formData.hasExistingLoans && formData.existingLoans.length > 0) ||
-         (formData.hasCreditCards && formData.creditCards && formData.creditCards.length > 0)) && (
-          <div className="form-section" style={{ background: '#f0f7ff', borderLeft: '4px solid #2196f3' }}>
-            <h3>{mode === 'od' ? 'Overdraft Balance Transfer (OD Takeover)' : 'Balance Transfer Optimization'}</h3>
-
-            <div className="form-group checkbox-group">
-              <label>
-                <input
-                  type="checkbox"
-                  name="wantsBT"
-                  checked={formData.wantsBT}
-                  onChange={handleInputChange}
-                />
-                <strong>{mode === 'od' ? 'Yes, I want to transfer existing loans to OD Limit' : 'Yes, I want to do Balance Transfer'}</strong>
-              </label>
-              <small className="help-text" style={{ display: 'block', marginTop: '5px', marginLeft: '24px' }}>
-                {mode === 'od'
-                  ? 'Selected loans will be cleared using your OD limit. The POS amount is deducted from your limit and you only pay flexible daily/monthly interest on the utilized balance.'
-                  : 'Select which specific loans or credit cards you want to transfer to a new bank with better rates'}
-              </small>
             </div>
 
-            {formData.wantsBT && (
-              <div style={{ marginTop: '20px' }}>
-                <h4 style={{ marginBottom: '15px', color: '#1976d2' }}>
-                  {mode === 'od' ? 'Select Loans / Cards for Overdraft Takeover:' : 'Select Loans / Cards for Balance Transfer:'}
-                </h4>
+            {/* ── Step 4: running loans, commitments, balance transfer ── */}
+            <div className={`fstep${step === 3 ? ' on' : ''}`}>
+              <div id="step4">
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                  {formData.hasExistingLoans && formData.existingLoans.map((loan, index) => {
-                    const isSelected = formData.selectedLoansForBT.includes(loan.id);
-                    return (
-                      <div
-                        key={loan.id}
-                        style={{
-                          padding: '14px 16px',
-                          background: isSelected ? '#F0F9FF' : '#FFFFFF',
-                          borderRadius: '8px',
-                          border: isSelected ? '2px solid #2196f3' : '2px solid #e2e8f0',
-                          cursor: 'pointer',
-                          transition: 'all 0.15s ease',
-                          boxShadow: isSelected ? '0 2px 6px rgba(33, 150, 243, 0.15)' : 'none'
-                        }}
-                        onClick={() => handleBTToggle(loan.id)}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
-                          <input
-                            type="checkbox"
-                            checked={isSelected}
-                            onClick={(e) => e.stopPropagation()}
-                            onChange={(e) => {
-                              e.stopPropagation();
-                              handleBTToggle(loan.id);
-                            }}
-                            style={{ marginTop: '4px', width: '18px', height: '18px', cursor: 'pointer' }}
-                          />
-                          <div style={{ flex: 1 }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                              <span style={{ fontWeight: '700', fontSize: '1.02em', color: isSelected ? '#1E40AF' : '#334155' }}>
-                                Loan {index + 1}
-                              </span>
-                              <span style={{
-                                fontSize: '0.78rem',
-                                fontWeight: 700,
-                                padding: '2px 8px',
-                                borderRadius: '12px',
-                                background: isSelected ? '#DBEAFE' : '#F1F5F9',
-                                color: isSelected ? '#1E40AF' : '#64748B'
-                              }}>
-                                {isSelected ? (mode === 'od' ? '✓ Takeover to OD' : '✓ Selected for BT') : 'Click to Select'}
-                              </span>
+                <h3>{mode === 'topup' ? 'Your running loans' : 'Financial commitments'}</h3>
+                <p className="hint">{mode === 'topup'
+                  ? 'Add the personal loan you want a top-up on, and any other loan you pay EMI for. Loans you entered on another form are already here.'
+                  : 'This tells us how much EMI room you have left.'}</p>
+
+                {/* 1. Existing loans (always open on the top-up page) */}
+                {mode !== 'topup' && <label className="bigchk">
+                  <input type="checkbox" name="hasExistingLoans" checked={Boolean(formData.hasExistingLoans)} onChange={handleInputChange} />
+                  <span>
+                    <b>I have existing loans</b>
+                    <small>Add any active loans you are currently paying EMI for (personal loans, car loans, home loans, etc.)</small>
+                  </span>
+                </label>}
+
+                {(formData.hasExistingLoans || mode === 'topup') && (
+                  <>
+                    {formData.existingLoans.map((loan, index) => (
+                      <div className="lrow" key={loan.id}>
+                        <div className="lt">
+                          Loan {index + 1}
+                          <button className="rm" type="button" aria-label={`Remove loan ${index + 1}`} onClick={() => handleRemoveLoan(loan.id)}>×</button>
+                        </div>
+                        <div className="g2">
+                          <div className="field">
+                            <label>Loan Type <u>*</u></label>
+                            <select value={loan.loanType || 'pl'} onChange={(e) => handleLoanChange(loan.id, 'loanType', e.target.value)}>
+                              <option value="pl">Personal Loan (PL)</option>
+                              <option value="hl">Home Loan (HL)</option>
+                              <option value="other">Any Other Loan</option>
+                            </select>
+                          </div>
+                          <div className="field">
+                            <label>Current Lender <u>*</u></label>
+                            <select value={loan.lender} onChange={(e) => handleLoanChange(loan.id, 'lender', e.target.value)}>
+                              <option value="">-- Select Bank / NBFC --</option>
+                              {LENDER_OPTIONS.map(opt => (
+                                <option key={opt.value} value={opt.value}>{opt.label}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="field">
+                            <label>Outstanding Amount / POS (₹){mode === 'topup' && isPartnerPL(loan) ? <> <u>*</u></> : null}</label>
+                            <MoneyInput value={loan.outstandingAmount} onChange={(e) => handleLoanChange(loan.id, 'outstandingAmount', e.target.value)} placeholder="5,00,000" />
+                          </div>
+                          {loan.loanType === 'hl' && (
+                            <div className="field">
+                              <label>Home Loan Amount Taken (₹) <u>*</u></label>
+                              <MoneyInput value={loan.hlLoanAmount || ''} onChange={(e) => handleLoanChange(loan.id, 'hlLoanAmount', e.target.value)} placeholder="25,00,000" />
                             </div>
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '8px', fontSize: '0.9em', color: '#64748b' }}>
-                              <div>🏦 <strong>Bank:</strong> <span style={{ textTransform: 'capitalize', color: '#1e293b' }}>{loan.lender || 'Not specified'}</span></div>
-                              <div>💵 <strong>Outstanding (POS):</strong> <span style={{ color: '#1e293b', fontWeight: 600 }}>₹{loan.outstandingAmount ? parseFloat(loan.outstandingAmount).toLocaleString('en-IN') : '0'}</span></div>
-                              <div>💳 <strong>EMI:</strong> <span style={{ color: '#1e293b', fontWeight: 600 }}>₹{loan.monthlyEMI ? parseFloat(loan.monthlyEMI).toLocaleString('en-IN') : '0'}</span></div>
+                          )}
+                          <div className="field">
+                            <label>Current Monthly EMI (₹)</label>
+                            <MoneyInput value={loan.monthlyEMI} onChange={(e) => handleLoanChange(loan.id, 'monthlyEMI', e.target.value)} placeholder="15,000" />
+                          </div>
+                          {mode !== 'od' && (loan.loanType || 'pl') === 'pl' && (isBT || isPartnerPL(loan)) && (
+                            <div className="field">
+                              <label>EMIs Paid <u>*</u></label>
+                              <select
+                                value={loan.emisPaidOk === true ? 'yes' : (loan.emisPaidOk === false ? 'no' : '')}
+                                onChange={(e) => handleLoanChange(loan.id, 'emisPaidOk', e.target.value === '' ? undefined : e.target.value === 'yes')}
+                              >
+                                <option value="">-- Select --</option>
+                                <option value="yes">6–12 or more</option>
+                                <option value="no">Less than 6–12</option>
+                              </select>
                             </div>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                    <button className="addrow" type="button" onClick={handleAddLoan}>+ Add Another Loan</button>
+                    {formData.existingLoans.length > 0 && (
+                      <div className="emisum">Total Existing Loan EMI: <b>{inr(totalLoanEMI)}</b> / mo</div>
+                    )}
+                    {partnerLoans.length > 0 && (
+                      <div className="tipbox s4tip">
+                        <b>Top-up instead of a fresh loan</b>
+                        {partnerLoans.map((loan, idx) => (
+                          <div key={idx}>{lenderLabel(loan.lender)} — you already have a running loan with this partner bank.</div>
+                        ))}
+                        <div>Where you already have a running personal loan, that bank will show you a top-up offer (if eligible) instead of a fresh loan. All other banks show fresh offers.</div>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {/* 2. Active credit cards */}
+                <label className="bigchk">
+                  <input type="checkbox" name="hasCreditCards" checked={Boolean(formData.hasCreditCards)} onChange={handleInputChange} />
+                  <span>
+                    <b>I have active credit cards</b>
+                    <small>Add any active credit cards you currently hold and their outstanding balance</small>
+                  </span>
+                </label>
+
+                {formData.hasCreditCards && (
+                  <>
+                    {(formData.creditCards || []).map((card, index) => (
+                      <div className="lrow" key={card.id}>
+                        <div className="lt">
+                          Credit Card {index + 1}
+                          <button className="rm" type="button" aria-label={`Remove credit card ${index + 1}`} onClick={() => handleRemoveCreditCard(card.id)}>×</button>
+                        </div>
+                        <div className="g3">
+                          <div className="field">
+                            <label>Card Issuer / Bank <u>*</u></label>
+                            <select value={card.lender} onChange={(e) => handleCreditCardChange(card.id, 'lender', e.target.value)}>
+                              <option value="">-- Select Bank / Card Issuer --</option>
+                              {LENDER_OPTIONS.map(opt => (
+                                <option key={opt.value} value={opt.value}>{opt.label}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="field">
+                            <label>Credit Limit (₹)</label>
+                            <MoneyInput value={card.creditLimit} onChange={(e) => handleCreditCardChange(card.id, 'creditLimit', e.target.value)} placeholder="2,00,000" />
+                          </div>
+                          <div className="field">
+                            <label>Credit Limit Used / Outstanding (₹)</label>
+                            <MoneyInput value={card.creditLimitUsed} onChange={(e) => handleCreditCardChange(card.id, 'creditLimitUsed', e.target.value)} placeholder="50,000" />
                           </div>
                         </div>
                       </div>
-                    );
-                  })}
+                    ))}
+                    <button className="addrow" type="button" onClick={handleAddCreditCard}>+ Add Another Credit Card</button>
+                  </>
+                )}
 
-                  {formData.hasCreditCards && formData.creditCards && formData.creditCards.map((card, index) => {
-                    const isSelected = formData.selectedLoansForBT.includes(card.id);
-                    return (
-                      <div
-                        key={card.id}
-                        style={{
-                          padding: '14px 16px',
-                          background: isSelected ? '#F0FDF4' : '#FFFFFF',
-                          borderRadius: '8px',
-                          border: isSelected ? '2px solid #0284c7' : '2px solid #e2e8f0',
-                          cursor: 'pointer',
-                          transition: 'all 0.15s ease',
-                          boxShadow: isSelected ? '0 2px 6px rgba(2, 132, 199, 0.15)' : 'none'
-                        }}
-                        onClick={() => handleBTToggle(card.id)}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
-                          <input
-                            type="checkbox"
-                            checked={isSelected}
-                            onClick={(e) => e.stopPropagation()}
-                            onChange={(e) => {
-                              e.stopPropagation();
-                              handleBTToggle(card.id);
-                            }}
-                            style={{ marginTop: '4px', width: '18px', height: '18px', cursor: 'pointer' }}
-                          />
-                          <div style={{ flex: 1 }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                              <span style={{ fontWeight: '700', fontSize: '1.02em', color: isSelected ? '#0369a1' : '#334155' }}>
-                                💳 Credit Card {index + 1}
+                {/* 3. Balance transfer (its own product page) / OD takeover (optional) */}
+                {showBTPicker && (isBT || hasBTObligations) && (
+                  <div className="btblock">
+                    <h3>{mode === 'od' ? 'Overdraft balance transfer (OD takeover)' : 'Balance transfer'}</h3>
+                    {mode === 'od' ? (
+                      <label className="bigchk s4od">
+                        <input type="checkbox" name="wantsBT" checked={Boolean(formData.wantsBT)} onChange={handleInputChange} />
+                        <span>
+                          <b>Yes, I want to transfer existing loans to OD Limit</b>
+                          <small>Selected loans will be cleared using your OD limit. The POS amount is deducted from your limit and you only pay flexible daily / monthly interest on the utilized balance.</small>
+                        </span>
+                      </label>
+                    ) : (
+                      <p className="hint">Select which specific loans or credit cards you want to transfer to a new bank with better rates.</p>
+                    )}
+
+                    {wantsBT && (btItems.length > 0 ? (
+                      <div className="btpick">
+                        {btItems.map(item => {
+                          const on = selectedForBT.includes(item.id);
+                          return (
+                            <button
+                              type="button"
+                              key={item.id}
+                              className={`btitem${on ? ' on' : ''}`}
+                              aria-pressed={on}
+                              onClick={() => handleBTToggle(item.id)}
+                            >
+                              <span className="chk">{on && <CheckIcon />}</span>
+                              <span className="bti">
+                                <b>{item.title}</b>
+                                <span>Bank: {item.bank || 'Not specified'}</span>
+                                <span>{item.line}</span>
                               </span>
-                              <span style={{
-                                fontSize: '0.78rem',
-                                fontWeight: 700,
-                                padding: '2px 8px',
-                                borderRadius: '12px',
-                                background: isSelected ? '#CFFAFE' : '#F1F5F9',
-                                color: isSelected ? '#0369a1' : '#64748B'
-                              }}>
-                                {isSelected ? (mode === 'od' ? '✓ Takeover to OD' : '✓ Selected for BT') : 'Click to Select'}
-                              </span>
-                            </div>
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '8px', fontSize: '0.9em', color: '#64748b' }}>
-                              <div>🏦 <strong>Bank:</strong> <span style={{ textTransform: 'capitalize', color: '#1e293b' }}>{card.lender || 'Not specified'}</span></div>
-                              <div>💳 <strong>Credit Limit:</strong> <span style={{ color: '#1e293b', fontWeight: 600 }}>₹{card.creditLimit ? parseFloat(card.creditLimit).toLocaleString('en-IN') : '0'}</span></div>
-                              <div>💵 <strong>Outstanding Used:</strong> <span style={{ color: '#1e293b', fontWeight: 600 }}>₹{card.creditLimitUsed ? parseFloat(card.creditLimitUsed).toLocaleString('en-IN') : '0'}</span></div>
-                            </div>
-                          </div>
-                        </div>
+                              <em>{on ? (mode === 'od' ? '✓ Takeover to OD' : '✓ Selected for BT') : 'Click to select'}</em>
+                            </button>
+                          );
+                        })}
                       </div>
-                    );
-                  })}
-                </div>
+                    ) : (
+                      <div className="tipbox">Add at least one loan or credit card above, then select it here.</div>
+                    ))}
 
-                {formData.selectedLoansForBT.length > 0 && (
-                  <div style={{ marginTop: '15px', padding: '15px', background: '#e8f5e9', borderRadius: '8px', borderLeft: '4px solid #4caf50' }}>
-                    <strong>✅ Selected for BT:</strong> {formData.selectedLoansForBT.length} item(s)
-                    <div style={{ marginTop: '8px', fontSize: '0.9em' }}>
-                      <strong>Total Monthly Loan EMI to Transfer:</strong> ₹{(formData.hasExistingLoans ? formData.existingLoans : [])
-                        .filter(loan => formData.selectedLoansForBT.includes(loan.id))
-                        .reduce((sum, loan) => sum + (parseFloat(loan.monthlyEMI) || 0), 0)
-                        .toLocaleString('en-IN')}
-                    </div>
-                    <div style={{ marginTop: '5px', fontSize: '0.9em' }}>
-                      <strong>Total Outstanding Balance to Transfer:</strong> ₹{(
-                        (formData.hasExistingLoans ? formData.existingLoans : [])
-                          .filter(loan => formData.selectedLoansForBT.includes(loan.id))
-                          .reduce((sum, loan) => sum + (parseFloat(loan.outstandingAmount) || 0), 0) +
-                        (formData.hasCreditCards && formData.creditCards ? formData.creditCards : [])
-                          .filter(card => formData.selectedLoansForBT.includes(card.id))
-                          .reduce((sum, card) => sum + (parseFloat(card.creditLimitUsed) || 0), 0)
-                      ).toLocaleString('en-IN')}
-                    </div>
+                    {wantsBT && btItems.length > 0 && (btSelectedCount > 0 ? (
+                      <div className="emisum btsum">
+                        <span>Selected for transfer: <b>{btSelectedCount}</b></span>
+                        <span>Monthly loan EMI to transfer: <b>{inr(btEmiToTransfer)}</b></span>
+                        <span>Outstanding balance to transfer: <b>{inr(btOutstandingToTransfer)}</b></span>
+                      </div>
+                    ) : (
+                      <div className="tipbox">Tap the loan(s) or credit card(s) above that you want to transfer. At least one must be selected.</div>
+                    ))}
                   </div>
                 )}
 
-                {formData.selectedLoansForBT.length === 0 && (
-                  <div style={{
-                    marginTop: '15px',
-                    padding: '12px 16px',
-                    background: '#FEF2F2',
-                    borderRadius: '8px',
-                    border: '1.5px solid #FCA5A5',
-                    fontSize: '0.92em',
-                    color: '#991B1B',
-                    fontWeight: 600,
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '10px'
-                  }}>
-                    <span style={{ fontSize: '1.25rem' }}>⚠️</span>
-                    <div>
-                      <strong>Action Required:</strong> Click on the specific loan(s) or credit card(s) above that you want to transfer. The button to check eligibility will unlock once at least 1 item is selected.
-                    </div>
-                  </div>
+                {mode === 'pl' && (
+                  <div className="tipbox">Want to move a costly loan or card dues to a lower rate? Use <Link to="/balance-transfer">Balance Transfer</Link> instead.</div>
                 )}
               </div>
-            )}
-          </div>
-        )
-      }
+            </div>
 
-      {/* Submit Button */}
-      <div className="form-actions">
-        {isBTSelectionPending && (
-          <div style={{
-            marginBottom: '14px',
-            padding: '12px 18px',
-            background: '#FEF2F2',
-            border: '1.5px solid #F87171',
-            borderRadius: '8px',
-            color: '#B91C1C',
-            fontSize: '0.92rem',
-            fontWeight: 600,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: '8px',
-            textAlign: 'center'
-          }}>
-            <span>⚠️</span>
-            <span>Please select at least 1 loan or credit card for Balance Transfer (or uncheck "Yes, I want to do Balance Transfer") to check eligibility.</span>
+            {validationError && <div className="ferr" role="alert">{validationError}</div>}
           </div>
-        )}
-        <button
-          type="submit"
-          className="btn-submit"
-          disabled={loading || isBTSelectionPending}
-          title={isBTSelectionPending ? 'Select at least one loan or credit card for BT, or uncheck Balance Transfer' : (mode === 'topup' ? 'Check Top-Up Loan Eligibility' : (mode === 'od' ? 'Check Overdraft (OD) Limit' : 'Generate Eligibility Report'))}
-          style={{
-            fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-            fontStyle: 'normal',
-            fontWeight: 600,
-            color: isBTSelectionPending ? '#64748b' : 'rgb(255, 255, 255)',
-            fontSize: '18px',
-            lineHeight: '24px',
-            backgroundColor: isBTSelectionPending ? '#cbd5e1' : (mode === 'topup' ? '#1E40AF' : (mode === 'od' ? '#059669' : undefined)),
-            cursor: isBTSelectionPending ? 'not-allowed' : 'pointer',
-            opacity: isBTSelectionPending ? 0.75 : 1,
-            boxShadow: isBTSelectionPending ? 'none' : (mode === 'topup' ? '0 10px 24px rgba(30, 64, 175, 0.3)' : (mode === 'od' ? '0 10px 24px rgba(5, 150, 105, 0.3)' : undefined)),
-            transition: 'all 0.2s ease'
-          }}
-        >
-          {loading 
-            ? 'Processing Analysis...' 
-            : (isBTSelectionPending 
-                ? '⚠️ Select Loan / Card for BT to Proceed' 
-                : (mode === 'topup'
-                    ? 'Check Top-Up Loan Eligibility'
-                    : (mode === 'od' ? 'Check Overdraft (OD) Limit' : 'Generate Eligibility Report')))}
-        </button>
-      </div>
 
-      {/* Information Note */}
-      <div className="form-note">
-        <p><strong>100% Free & Transparent:</strong></p>
-        <ul>
-          <li>Zero credit bureau impact — soft eligibility check across 12+ partner banks</li>
-          <li>Optimized loan tenure up to 7 years with instant rate comparisons</li>
-          <li>Real-time bank policy matching for maximum loan sanction limits</li>
-        </ul>
+          <div className="ffoot">
+            <button
+              type="button"
+              className="btn btn-line btn-sm"
+              id="back"
+              style={{ visibility: step === 0 ? 'hidden' : 'visible' }}
+              onClick={() => { setValidationError(''); goToStep(Math.max(0, step - 1)); }}
+            >← Back</button>
+            <span className="safe">
+              <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>
+              Encrypted · soft check only
+            </span>
+            <button type="submit" className="btn btn-o btn-sm" id="next" disabled={loading}>
+              {isLastStep ? (loading ? 'Processing Analysis...' : <>{submitLabel}<span className="arr"> →</span></>) : 'Continue →'}
+            </button>
+          </div>
+        </div>
+
+        <aside className="side">
+          {mode !== 'od' && (
+            <div className="cbx">
+              <h4>50% first-EMI cashback</h4>
+              <p>Get your loan through Laxmi Credit and we pay back <b>half of your first EMI</b>. Paid by Laxmi Credit, not the bank. *T&amp;C apply</p>
+            </div>
+          )}
+          <div>
+            <h4>What happens next</h4>
+            <ul>
+              {(SIDE_NEXT[mode] || SIDE_NEXT.pl).map(text => (
+                <li key={text}><span className="dot"><CheckIcon /></span>{text}</li>
+              ))}
+            </ul>
+          </div>
+          <div>
+            <h4>Keep handy later</h4>
+            <ul>
+              <li>PAN &amp; Aadhaar</li>
+              <li>Last 3 months' salary slips</li>
+              <li>Last 3 months' bank statement</li>
+            </ul>
+          </div>
+          <div className="sidehelp">
+            <h4>Stuck on a field?</h4>
+            <p>Talk to a loan advisor — Mon to Sat, 9:30 AM to 7:00 PM.</p>
+            <div className="callnum">
+              <i><svg className="i" viewBox="0 0 24 24" style={{ width: 16, height: 16 }} aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2" /></svg></i>
+              <b>+91 70144 39276</b>
+            </div>
+          </div>
+        </aside>
       </div>
     </form>
   );

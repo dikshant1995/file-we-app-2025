@@ -1,0 +1,145 @@
+rules_version = '2';
+
+// Firestore security rules for Laxmi Credit (laxmicredit.com customer site +
+// laxmicredit.in admin console). Deploy with:
+//   firebase deploy --only firestore:rules
+//
+// Admin = a signed-in, non-anonymous user whose users/{uid} doc has a role in
+// ADMIN_ROLES. Keep this list in sync with ADMIN_ROLES in
+// src/components/admin/AdminLogin.jsx.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ── Helpers ────────────────────────────────────────────────────────────
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn()
+        && request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['ceo', 'admin'];
+    }
+
+    function strMax(v, n) {
+      return v is string && v.size() <= n;
+    }
+
+    // Numeric fields may arrive as number or as a short numeric-ish string.
+    function numOrStr(v) {
+      return v is number || v is int || v is float || (v is string && v.size() <= 30);
+    }
+
+    // ── Public lead capture ────────────────────────────────────────────────
+    // The public site signs in with Firebase Anonymous Auth and writes ONLY to
+    // leads/lead_<mobileDigits>_<uid> with ownerUid == its uid. It may create
+    // that doc and later merge-update it (bank selection), but can never read
+    // it, read other leads, or change ownerUid.
+    function leadKeys() {
+      return ['id', 'docId', 'ownerUid', 'timestamp', 'createdAt', 'updatedAt',
+        'name', 'mobile', 'mode', 'productCode', 'productType',
+        'basicSalary', 'askedLoanAmount', 'incentive1', 'incentive2', 'incentive3', 'totalIncome',
+        'company', 'category', 'employment', 'existingEMI', 'wantsBT',
+        'personalLoans', 'creditCards', 'state', 'city', 'age', 'salaryMode',
+        'maritalStatus', 'livingStatus', 'status', 'selectedBanks', 'eligibleBanks',
+        'action', 'bankCount'];
+    }
+
+    function validLeadData(d, leadId) {
+      return d.keys().hasOnly(leadKeys())
+        && d.ownerUid == request.auth.uid
+        && (!('docId' in d) || d.docId == leadId)
+        && (!('name' in d) || strMax(d.name, 100))
+        && (!('mobile' in d) || strMax(d.mobile, 20))
+        && (!('status' in d) || d.status in ['New', 'Selected'])
+        && (!('id' in d) || d.id is int || d.id is number)
+        && (!('timestamp' in d) || strMax(d.timestamp, 40))
+        && (!('createdAt' in d) || strMax(d.createdAt, 40))
+        && (!('updatedAt' in d) || strMax(d.updatedAt, 40))
+        && (!('action' in d) || strMax(d.action, 40))
+        && (!('mode' in d) || strMax(d.mode, 20))
+        && (!('productCode' in d) || strMax(d.productCode, 20))
+        && (!('productType' in d) || strMax(d.productType, 60))
+        && (!('company' in d) || strMax(d.company, 200))
+        && (!('category' in d) || strMax(d.category, 40))
+        && (!('employment' in d) || strMax(d.employment, 40))
+        && (!('wantsBT' in d) || strMax(d.wantsBT, 5))
+        && (!('personalLoans' in d) || strMax(d.personalLoans, 2000))
+        && (!('creditCards' in d) || strMax(d.creditCards, 2000))
+        && (!('state' in d) || strMax(d.state, 60))
+        && (!('city' in d) || strMax(d.city, 60))
+        && (!('salaryMode' in d) || strMax(d.salaryMode, 40))
+        && (!('maritalStatus' in d) || strMax(d.maritalStatus, 40))
+        && (!('livingStatus' in d) || strMax(d.livingStatus, 40))
+        && (!('selectedBanks' in d) || strMax(d.selectedBanks, 1000))
+        && (!('eligibleBanks' in d) || strMax(d.eligibleBanks, 1000))
+        && (!('age' in d) || numOrStr(d.age))
+        && (!('basicSalary' in d) || numOrStr(d.basicSalary))
+        && (!('askedLoanAmount' in d) || (d.askedLoanAmount is number && d.askedLoanAmount >= 0 && d.askedLoanAmount <= 100000000))
+        && (!('incentive1' in d) || numOrStr(d.incentive1))
+        && (!('incentive2' in d) || numOrStr(d.incentive2))
+        && (!('incentive3' in d) || numOrStr(d.incentive3))
+        && (!('totalIncome' in d) || numOrStr(d.totalIncome))
+        && (!('existingEMI' in d) || numOrStr(d.existingEMI))
+        && (!('bankCount' in d) || numOrStr(d.bankCount));
+    }
+
+    match /leads/{leadId} {
+      allow read, delete: if isAdmin();
+
+      allow create: if isAdmin()
+        || (signedIn()
+            && leadId.matches('lead_[0-9]{0,15}_' + request.auth.uid)
+            && validLeadData(request.resource.data, leadId));
+
+      allow update: if isAdmin()
+        || (signedIn()
+            && resource.data.ownerUid == request.auth.uid
+            && request.resource.data.ownerUid == resource.data.ownerUid
+            && validLeadData(request.resource.data, leadId));
+    }
+
+    // ── Admin profiles ─────────────────────────────────────────────────────
+    // A user may read only their own profile (the admin login reads it to check
+    // the role). Only admins can create/modify profiles, so nobody can grant
+    // themselves a role. No public read. Passwords are never stored here.
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow write: if isAdmin();
+    }
+
+    // ── Lender policy & company data (read by the public calculator) ──────
+    // bank_policies: the single policy store (doc per lender id:
+    // national, locations, enabled, updatedAt).
+    match /bank_policies/{lenderId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Legacy policy store: still readable (old data), no longer written by the app.
+    match /bank_configurations/{bankId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /company_databases/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /company_index/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Autocomplete names added by admin company-list uploads.
+    match /company_suggest/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Everything else (including the retired users/admin_config doc) is denied
+    // by default.
+  }
+}

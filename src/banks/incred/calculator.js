@@ -1,149 +1,75 @@
-// InCred Finance Calculation Engine
-import { incredConfig } from './config.js';
+/**
+ * InCred Finance — reads only what the dashboard shows for InCred (FOIR-only lender).
+ *
+ * Dashboard fields used
+ *   Interest Rates   roiByLoanAmount[] (ROI by loan-amount slab, same for every category and salary)
+ *   Loan Capping     minLoan · maxLoan            Tenure  minMonths (24, enforced) · maxMonths
+ *   FOIR tab         salaryFoirSlabs  salarySlab (15K - 20K … > 40K) · baseFoir · aaBonusFoir · ccObligation
+ *   Demographics     shared table: minSalary, minExperienceTotal, ccObligationPercent, BT counts (0 = fresh only) …
+ */
+import { num, firstNum, rowForCategory, rowForIncome, dashboardRules, experienceGate } from '../shared/policyHelpers.js';
 
-export const calculateIncredEligibility = (inputData = {}) => {
-  const input = inputData || {};
+// Shown on the dashboard when a slab has no value of its own (UnifiedBankPolicyManager.jsx).
+const DASHBOARD_SHOWN_BASE_FOIR_BY_ROW = [40, 50, 60, 65];
+const DASHBOARD_SHOWN_AA_BONUS = 5;
+const DASHBOARD_SHOWN_SLAB_CC_OBLIGATION = 5;
 
-  // ========== DUMB USER INPUT SANITIZATION & NORMALIZATION ==========
-  const numBasicSalary = Number(input.basicSalary) || 0;
-  const numMonthlyIncome = Number(input.monthlyIncome || input.monthlySalary) || 0;
-  const salary = numBasicSalary || numMonthlyIncome;
+// not on dashboard: months in the current company.
+const MIN_EXPERIENCE_CURRENT_MONTHS = 3;
+// not on dashboard: gold-loan / KCC obligation as % of outstanding.
+const GOLD_LOAN_OBLIGATION_PERCENT = 5;
+const KCC_OBLIGATION_PERCENT = 5;
 
-  if (!salary || isNaN(salary) || salary <= 0) {
-    return {
-      eligible: false,
-      bankName: 'InCred Finance',
-      reason: 'Valid monthly salary is required to calculate InCred Finance loan eligibility.'
-    };
+const slabs = (ctx) => (Array.isArray(ctx.policy.salaryFoirSlabs) ? ctx.policy.salaryFoirSlabs : []);
+const slab = (ctx) => rowForIncome(slabs(ctx), ctx.income ?? ctx.basicSalary, 'salarySlab');
+const loanType = (l) => String(l.type || l.loanType || '').toLowerCase();
+
+export const rules = {
+  ...dashboardRules,
+
+  checkEligibility(ctx) {
+    return experienceGate(ctx, { total: firstNum(ctx.policy.demographics?.minExperienceTotal), current: MIN_EXPERIENCE_CURRENT_MONTHS });
+  },
+
+  foirAndMultiplier(ctx) {
+    const s = slab(ctx);
+    if (!s) return { foir: null, multiplier: null };
+    const idx = slabs(ctx).indexOf(s);
+    const base = num(s.baseFoir) ?? DASHBOARD_SHOWN_BASE_FOIR_BY_ROW[Math.min(idx, DASHBOARD_SHOWN_BASE_FOIR_BY_ROW.length - 1)];
+    const bonus = num(s.aaBonusFoir) ?? DASHBOARD_SHOWN_AA_BONUS;
+    return { foir: base + bonus, multiplier: null };
+  },
+
+  ccObligationPercent(ctx) {
+    const s = slab(ctx);
+    return s ? (num(s.ccObligation) ?? DASHBOARD_SHOWN_SLAB_CC_OBLIGATION) : (firstNum(ctx.policy.demographics?.ccObligationPercent) ?? 0);
+  },
+
+  loanObligations(ctx) {
+    if (!(ctx.existingLoans || []).length) return ctx.existingEMI;
+    return ctx.existingLoans.reduce((sum, l) => {
+      const t = loanType(l);
+      const emi = num(l.monthlyEMI ?? l.emi ?? l.monthlyPayment) || 0;
+      const pos = num(l.outstandingAmount ?? l.pos ?? l.balance);
+      const pct = /gold|\bgl\b/.test(t) ? GOLD_LOAN_OBLIGATION_PERCENT : /kcc|kisan/.test(t) ? KCC_OBLIGATION_PERCENT : null;
+      return sum + (pct !== null && pos ? pos * pct / 100 : emi);
+    }, 0);
+  },
+
+  // ROI depends on the LOAN AMOUNT only (owner 2026-11-27) — not on salary or category.
+  interestRate(ctx, amount) {
+    const rows = (Array.isArray(ctx.policy.roiByLoanAmount) ? ctx.policy.roiByLoanAmount : [])
+      .filter(r => num(r.roi) !== null)
+      .sort((a, b) => (num(a.minAmount) ?? 0) - (num(b.minAmount) ?? 0));
+    if (!rows.length) return { rate: null, slab: '-' };
+    const a = num(amount) ?? 0;
+    // highest slab whose start is at or below the amount; below the first slab → first slab
+    const row = [...rows].reverse().find(r => a >= (num(r.minAmount) ?? 0)) || rows[0];
+    return { rate: num(row.roi), slab: `Loan ${row.slab}` };
+  },
+
+  // Excel tenure 24–60 months: fewer than 24 months before age 55 → not eligible.
+  minTenureMonths(ctx) {
+    return firstNum(rowForCategory(ctx.policy.tenureRules, ctx)?.minMonths) ?? 24;
   }
-
-  const numExistingEMI = Number(input.existingEMI) || 0;
-  const numCcObligation = Number(input.creditCardObligation) || 0;
-  const numTotalWorkExp = Number(input.totalWorkExperience || input.workExperience) || 0;
-  const numCurrentExp = Number(input.currentCompanyExperience || input.workExperience) || 0;
-  const numDesiredLoan = Number(input.desiredLoanAmount) || 0;
-  const numLoanTenure = Number(input.loanTenure) || 0;
-
-  // Age Sanitization (21 to 55 Years)
-  let parsedAge = 25; // default
-  if (input.age !== undefined && input.age !== null && input.age !== '') {
-    parsedAge = Number(input.age);
-    if (isNaN(parsedAge)) {
-      return {
-        eligible: false,
-        bankName: 'InCred Finance',
-        reason: `Invalid age format provided: "${input.age}".`
-      };
-    }
-  }
-
-  // 1. Rejection Checks
-  if (salary < incredConfig.minSalary) {
-    return {
-      eligible: false,
-      bankName: 'InCred Finance',
-      reason: `Minimum net monthly salary required for InCred Finance is ₹${incredConfig.minSalary.toLocaleString()} (Current: ₹${salary.toLocaleString()})`
-    };
-  }
-
-  if (parsedAge < incredConfig.minAge || parsedAge > incredConfig.maxAge) {
-    return {
-      eligible: false,
-      bankName: 'InCred Finance',
-      reason: `Applicant age must be between ${incredConfig.minAge} and ${incredConfig.maxAge} years for InCred Finance (Current age: ${parsedAge})`
-    };
-  }
-
-  if (numTotalWorkExp > 0 && numTotalWorkExp < incredConfig.minTotalExperience && numCurrentExp < incredConfig.minCurrentCompanyExperience) {
-    return {
-      eligible: false,
-      bankName: 'InCred Finance',
-      reason: `Minimum work experience required for InCred Finance is 3 months`
-    };
-  }
-
-  // Balance Transfer Check (InCred policy: Only Fresh Funding allowed)
-  const safeLoansForBT = Array.isArray(input.loansForBT || input.selectedLoansForBT) ? (input.loansForBT || input.selectedLoansForBT) : [];
-  const isBT = Boolean(input.isBTMode || safeLoansForBT.length > 0);
-
-  if (isBT) {
-    return {
-      eligible: false,
-      bankName: 'InCred Finance',
-      reason: 'InCred Finance only supports Fresh Funding. Balance Transfer is Not Allowed as per policy.',
-      isBTMode: true,
-      btNotAllowed: true
-    };
-  }
-
-  // 2. FOIR Calculation by Salary Slab (FOIR Only - No Multiplier)
-  let baseFoir = 0.40;
-  if (salary > 40000) baseFoir = 0.65;
-  else if (salary >= 30000) baseFoir = 0.60;
-  else if (salary >= 20000) baseFoir = 0.50;
-  else baseFoir = 0.40;
-
-  // Account Aggregator Bonus: +5% FOIR (Default enabled unless foirOverride is specified)
-  const defaultFoir = baseFoir + 0.05;
-  const effectiveFoir = input.foirOverride ? (input.foirOverride / 100) : defaultFoir;
-
-  const totalObligations = numExistingEMI + numCcObligation;
-  const foirCap = salary * effectiveFoir;
-  const availableEMI = foirCap - totalObligations;
-
-  if (availableEMI <= 0) {
-    return {
-      eligible: false,
-      bankName: 'InCred Finance',
-      reason: `Existing obligations (₹${totalObligations.toLocaleString()}) exceed ${(effectiveFoir * 100).toFixed(0)}% FOIR limit of ₹${Math.round(foirCap).toLocaleString()}`
-    };
-  }
-
-  // 3. Loan Amount Calculation
-  const requestedTenureYears = numLoanTenure || 5;
-  const maxTenureYears = (input.maxTenureOverride || incredConfig.maxTenureMonths) / 12;
-  const minTenureYears = incredConfig.minTenureMonths / 12;
-  const tenureYears = Math.min(maxTenureYears, Math.max(minTenureYears, requestedTenureYears));
-  const totalMonths = tenureYears * 12;
-
-  const rate = input.interestRateOverride || incredConfig.minInterestRate;
-  const monthlyRate = rate / 12 / 100;
-
-  let rawLoan = 0;
-  if (monthlyRate === 0) {
-    rawLoan = availableEMI * totalMonths;
-  } else {
-    rawLoan = availableEMI * ((Math.pow(1 + monthlyRate, totalMonths) - 1) / (monthlyRate * Math.pow(1 + monthlyRate, totalMonths)));
-  }
-
-  const maxCap = input.maxLoanOverride || incredConfig.maxLoanAmount;
-  let cappedLoan = Math.min(rawLoan, maxCap);
-  if (numDesiredLoan > 0) {
-    cappedLoan = Math.min(cappedLoan, numDesiredLoan);
-  }
-
-  if (cappedLoan < incredConfig.minLoanAmount) {
-    return {
-      eligible: false,
-      bankName: 'InCred Finance',
-      reason: `Calculated loan eligibility (₹${Math.round(cappedLoan).toLocaleString()}) is below minimum sanction limit of ₹${incredConfig.minLoanAmount.toLocaleString()}`
-    };
-  }
-
-  return {
-    eligible: true,
-    bankName: 'InCred Finance',
-    loanAmount: Math.round(cappedLoan),
-    maxLoanAmount: Math.round(cappedLoan),
-    monthlyEMI: Math.round(availableEMI),
-    interestRate: Number(rate),
-    loanTenure: tenureYears,
-    loanTenureMonths: totalMonths,
-    maxTenure: Math.round(maxTenureYears),
-    maxTenureMonths: Math.round(maxTenureYears * 12),
-    foirPercentage: effectiveFoir,
-    multiplier: null, // FOIR Only
-    isFoirOnly: true
-  };
 };
-

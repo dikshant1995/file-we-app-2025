@@ -1,0 +1,764 @@
+{
+  "id": "piramal",
+  "name": "Piramal Finance",
+  "codeFile": "src/banks/piramal/calculator.js",
+  "policyFile": "src/config/piramalBankPolicy.js",
+  "overview": "Piramal decides FOIR and multiplier from a CIBIL band table (5 bands). Inside a band, FOIR depends on income (below ₹35K, ₹35K to below ₹40K, ₹40K or more) and the multiplier depends on the category group (Super A/A, B/C, Govt, others). ROI is one fixed rate per category for any amount. PF deduction is required, a running Piramal loan is rejected, and a credit-card BT must include a PL BT. Same-bank rule (owner 2026-11-26): if the customer already has a running personal loan with this lender, this lender's card shows a TOP-UP (capacity minus that loan's outstanding; needs 6-12 EMIs paid) instead of a fresh or BT offer - in fresh-loan and BT requests alike. OD limits are a separate product and are not affected. BT type not allowed (owner 2026-11-27): when the customer selects a BT type this lender does not take (count 0 on the dashboard, e.g. credit-card BT), the lender is still shown in the results, marked not allowed with the reason - it is no longer hidden. Card dues that are NOT transferred always count as an obligation (card obligation % of outstanding), whether or not the lender allows card BT.",
+  "flowchart": [
+    {
+      "type": "start",
+      "text": "Customer details received"
+    },
+    {
+      "type": "decision",
+      "text": "Government employee?",
+      "no": "Look up company in Piramal list (exact name); found → map its label, else customer pick or B",
+      "yes": "Category = Govt (no list lookup)"
+    },
+    {
+      "type": "decision",
+      "text": "Category is not Caution?",
+      "no": "Reject: company on caution / negative list"
+    },
+    {
+      "type": "decision",
+      "text": "If BT list has a Piramal loan: this card becomes a Top-up from Piramal (EMIs paid 6–12+?)",
+      "no": "Yes but EMIs < 6–12 → Top-up card: not eligible. Top-up cards are shown last",
+      "yes": "No Piramal loan in BT → continue"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has credit cards: cards ≤ 2 (dashboard CC BT 2)?",
+      "no": "Reject: max 2 card BT"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has personal loans: PL ≤ 3 (dashboard PL BT 3)?",
+      "no": "Reject: max 3 PL BT"
+    },
+    {
+      "type": "decision",
+      "text": "If card BT: at least 1 PL BT selected too? (code)",
+      "no": "Reject: card BT only with PL BT"
+    },
+    {
+      "type": "decision",
+      "text": "Age between 21 and 63? (no CIBIL minimum; CIBIL only picks the band)",
+      "no": "Reject: age outside 21–63"
+    },
+    {
+      "type": "decision",
+      "text": "Basic salary ≥ ₹22,000?",
+      "no": "Reject: below minimum salary"
+    },
+    {
+      "type": "decision",
+      "text": "Company not in piramal list (unlisted): max ₹15L; ROI = Cat D rate + 2%; FOIR, multiplier, tenure & caps from Others column (= Cat D); shown as \"Unlisted\"?",
+      "no": "Reject: below unlisted minimum salary"
+    },
+    {
+      "type": "decision",
+      "text": "PF deduction not answered No? (code)",
+      "no": "Reject: PF deduction needed"
+    },
+    {
+      "type": "decision",
+      "text": "Experience: total ≥ 12 months and current ≥ 12 months (code)?",
+      "no": "Reject: not enough experience"
+    },
+    {
+      "type": "process",
+      "text": "Income = basic salary + incentive × 100%"
+    },
+    {
+      "type": "process",
+      "text": "Ventile band: NTC / CIBIL blank → NTC row · <700 V4-V5 · 700–729 V6-V7 · 730–749 V8-V9 · 750–774 V10-V12 · ≥775 V13-V20 (mapping assumed)"
+    },
+    {
+      "type": "process",
+      "text": "FOIR = band column by income: <35K lowFoir · 35K–<40K medFoir · ≥40K highFoir (income limits code)"
+    },
+    {
+      "type": "process",
+      "text": "Multiplier = band column: Govt (≥60K high, ≥60K in BT high-BT, <60K low) · SA/A elite · B/C catBC · D others"
+    },
+    {
+      "type": "process",
+      "text": "Obligations = running EMIs (no gold/KCC rule) + 5% of card outstanding"
+    },
+    {
+      "type": "decision",
+      "text": "EMI room = income × FOIR − obligations > 0?",
+      "no": "Reject: existing EMIs use up FOIR"
+    },
+    {
+      "type": "process",
+      "text": "Tenure = 72; OD 84, OD & income >₹1L & SA/A 96 (code); not above retirement months or requested"
+    },
+    {
+      "type": "decision",
+      "text": "Months to retirement = (60 private / 63 govt − age) × 12 ≥ 12?",
+      "no": "Reject: less than a year to retirement"
+    },
+    {
+      "type": "process",
+      "text": "Cap by category (flat): SA/A ₹50L, B ₹40L, C/Govt ₹30L, D ₹20L (B/C/D assumed: Excel case to case); marital status Single (bachelor) → max ₹20L"
+    },
+    {
+      "type": "process",
+      "text": "ROI by ventile band, same for every category: V13-V20 11.99 · V10-V12 13.99 · V8-V9 15.99 · V6-V7 18.99 · V4-V5 / NTC 21.99 (assumed within 11.99–28)"
+    },
+    {
+      "type": "process",
+      "text": "Max eligible = min(FOIR capacity at ROI & tenure, (income − obligations) × multiplier, cap)"
+    },
+    {
+      "type": "decision",
+      "text": "Max eligible ≥ min loan ₹1,00,000?",
+      "no": "Reject: below minimum loan"
+    },
+    {
+      "type": "process",
+      "text": "Offer = max amount at max tenure, EMI at ROI & tenure"
+    },
+    {
+      "type": "decision",
+      "text": "BT: max eligible ≥ total BT outstanding?",
+      "no": "Reject: eligible amount below balance to transfer"
+    },
+    {
+      "type": "end",
+      "text": "Offer: amount, ROI, tenure, EMI"
+    }
+  ],
+  "steps": [
+    {
+      "no": 1,
+      "title": "Company category",
+      "dependsOn": [
+        "Company name",
+        "Employment type",
+        "Customer-picked category (only when not found)"
+      ],
+      "source": "Piramal list public/data/piramal_companies.json: 15,075 companies, 4 distinct raw labels. Hint: Company Category List tab.",
+      "code": "calculateLoanEligibility realLoanService.js:427-447; mapCategoryToConfigKey companyDatabaseService.js:464; rowForCategory / catIs policyHelpers.js:51-66",
+      "how": "Government employees: the list is not searched, category = Govt. Others: exact name match (after cleaning, or after removing PVT / LTD etc.), never partial. Labels: 'ELITE' = Super A, 'CAT A' = A, 'CAT B' = B, 'CAT C' = C. Not found: the customer-picked category is used, else B. There is no D or Govt label in the list, so D comes only from the customer's own pick, and Govt only from employment type.",
+      "table": {
+        "headers": [
+          "Category the code uses",
+          "Raw labels (number of companies)"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "ELITE (954)"
+          ],
+          [
+            "A",
+            "CAT A (2710)"
+          ],
+          [
+            "B",
+            "CAT B (5496)"
+          ],
+          [
+            "C",
+            "CAT C (5915)"
+          ],
+          [
+            "D",
+            "none in list (customer pick only)"
+          ],
+          [
+            "Govt",
+            "government employees only"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 2,
+      "title": "Basic eligibility checks (age, minimum salary, CIBIL, work experience, lender-specific rejections)",
+      "dependsOn": [
+        "Age",
+        "Basic salary",
+        "CIBIL",
+        "PF deduction (yes / no)",
+        "Existing loan lenders",
+        "Work experience",
+        "BT mode"
+      ],
+      "source": "policy.demographics minAge, maxAge, minSalary, minCibilScore, minExperienceTotal + calculator constants. Hint: Demographic & Age Rules tab.",
+      "code": "evaluateLender realLoanService.js:238-289; rules.checkEligibility piramal/calculator.js:66-72",
+      "how": "The checks run in this order. The first failure rejects. (a) Cash salary: no rule, so it is accepted. (b) Age < 21 or > 63 → reject. dashboardRules uses maxAge 63 for EVERYONE, private and government. (c) CIBIL: minimum 0, so there is NO CIBIL gate. Low CIBIL only lowers FOIR and multiplier (steps 5-6). (d) Basic salary < ₹22,000 → reject (demographics.minSalary). (e) PF: reject only if the customer explicitly answered 'no PF deduction' (hasPfDeduction = false). A blank answer passes. (f) NOT in BT mode: if a running loan's lender text contains 'piramal' → reject. In BT mode this check is skipped completely. (g) Total experience < 12 months or current-company experience < 12 months (constant) → reject. From the form option: below_3m = 2 (fails), 3m_to_24m = 12 (passes both), above_24m = 25.",
+      "table": {
+        "headers": [
+          "Check",
+          "Value used",
+          "Rejects when",
+          "Read from"
+        ],
+        "rows": [
+          [
+            "Minimum age",
+            "21",
+            "age < 21",
+            "demographics.minAge"
+          ],
+          [
+            "Maximum age",
+            "63",
+            "age > 63 (govt and private)",
+            "demographics.maxAge"
+          ],
+          [
+            "Minimum CIBIL",
+            "0 (no gate)",
+            "never",
+            "demographics.minCibilScore"
+          ],
+          [
+            "Minimum basic salary",
+            "₹22,000",
+            "basic < 22,000",
+            "demographics.minSalary"
+          ],
+          [
+            "PF deduction",
+            "required",
+            "customer answered No",
+            "constant PF_MANDATORY (demographics.pfMandatory not read)"
+          ],
+          [
+            "Running Piramal loan (non-BT only)",
+            "reject",
+            "lender text contains 'piramal'",
+            "constant REJECT_IF_EXISTING_PIRAMAL_LOAN"
+          ],
+          [
+            "Total experience",
+            "12 months",
+            "total < 12",
+            "demographics.minExperienceTotal"
+          ],
+          [
+            "Current-company experience",
+            "12 months",
+            "current < 12",
+            "constant MIN_EXPERIENCE_CURRENT_MONTHS (minExperienceCurrent not read)"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 3,
+      "title": "Balance-transfer checks (only when customer wants BT)",
+      "dependsOn": [
+        "BT items: type, lender, outstanding",
+        "Basic salary"
+      ],
+      "source": "policy.demographics plBtAllowedCount = 3, ccBtAllowedCount = 2, totalBtCaseCap = 3, maxCreditCardBTMultiplier = 6 + constant. Hint: Demographic & Age Rules tab.",
+      "code": "evaluateLender realLoanService.js:244-271; dashboardRules.btLimits policyHelpers.js:185-194; rules.checkBalanceTransfer piramal/calculator.js:108-113",
+      "how": "These run before age and salary. In order: (1) A BT item whose lender contains 'piramal' → reject (same lender). (2) Cards > 2 → reject. (3) PL items > 3 → reject. NOTE: the policy also has maxPlBtAllowed = 1 and the text '1 PL BT + 2 CC BT', but the code reads plBtAllowedCount = 3. In a test, 2 PL BTs were accepted. (4) No own app-loan limit. (5) Total items > 3 → reject. (6) Card outstanding > 6 × basic salary → reject. (7) At least 1 card but 0 PL items → reject (constant REQUIRE_PL_BT_WITH_CC_BT; the policy flag requirePlBtWithCcBt is not read). At the end: reject if max eligible < BT outstanding. BT also changes the Govt multiplier for income ≥ ₹60,000 (step 6).",
+      "table": {
+        "headers": [
+          "BT rule",
+          "Value used",
+          "Rejects when"
+        ],
+        "rows": [
+          [
+            "PL BT count",
+            "3",
+            "PL items > 3"
+          ],
+          [
+            "Card BT count",
+            "2",
+            "card items > 2"
+          ],
+          [
+            "Total items",
+            "3",
+            "items > 3"
+          ],
+          [
+            "Card outstanding",
+            "6 × basic salary",
+            "card outstanding > 6 × basic"
+          ],
+          [
+            "Card BT needs a PL BT",
+            "on (code)",
+            "cards ≥ 1 and PL items = 0"
+          ],
+          [
+            "Same lender",
+            "Piramal",
+            "lender contains 'piramal'"
+          ],
+          [
+            "Eligible vs outstanding",
+            "-",
+            "max eligible < BT outstanding"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 4,
+      "title": "Income counted (salary + incentive %)",
+      "dependsOn": [
+        "Basic salary",
+        "Average incentive"
+      ],
+      "source": "policy.demographics.incentivePercent = 0.",
+      "code": "realLoanService.js:292-295",
+      "how": "Income = basic salary + 0% of incentive, so income = basic salary.",
+      "table": {
+        "headers": [
+          "Item",
+          "Value"
+        ],
+        "rows": [
+          [
+            "Incentive counted",
+            "0%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 5,
+      "title": "FOIR",
+      "dependsOn": [
+        "CIBIL score",
+        "Income"
+      ],
+      "source": "policy.cibilVentileBands: band picked from the 'cibilRange' TEXT; lowFoir / medFoir / highFoir. Hint: FOIR & Multipliers tab (CIBIL ventile table).",
+      "code": "cibilBand / ventileBand piramal/calculator.js:42-59; rules.foirAndMultiplier calculator.js:74-79 (constants lines 26-27)",
+      "how": "(1) Band: the code reads the numbers in the cibilRange text. It ignores the minCibil / maxCibil columns. '< 700 / NTC' becomes up to 699. '700 – 729' is 700 to 729, both ends included. '775 – 800+' is 775 and above, with no top. If CIBIL is blank, -1 or 0, the first band (< 700) is used. A score below the lowest band also gets the first band. (2) FOIR inside the band: income < 35,000 → lowFoir. 35,000 ≤ income < 40,000 → medFoir. Income ≥ 40,000 → highFoir. These two income limits are code constants. The category does NOT affect FOIR. The foirMultiplier table (slab1Foir, slab2Foir, maxFoir, multiplier) and salaryFoirSlabs are NOT read.",
+      "table": {
+        "headers": [
+          "CIBIL band (as code applies it)",
+          "Ventile",
+          "Income < 35,000 (lowFoir)",
+          "35,000 – < 40,000 (medFoir)",
+          "≥ 40,000 (highFoir)"
+        ],
+        "rows": [
+          [
+            "≤ 699, blank, -1 or 0",
+            "NTC / V4-V5",
+            "40%",
+            "50%",
+            "55%"
+          ],
+          [
+            "700 – 729",
+            "V6-V7",
+            "40%",
+            "55%",
+            "60%"
+          ],
+          [
+            "730 – 749",
+            "V8-V9",
+            "50%",
+            "65%",
+            "70%"
+          ],
+          [
+            "750 – 774",
+            "V10-V12",
+            "50%",
+            "65%",
+            "70%"
+          ],
+          [
+            "≥ 775",
+            "V13-V20",
+            "50%",
+            "65%",
+            "70%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 6,
+      "title": "Multiplier",
+      "dependsOn": [
+        "CIBIL band",
+        "Category",
+        "Government (employment type or category)",
+        "Income",
+        "BT mode",
+        "Total obligations"
+      ],
+      "source": "policy.cibilVentileBands eliteMult, catBCMult, govtHighNmiMult, govtLowNmiMult, btGovtHighNmiMult, othersMult. Hint: FOIR & Multipliers tab.",
+      "code": "rules.foirAndMultiplier piramal/calculator.js:81-93 (GOVT_HIGH_NMI_FROM = 60000 line 23); realLoanService.js:324",
+      "how": "Same band as step 5. The column is chosen in this order. (1) Government employee or category Govt: if income ≥ 60,000, use btGovtHighNmiMult in BT mode, else govtHighNmiMult. Below 60,000, use govtLowNmiMult (BT does not matter). (2) Super A or A (including ELITE): eliteMult. (3) B or C: catBCMult. (4) Anything else (D): othersMult. Multiplier amount = (income − total obligations) × multiplier.",
+      "table": {
+        "headers": [
+          "CIBIL band",
+          "Super A / A",
+          "B / C",
+          "Govt ≥ 60K",
+          "Govt ≥ 60K in BT",
+          "Govt < 60K",
+          "Others (D)"
+        ],
+        "rows": [
+          [
+            "≤ 699 / NTC",
+            "7.5",
+            "6",
+            "5",
+            "5",
+            "5",
+            "5"
+          ],
+          [
+            "700 – 729",
+            "9",
+            "7.5",
+            "6",
+            "7",
+            "6",
+            "6"
+          ],
+          [
+            "730 – 749",
+            "15",
+            "10",
+            "8",
+            "10",
+            "8",
+            "8"
+          ],
+          [
+            "750 – 774",
+            "24",
+            "15",
+            "15",
+            "18",
+            "12",
+            "12"
+          ],
+          [
+            "≥ 775",
+            "30",
+            "22",
+            "20",
+            "24",
+            "15",
+            "18"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 7,
+      "title": "Existing obligations (EMIs, credit-card %, gold loan / KCC)",
+      "dependsOn": [
+        "Running loan EMIs",
+        "Form EMI",
+        "Card outstanding (not under BT)"
+      ],
+      "source": "policy.demographics.ccObligationPercent = 5. Hint: Demographic & Age Rules tab.",
+      "code": "dashboardRules.ccObligationPercent policyHelpers.js:182; standardRules.loanObligations realLoanService.js:64; realLoanService.js:302-310",
+      "how": "Card obligation = round(card outstanding × 5%). The 5% comes from demographics; the ccObligation column of the foirMultiplier rows is NOT read. Loan obligation = EMIs of itemised running loans not under BT, or (if none are itemised) form EMI minus BT EMIs. Gold loans and KCC have no special rule. EMI room = income × FOIR − total. Reject if ≤ 0.",
+      "table": {
+        "headers": [
+          "Obligation",
+          "How counted"
+        ],
+        "rows": [
+          [
+            "Credit card",
+            "5% of outstanding"
+          ],
+          [
+            "Running loans (incl. gold / KCC)",
+            "full EMI"
+          ],
+          [
+            "Loans under BT",
+            "not counted"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 8,
+      "title": "Tenure",
+      "dependsOn": [
+        "Category",
+        "Product (term loan or OD)",
+        "Income",
+        "Age",
+        "Government or not",
+        "Requested tenure"
+      ],
+      "source": "policy.tenureRules maxMonths (term loan); OD tenure from calculator constants; demographics.retirementSalaried 60 / retirementGovt 63. Hint: Tenure Optimization tab.",
+      "code": "rules.maxTenureMonths piramal/calculator.js:101-106 (constants lines 29-31); realLoanService.js:313-321",
+      "how": "Term loan: maxMonths of the category row = 72 for all. OD (productMode 'od' or 'od_bt'): income MORE than 1,00,000 gives 96 months for Super A / A and 84 for others. Income up to and including 1,00,000 gives 84. These OD numbers are constants; the tenure rows' maxMonthsOd / maxMonthsHighIncomeOd are NOT read. Retirement: 60 for private and 63 for government employees (by employment type, not category). floor((retirement − age) × 12) below 12 → reject. Otherwise the smaller value is used. A smaller requested tenure is used if given. Test: private age 58 gets 24 months; age 61 is rejected.",
+      "table": {
+        "headers": [
+          "Case",
+          "Max months"
+        ],
+        "rows": [
+          [
+            "Term loan, any category",
+            "72"
+          ],
+          [
+            "OD, income ≤ 1,00,000",
+            "84"
+          ],
+          [
+            "OD, income > 1,00,000, Super A / A",
+            "96"
+          ],
+          [
+            "OD, income > 1,00,000, other categories",
+            "84"
+          ],
+          [
+            "Retirement age private / govt",
+            "60 / 63"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 9,
+      "title": "Loan limits (maximum cap, minimum loan)",
+      "dependsOn": [
+        "Category"
+      ],
+      "source": "policy.loanCapping maxLoan / minLoan. Hint: Capital Capping tab.",
+      "code": "dashboardRules.maxLoan / minLoan policyHelpers.js:195-200; realLoanService.js:325, 339-342",
+      "how": "Cap by category. Reject if max eligible < ₹1,00,000. The 'condition' text (for example '50LAC (2L salary req, 750+ CIBIL)') is NOT applied: Super A / A get a ₹50L cap at any salary or CIBIL. A requested amount below min loan is offered as asked.",
+      "table": {
+        "headers": [
+          "Category",
+          "Min loan",
+          "Max loan",
+          "Condition text (not applied)"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "₹1,00,000",
+            "₹50,00,000",
+            "50LAC (2L salary req, 750+ CIBIL)"
+          ],
+          [
+            "A",
+            "₹1,00,000",
+            "₹50,00,000",
+            "50LAC (2L salary req, 750+ CIBIL)"
+          ],
+          [
+            "B",
+            "₹1,00,000",
+            "₹40,00,000",
+            "CASE TO CASE DEPEND"
+          ],
+          [
+            "C",
+            "₹1,00,000",
+            "₹30,00,000",
+            "CASE TO CASE DEPEND"
+          ],
+          [
+            "D",
+            "₹1,00,000",
+            "₹20,00,000",
+            "CASE TO CASE DEPEND"
+          ],
+          [
+            "Govt",
+            "₹1,00,000",
+            "₹30,00,000",
+            "30LAC"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 10,
+      "title": "Interest rate (ROI)",
+      "dependsOn": [
+        "Category"
+      ],
+      "source": "policy.interestRates row defaultRoi. Hint: Interest Rates tab.",
+      "code": "rules.interestRate piramal/calculator.js:96-99",
+      "how": "ROI = defaultRoi of the category row, for ANY amount, CIBIL band or BT. The label says 'as per ventile score', but the code does not change the rate by CIBIL. minRoi (11.99) and maxRoi (28) are not used.",
+      "table": {
+        "headers": [
+          "Category",
+          "ROI used"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "11.99%"
+          ],
+          [
+            "A",
+            "11.99%"
+          ],
+          [
+            "B",
+            "12.99%"
+          ],
+          [
+            "C",
+            "13.99%"
+          ],
+          [
+            "D",
+            "14.99%"
+          ],
+          [
+            "Govt",
+            "11.99%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 11,
+      "title": "Final eligible amount and EMI",
+      "dependsOn": [
+        "EMI room",
+        "ROI",
+        "Tenure",
+        "Multiplier amount",
+        "Cap",
+        "Requested amount"
+      ],
+      "source": "Engine logic.",
+      "code": "evaluateLender realLoanService.js:323-355",
+      "how": "(1) FOIR amount = the largest loan whose EMI at the ROI and tenure fits in EMI room. (2) Max eligible = the smallest of FOIR amount, multiplier amount and cap, rounded down. ROI does not depend on amount, so one pass. (3) Reject if below ₹1,00,000. (4) A smaller requested amount is offered as asked, at the same ROI. (5) EMI at ROI and tenure. (6) BT: reject if max eligible < BT outstanding. With the low multipliers in the lower CIBIL bands, the multiplier is usually the limit.",
+      "table": null,
+      "notOnDashboard": false
+    }
+  ],
+  "example": {
+    "profile": "Company in list as 'CAT C'. Basic salary ₹50,000, age 30, CIBIL 780, experience above 24 months, PF not answered. Form EMI ₹8,000, card outstanding ₹60,000. Term loan, no BT.",
+    "walkthrough": [
+      "Step 1: CAT C → C.",
+      "Step 2: age 30 within 21-63, 50,000 ≥ 22,000, PF not 'No', no Piramal loan, experience 25 ≥ 12 / 12. Passes.",
+      "Step 4: income ₹50,000.",
+      "Step 5: CIBIL 780 → band '775 – 800+'. Income ≥ 40,000 → highFoir 70%. FOIR limit ₹35,000.",
+      "Step 6: C → catBCMult = 22.",
+      "Step 7: ₹8,000 + 5% × 60,000 = ₹3,000. Total ₹11,000. EMI room ₹24,000.",
+      "Step 8: 72 months (retirement allows 360).",
+      "Step 9: C cap ₹30,00,000.",
+      "Step 10: ROI 13.99% (C defaultRoi).",
+      "Step 11: FOIR amount at 13.99% / 72 months on ₹24,000 = ₹11,65,027. Multiplier amount = (50,000 − 11,000) × 22 = ₹8,58,000. Smallest = ₹8,58,000."
+    ],
+    "result": "Max eligible ₹8,58,000 at 13.99% for 72 months, EMI ₹17,675 (limited by multiplier 22×). Output of running the code."
+  },
+  "example2": {
+    "profile": "Same customer at different CIBIL: Company 'CAT A', basic salary ₹60,000, age 30, no obligations, term loan.",
+    "walkthrough": [
+      "CIBIL 775: band ≥ 775, FOIR 70%, eliteMult 30 → ₹18,00,000, EMI ₹35,181.",
+      "CIBIL 760: band 750-774, FOIR 70%, mult 24 → ₹14,40,000, EMI ₹28,145.",
+      "CIBIL 749: band 730-749, FOIR 70%, mult 15 → ₹9,00,000, EMI ₹17,590.",
+      "CIBIL 700: band 700-729, FOIR 60%, mult 9 → ₹5,40,000, EMI ₹10,554.",
+      "CIBIL 699, -1 or blank: band < 700, FOIR 55%, mult 7.5 → ₹4,50,000, EMI ₹8,795.",
+      "ROI stays 11.99% and tenure 72 months in every case. The FOIR capacity (₹21,48,888 at 70%) is never the limit."
+    ],
+    "result": "CIBIL changes the amount from ₹4,50,000 to ₹18,00,000, but never the rate. Other runs: Govt employee ₹60,000 → mult 15 (₹9,00,000). ₹59,999 → mult 12 (₹7,19,988). ₹60,000 with a PL BT → mult 18 (₹10,80,000). OD with ₹1,20,000 income: A gets 96 months, B gets 84."
+  },
+  "codeOnlyRules": [
+    {
+      "rule": "Income from which medium FOIR applies",
+      "value": "₹35,000",
+      "where": "calculator.js constant VENTILE_MED_FOIR_FROM_INCOME",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Income from which high FOIR applies",
+      "value": "₹40,000",
+      "where": "calculator.js constant VENTILE_HIGH_FOIR_FROM_INCOME",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Govt high-income multiplier boundary",
+      "value": "₹60,000 (≥)",
+      "where": "calculator.js constant GOVT_HIGH_NMI_FROM",
+      "dashboardStatus": "column label only"
+    },
+    {
+      "rule": "OD max tenure",
+      "value": "84 months; 96 for Super A / A with income > ₹1,00,000",
+      "where": "calculator.js constants OD_MAX_TENURE_MONTHS, OD_HIGH_INCOME_ABOVE, OD_HIGH_INCOME_MAX_TENURE_BY_CATEGORY",
+      "dashboardStatus": "shown as text on dashboard (tenure description); maxMonthsOd / maxMonthsHighIncomeOd fields not read"
+    },
+    {
+      "rule": "Months in current job",
+      "value": "12",
+      "where": "calculator.js constant MIN_EXPERIENCE_CURRENT_MONTHS",
+      "dashboardStatus": "not on dashboard (minExperienceCurrent = 12 not read)"
+    },
+    {
+      "rule": "PF deduction mandatory",
+      "value": "on",
+      "where": "calculator.js constant PF_MANDATORY",
+      "dashboardStatus": "not read from demographics.pfMandatory"
+    },
+    {
+      "rule": "Card BT only with at least 1 PL BT",
+      "value": "on",
+      "where": "calculator.js constant REQUIRE_PL_BT_WITH_CC_BT",
+      "dashboardStatus": "shown as text (btPolicyDescription); requirePlBtWithCcBt flag not read"
+    },
+    {
+      "rule": "Running Piramal loan → reject (non-BT only)",
+      "value": "on",
+      "where": "calculator.js constant REJECT_IF_EXISTING_PIRAMAL_LOAN",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Ventile table fallback",
+      "value": "same 5 bands",
+      "where": "calculator.js DASHBOARD_SHOWN_VENTILE_BANDS (used only if the policy has no cibilVentileBands)",
+      "dashboardStatus": "fallback; the policy file has the table, so it is not used now"
+    },
+    {
+      "rule": "Less than 12 months to retirement → reject",
+      "value": "12 months",
+      "where": "realLoanService.js:318",
+      "dashboardStatus": "not on dashboard"
+    }
+  ],
+  "toVerify": [
+    "PL BT limit: the code allows 3 PL BTs (plBtAllowedCount 3 / totalBtCaseCap 3), but the policy also has maxPlBtAllowed = 1 and the text '1 PL BT + 2 CC BT'. Should PL BT be limited to 1?",
+    "ROI is one fixed rate per category (defaultRoi). The note says 'AS PER VENTILE SCORE' with a range of 11.99-28%. Should ROI change with the CIBIL band?",
+    "The ₹50L cap for Super A / A is given without the '2L salary, 750+ CIBIL' condition. Should a lower cap apply when that condition is not met?",
+    "The per-category foirMultiplier table (slab1Foir / maxFoir / multiplier) and salaryFoirSlabs are not used at all. Only the CIBIL ventile table counts.",
+    "Max age is 63 for private employees too, but private retirement is 60. Private customers aged 60-63 pass the age check, then are rejected by retirement (oldest workable private age is 59).",
+    "In BT mode the 'existing Piramal loan' check is skipped, even for a Piramal loan that is not being transferred.",
+    "PF is rejected only when the customer explicitly says No. A blank answer passes.",
+    "Blank CIBIL is treated like NTC (lowest band, 7.5× for A). Is that intended?",
+    "No CIBIL minimum: even CIBIL 300 is accepted, at the lowest band.",
+    "The 35K / 40K FOIR income limits are code constants. Please confirm them against the Excel."
+  ]
+}

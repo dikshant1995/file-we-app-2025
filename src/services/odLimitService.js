@@ -23,17 +23,10 @@
 
 import { calculateLoanEligibility } from './realLoanService.js';
 
-export const OD_ALLOWED_BANKS = [
-  { key: 'tata', name: 'Tata Capital', match: (b) => (b.bankId === 'tata' || (b.bankName || '').toLowerCase().includes('tata')) },
-  { key: 'abfl', name: 'Aditya Birla Finance', match: (b) => (b.bankId === 'abfl' || (b.bankName || '').toLowerCase().includes('aditya') || (b.bankName || '').toLowerCase().includes('abfl')) },
-  { key: 'kotak', name: 'Kotak Mahindra Bank', match: (b) => (b.bankId === 'kotak' || (b.bankName || '').toLowerCase().includes('kotak')) },
-  { key: 'chola', name: 'Cholamandalam Finance', match: (b) => (b.bankId === 'chola' || (b.bankName || '').toLowerCase().includes('chola') || (b.bankName || '').toLowerCase().includes('cholamandalam')) },
-  { key: 'idfc', name: 'IDFC First Bank', match: (b) => (b.bankId === 'idfc' || (b.bankName || '').toLowerCase().includes('idfc')) }
-];
+/** Lenders that offer an OD (dropline) limit. */
+export const OD_ALLOWED_BANKS = ['tata', 'abfl', 'kotak', 'chola', 'idfc'];
 
 export const calculateODLimitEligibility = async (userData) => {
-  console.log('💳 === OD LIMIT SERVICE: STARTING CALCULATION ===');
-  console.log('📄 Input received:', userData);
 
   // Extract selected BT loans / cards if any
   const btLoansList = (userData.loansForBT && userData.loansForBT.length > 0)
@@ -56,16 +49,13 @@ export const calculateODLimitEligibility = async (userData) => {
       const emi = parseFloat(loan.monthlyEMI || loan.emi || loan.monthlyPayment || 0);
       return sum + emi;
     }, 0);
-
-    console.log(`💳 OD BT MODE ACTIVATED: ${btLoansList.length} liabilities selected.`);
-    console.log(`  - Total POS to clear: ₹${btTotalOutstanding.toLocaleString('en-IN')}`);
-    console.log(`  - Total Old EMI to replace: ₹${btTotalEMI.toLocaleString('en-IN')}/mo`);
   }
 
   // Underwriting calculation:
   // When isODBT is true, selected loans are excluded from external EMI obligations
   const calcUserData = {
     ...userData,
+    productMode: 'od',
     wantsBT: isODBT,
     isBTMode: isODBT,
     selectedLoansForBT: isODBT ? btLoansList : [],
@@ -79,12 +69,12 @@ export const calculateODLimitEligibility = async (userData) => {
   // Extract strictly the 5 partner banks in specified order
   const odResults = [];
 
-  for (const def of OD_ALLOWED_BANKS) {
-    const bank = allResults.find(def.match);
+  for (const lenderId of OD_ALLOWED_BANKS) {
+    const bank = allResults.find(r => r.bankId === lenderId);
     if (!bank) continue;
 
-    const rate = bank.interestRate || 10.75;
-    const totalSanctionedLimit = bank.eligible ? Math.round(bank.loanAmount || bank.maxEligibleLoan || 0) : 0;
+    const rate = bank.interestRate;
+    const totalSanctionedLimit = bank.eligible ? Math.round(bank.maxEligibleLoan || 0) : 0;
     const dailyPerLakh = Math.round((100000 * (rate / 100)) / 365);
     const monthlyPerLakh = Math.round((100000 * (rate / 100)) / 12);
 
@@ -99,7 +89,14 @@ export const calculateODLimitEligibility = async (userData) => {
     if (isODBT) {
       if (!bank.eligible) {
         eligible = false;
-        reason = bank.reason || 'Underwriting criteria mismatch for OD limit.';
+        // The engine checks an OD takeover with its balance-transfer rules; say it in OD words for the customer.
+        reason = String(bank.reason || 'Underwriting criteria mismatch for OD limit.')
+          .replace(/Your total BT outstanding of all selected loans and cards/g, 'The loans and cards you want to clear from the OD limit total')
+          .replace(/credit-card balance transfer/g, 'clearing a credit card from an OD limit')
+          .replace(/personal-loan balance transfer/g, 'clearing a personal loan from an OD limit')
+          .replace(/allows balance transfer up to/g, 'allows loans cleared from an OD limit up to')
+          .replace(/same-bank balance transfer/g, 'same-bank takeover')
+          .replace(/does not offer balance transfer/g, 'does not offer loan takeover');
       } else if (totalSanctionedLimit < btTotalOutstanding) {
         eligible = false;
         reason = `Sanctioned OD limit (₹${(totalSanctionedLimit / 100000).toFixed(2)}L) is less than existing loan POS to clear (₹${(btTotalOutstanding / 100000).toFixed(2)}L).`;
@@ -120,7 +117,7 @@ export const calculateODLimitEligibility = async (userData) => {
       ...bank,
       eligible,
       reason,
-      bankId: def.key,
+      bankId: lenderId,
       isOD: true,
       isODBT: isODBT,
       isBTMode: false, // keep separate from term loan BT blueprint
@@ -143,7 +140,5 @@ export const calculateODLimitEligibility = async (userData) => {
       loansTransferredCount: isODBT ? btLoansList.length : 0
     });
   }
-
-  console.log(`✅ OD LIMIT RESULT: Returned strictly ${odResults.length} of 5 banks (isODBT: ${isODBT}).`);
   return odResults;
 };

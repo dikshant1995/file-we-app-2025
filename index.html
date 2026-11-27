@@ -5,11 +5,28 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png" />
     <link rel="shortcut icon" type="image/png" href="/favicon.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-    <meta name="viewport" content="width=1200, initial-scale=1.0, minimum-scale=0.2, maximum-scale=5.0, user-scalable=yes" id="viewport-meta" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" id="viewport-meta" />
     <title>Laxmi Credit - Intelligent Lending Platform</title>
+    <meta name="description" content="Compare personal loan, top-up loan and overdraft offers from partner banks and NBFCs in India. Check your eligibility in minutes with Laxmi Credit." />
+    <link rel="canonical" href="https://laxmicredit.com/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Laxmi Credit" />
+    <meta property="og:title" content="Laxmi Credit - Intelligent Lending Platform" />
+    <meta property="og:description" content="Compare personal loan offers from partner banks and NBFCs and check your eligibility in minutes." />
+    <meta property="og:url" content="https://laxmicredit.com/" />
+    <meta property="og:image" content="https://laxmicredit.com/laxmi-logo.png" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="Laxmi Credit - Intelligent Lending Platform" />
+    <meta name="twitter:description" content="Compare personal loan offers from partner banks and NBFCs and check your eligibility in minutes." />
+    <meta name="twitter:image" content="https://laxmicredit.com/laxmi-logo.png" />
     <script>
-      // Automatically enforce desktop view layout on mobile devices
+      // The admin dashboard (.in hosts) is a desktop layout, so phones see it scaled down.
+      // The customer site (.com) is responsive and keeps the normal device-width viewport.
       (function() {
+        var host = location.hostname.toLowerCase();
+        var isAdmin = ['laxmicredit.in', 'www.laxmicredit.in', 'admin.laxmicredit.in'].indexOf(host) !== -1 ||
+                      ((host === 'localhost' || host === '127.0.0.1') && (/[?&]mode=admin/.test(location.search) || location.pathname.toLowerCase().indexOf('/admin') === 0));
+        if (!isAdmin) return;
         function enforceDesktopView() {
           var meta = document.getElementById('viewport-meta');
           if (!meta) return;
@@ -35,7 +52,7 @@
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@100;200;300;400;500;600;700;800;900&family=Mulish:wght@200;300;400;500;600;700;800;900&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@300;400;500;600;700;800;900&family=Mulish:ital,wght@0,400;0,500;0,600;0,700;0,800;0,900;1,900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   </head>
   <body>
     <div id="root"></div>

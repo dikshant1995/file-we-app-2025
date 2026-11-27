@@ -9,12 +9,12 @@ export const IDFC_BANK_EXCEL_POLICY = {
     { category: 'Govt', roiAbove15L: 10.25, roi10Lto15L: 10.50, roiBelow10L: 10.99, minRoi: 10.25, maxRoi: 10.99, defaultRoi: 10.25 }
   ],
   loanCapping: [
-    { tier: 'Super A', minLoan: 100000, maxLoan: 10000000, bachelorCap: null, minSalary: 20000 },
-    { tier: 'A', minLoan: 100000, maxLoan: 10000000, bachelorCap: null, minSalary: 20000 },
-    { tier: 'B', minLoan: 100000, maxLoan: 10000000, bachelorCap: null, minSalary: 20000 },
-    { tier: 'C', minLoan: 100000, maxLoan: 10000000, bachelorCap: null, minSalary: 20000 },
-    { tier: 'D', minLoan: 100000, maxLoan: 5000000, bachelorCap: null, minSalary: 20000 },
-    { tier: 'Govt', minLoan: 100000, maxLoan: 10000000, bachelorCap: null, minSalary: 20000 }
+    { tier: 'Super A', minLoan: 100000, maxLoan: 10000000, minSalary: 20000 },
+    { tier: 'A', minLoan: 100000, maxLoan: 10000000, minSalary: 20000 },
+    { tier: 'B', minLoan: 100000, maxLoan: 10000000, minSalary: 20000 },
+    { tier: 'C', minLoan: 100000, maxLoan: 10000000, minSalary: 20000 },
+    { tier: 'D', minLoan: 100000, maxLoan: 10000000, minSalary: 20000 },
+    { tier: 'Govt', minLoan: 100000, maxLoan: 10000000, minSalary: 20000 }
   ],
   tenureRules: [
     { category: 'Super A', minMonths: 12, maxMonths: 84, description: 'Up to 7 Years (84 Months)' },
@@ -33,6 +33,11 @@ export const IDFC_BANK_EXCEL_POLICY = {
     { category: 'Govt', slab1Foir: 60, slab2Foir: 60, slab3Foir: 65, maxFoir: 70, multiplier: 27, multiplierAbove75k: 27, multiplier50kTo75k: 25, multiplierBelow50k: 23, ccObligation: 5 }
   ],
   demographics: {
+    incentivePercent: 100, // % of average monthly incentive counted as income (dashboard: Demographic Rules)
+    // Unlisted company (owner 2026-11-26): allowed — IDFC Excel has an Unlisted ROI table (rough assumption).
+    // ROI = IDFC's own Unlisted base table, no +2% (owner 2026-11-27: +2% only where the bank has no unlisted detail).
+    // FOIR / multiplier from the D row, max ₹15L (Cat D cap).
+    unlistedAllowed: true, unlistedMaxLoan: 1500000, unlistedRoiPremium: 0,
     minAge: 23,
     maxAge: 60,
     retirementSalaried: 60,

@@ -1,427 +1,160 @@
-import { iciciConfig } from './config.js';
-import { getBankConfig } from '../../services/bankConfigService.js';
-import { getSlabRate } from '../../utils/policyUtils.js';
-
-// Standard financial EMI formula
-const calculateEMI = (principal, annualInterestRate, tenureInYears) => {
-  if (!principal || principal <= 0) return 0;
-  const monthlyInterestRate = (annualInterestRate || 10.30) / 12 / 100;
-  const numberOfMonths = (tenureInYears || 5) * 12;
-
-  if (monthlyInterestRate === 0) {
-    return principal / numberOfMonths;
-  }
-
-  const emi = principal * monthlyInterestRate *
-    (Math.pow(1 + monthlyInterestRate, numberOfMonths)) /
-    (Math.pow(1 + monthlyInterestRate, numberOfMonths) - 1);
-
-  return Math.round(emi);
-};
-
-// Standard financial reverse formula: Calculate principal capacity from available EMI
-const calculateLoanAmountFromEMI = (emi, annualInterestRate, tenureInYears) => {
-  if (!emi || emi <= 0) return 0;
-  const monthlyInterestRate = (annualInterestRate || 10.30) / 12 / 100;
-  const numberOfMonths = (tenureInYears || 5) * 12;
-
-  if (monthlyInterestRate === 0) {
-    return emi * numberOfMonths;
-  }
-
-  const r = monthlyInterestRate;
-  const n = numberOfMonths;
-  const loanAmount = emi * (Math.pow(1 + r, n) - 1) / (r * Math.pow(1 + r, n));
-
-  return Math.round(loanAmount);
-};
-
 /**
- * ICICI Bank Interest Rate Lookup (Factor Dependency Flow)
- * 1. Factor 1: Category & CIBIL Score
- * 2. Factor 2: Sanctioned Loan Amount (>20L, 15L-20L, 10L-15L, 5L-10L, <5L)
+ * ICICI Bank — reads only what the dashboard shows for ICICI.
+ *
+ * Category   ← ICICI's own label from its company list (Super Prime / Preferred / Elite / Open Market /
+ *              Govt / Army Profile). A normalized category is mapped: Super A → Super Prime, A → Preferred,
+ *              B → Elite, C / D → Open Market, Govt → Govt, Army → Army Profile.
+ *
+ * Dashboard fields used
+ *   Interest Rates   roiCibil775 (CIBIL 775+ & ₹75k+ Sal, ≥ 20L) · roiCibil750 (CIBIL 750–774 & ₹75k+ Sal, ≥ 20L) ·
+ *                    defaultRoi (Default Applied ROI)
+ *   Loan Capping     minLoan (₹6.10L, pan-India) · maxLoan      Tenure  maxMonths
+ *   FOIR table       slab1Foir (Standard Base FOIR) · maxFoir (Standard Max FOIR) · hlFoir (HL Running) · ccObligation
+ *                    — no multiplier column: ICICI is FOIR-only
+ *   Demographics     shared table: minSalary, minCibilScore, minExperienceTotal, BT counts …
  */
-export const getIciciInterestRate = (category, loanAmount, cibilScore = 750, monthlyIncome = 0) => {
-  const catUpper = String(category || '').toUpperCase().trim();
-  const isOpenMarket = catUpper.includes('OPEN') || catUpper === 'C' || catUpper === 'D' || catUpper.includes('UNLISTED');
-  const amt = Number(loanAmount) || 0;
-  const cibil = Number(cibilScore) || 750;
-  const salary = Number(monthlyIncome) || 0;
+import { rowForCategory, firstNum, num, hasHomeLoan, sameCategory, dashboardRules, ccObligationFromFoirRow, experienceGate, hasLoanWith } from '../shared/policyHelpers.js';
 
-  if (isOpenMarket) {
-    if (amt >= 1000000) return 11.00;
-    if (amt >= 600000) return 11.50;
-    return 12.80;
-  } else {
-    // Super Prime, Preferred, Elite, Govt, Army
-    if (cibil >= 775 && salary >= 75000 && amt >= 2000000) return 9.99; // Excel: CIBIL 775+ SALARY 75K+ LOAN 20L = 9.99%
-    if (cibil >= 750 && salary >= 75000 && amt >= 2000000) return 10.30; // Excel: CIBIL 750-774 SALARY 75K+ LOAN 20L = 10.30%
-    
-    if (amt >= 2000000) return 10.30;
-    if (amt >= 1500000) return 10.50;
-    if (amt >= 1000000) return 11.00;
-    if (amt >= 500000) return 11.50;
-    return 12.00;
+// Special-ROI conditions as labelled on the dashboard ROI columns ("₹75k+ Sal (≥20L)").
+const CIBIL_ROI_MIN_INCOME = 75000;
+const CIBIL_ROI_MIN_LOAN = 2000000;
+
+// not on dashboard: FOIR income slabs (below ₹30K base FOIR; ₹30K–₹50K middle FOIR; from ₹50K max FOIR).
+const FOIR_SLAB2_FROM = 30000;
+const FOIR_MAX_FROM = 50000;
+const MIDDLE_FOIR_BY_CATEGORY = { 'Open Market': 50, default: 55 };
+// not on dashboard: minimum salary (Excel: Pvt 30K, Open Market 75K; Govt / Army → demographics.minSalary 25K).
+const MIN_SALARY_BY_LABEL = { 'Super Prime': 30000, Preferred: 30000, Elite: 30000, 'Open Market': 75000 };
+// not on dashboard: new-to-credit (no CIBIL) applicants allowed.
+const ALLOW_NTC = true;
+// not on dashboard: months in the current company.
+const MIN_EXPERIENCE_CURRENT_MONTHS = 12;
+// not on dashboard: a running ICICI loan → not eligible for a new one.
+// Owner 2026-11-25: an existing loan with this lender is NOT a reject — its EMI counts as an obligation (BT / top-up handle it separately).
+const REJECT_IF_EXISTING_ICICI_LOAN = false;
+
+const squash = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9+]/g, '');
+
+// Normalized category → ICICI dashboard row label (labels, not numbers).
+const NORMALIZED_TO_ICICI = [
+  ['Super A', 'Super Prime'],
+  ['A', 'Preferred'],
+  ['B', 'Elite'],
+  ['C', 'Open Market'],
+  ['D', 'Open Market'],
+  ['Govt', 'Govt'],
+  ['Army Profile', 'Army Profile']
+];
+const ICICI_LABELS = ['Super Prime', 'Preferred', 'Elite', 'Open Market', 'Govt', 'Army Profile'];
+
+const iciciLabel = (ctx) => {
+  if (ctx.isGovt) return 'Govt';
+  for (const c of [ctx.rawCategory, ctx.category]) {
+    if (!c) continue;
+    const own = ICICI_LABELS.find(l => squash(l) === squash(c));
+    if (own) return own;
+  }
+  for (const c of [ctx.rawCategory, ctx.category]) {
+    const hit = NORMALIZED_TO_ICICI.find(([n]) => sameCategory(n, c));
+    if (hit) return hit[1];
+  }
+  return ctx.rawCategory || ctx.category;
+};
+
+/** Row of an ICICI table for the customer's ICICI category. */
+const rowOf = (rows, ctx) => {
+  const label = iciciLabel(ctx);
+  return rowForCategory(rows, { rawCategory: label, category: label });
+};
+const labelCtx = (ctx) => ({ rawCategory: iciciLabel(ctx), category: iciciLabel(ctx) });
+
+
+export const rules = {
+  ...dashboardRules,
+
+  minSalary(ctx) {
+    const label = iciciLabel(ctx);
+    return MIN_SALARY_BY_LABEL[label] ?? firstNum(ctx.policy.demographics?.minSalary);
+  },
+
+  checkEligibility(ctx) {
+    if (ctx.isNtc && !ALLOW_NTC) return `${ctx.lenderName} does not accept new-to-credit (no CIBIL history) applicants.`;
+    if (REJECT_IF_EXISTING_ICICI_LOAN && hasLoanWith(ctx, b => b.includes('icici'))) {
+      return `Existing ${ctx.lenderName} loan customers are not eligible for a new personal loan from ${ctx.lenderName}.`;
+    }
+    if (!rowOf(ctx.policy.foirMultiplier, ctx)) return `${ctx.lenderName} has no policy for category ${iciciLabel(ctx)}.`;
+    // Excel: Open Market needs CIBIL 750+ (new-to-credit is not enough for Open Market).
+    const omMinCibil = firstNum(ctx.policy.demographics?.minCibilOpenMarket);
+    if (iciciLabel(ctx) === 'Open Market' && omMinCibil && !(ctx.cibil >= omMinCibil)) {
+      return `${ctx.lenderName} needs CIBIL ${omMinCibil}+ for Open Market companies${ctx.cibil > 0 ? ` (yours: ${ctx.cibil})` : ''}.`;
+    }
+    const exp = experienceGate(ctx, { total: firstNum(ctx.policy.demographics?.minExperienceTotal), current: MIN_EXPERIENCE_CURRENT_MONTHS });
+    if (exp) return exp;
+    const minLoan = rules.minLoan(ctx);
+    if (ctx.desiredLoanAmount > 0 && minLoan && ctx.desiredLoanAmount < minLoan) {
+      return `${ctx.lenderName} minimum loan is ₹${Math.round(minLoan).toLocaleString('en-IN')} (requested ₹${Math.round(ctx.desiredLoanAmount).toLocaleString('en-IN')}).`;
+    }
+    return null;
+  },
+
+  foirAndMultiplier(ctx) {
+    const row = rowOf(ctx.policy.foirMultiplier, ctx) || {};
+    let foir;
+    if (num(row.hlFoir) && hasHomeLoan(ctx, { includeLap: false })) foir = num(row.hlFoir);
+    else if (ctx.income >= FOIR_MAX_FROM) foir = firstNum(row.maxFoir);
+    else if (ctx.income >= FOIR_SLAB2_FROM) foir = MIDDLE_FOIR_BY_CATEGORY[iciciLabel(ctx)] ?? MIDDLE_FOIR_BY_CATEGORY.default;
+    else foir = firstNum(row.slab1Foir);
+    return { foir, multiplier: null };
+  },
+
+  ccObligationPercent(ctx) {
+    return ccObligationFromFoirRow({ ...ctx, ...labelCtx(ctx) });
+  },
+
+  /**
+   * ROI (owner 2026-11-25, Excel "CIBIL based and loan amount based pricing"):
+   *   1. Excel notes (not Open Market): CIBIL 775+ / 750–774 & salary ≥ notes.minSalary & loan ≥ notes.minLoan
+   *      → notes.roiCibil775 / notes.roiCibil750.
+   *   2. Otherwise iciciRoiGrid (main or openMarket) row by CIBIL band × loan-amount column.
+   *      CIBIL -1 / not given → the 725 – 749 row.
+   */
+  interestRate(ctx, amount) {
+    const label = iciciLabel(ctx);
+    const isOM = label === 'Open Market';
+    const notes = ctx.policy.iciciRoiNotes || {};
+    const grids = ctx.policy.iciciRoiGrid || {};
+    // Excel ROI table is for salary ₹30K+ (Open Market ₹50K+). Below ₹30K (Govt / Army ₹25K–₹30K) → mainBelow table.
+    const below = !isOM && num(grids.mainMinSalary) !== null && ctx.income < num(grids.mainMinSalary) && (grids.mainBelow || []).length;
+    const grid = (isOM ? grids.openMarket : below ? grids.mainBelow : grids.main) || [];
+    const score = ctx.cibil > 0 ? ctx.cibil : 725;
+    if (!isOM && amount >= (num(notes.minLoan) ?? Infinity) && ctx.income >= (num(notes.minSalary) ?? Infinity) && ctx.cibil > 0) {
+      if (ctx.cibil >= 775 && num(notes.roiCibil775) !== null) return { rate: num(notes.roiCibil775), slab: 'Excel note: CIBIL 775+ & salary 75K+ & loan ≥ ₹20L' };
+      if (ctx.cibil >= 750 && num(notes.roiCibil750) !== null) return { rate: num(notes.roiCibil750), slab: 'Excel note: CIBIL 750–774 & salary 75K+ & loan ≥ ₹20L' };
+    }
+    const bandMin = (b) => { const m = String(b || '').match(/\d+/); return m ? Number(m[0]) : 0; };
+    const rows = [...grid].sort((a, b) => bandMin(a.scoreBand) - bandMin(b.scoreBand));
+    let row = rows[0];
+    for (const r of rows) if (score >= bandMin(r.scoreBand)) row = r;
+    if (!row) return { rate: null, slab: '-' };
+    const [key, slabLabel] = isOM
+      ? (amount < 500000 ? ['lt5L', '< ₹5L'] : amount < 1000000 ? ['l5To10L', '₹5L–₹10L'] : ['l10To15L', '₹10L–₹15L'])
+      : (amount < 500000 ? ['lt5L', '< ₹5L'] : amount < 1000000 ? ['l5To10L', '₹5L–₹10L'] : amount < 2000000 ? ['l10To20L', '₹10L–₹20L'] : ['gte20L', '≥ ₹20L']);
+    return { rate: num(row[key]), slab: `${isOM ? 'Open Market' : label}${below ? ' · salary < ₹30K table' : ''} · CIBIL ${row.scoreBand} · ${slabLabel}` };
+  },
+
+  maxLoan(ctx) {
+    return firstNum(rowOf(ctx.policy.loanCapping, ctx)?.maxLoan);
+  },
+
+  minLoan(ctx) {
+    // Owner 2026-11-25: the Excel minimum (₹6.10L) applies pan-India, not only in Rajasthan.
+    return firstNum(rowOf(ctx.policy.loanCapping, ctx)?.minLoan) ?? 0;
+  },
+
+  maxTenureMonths(ctx) {
+    return firstNum(rowOf(ctx.policy.tenureRules, ctx)?.maxMonths);
   }
 };
 
-/**
- * ICICI Bank FOIR & Category Capping Lookup (Factor Dependency Flow)
- */
-export const getIciciFoirPercentage = (category, monthlyIncome, hasRunningHl = false) => {
-  const catUpper = String(category || '').toUpperCase().trim();
-  const isOpenMarket = catUpper.includes('OPEN') || catUpper === 'C' || catUpper === 'D' || catUpper.includes('UNLISTED');
-  const income = Number(monthlyIncome) || 0;
-
-  if (isOpenMarket) {
-    if (income >= 50000) return 0.55;
-    return 0.45;
-  } else {
-    // Super Prime, Preferred, Elite, Govt, Army
-    if (hasRunningHl) return 0.70; // Excel Policy: HL RUNNING - 70% FOIR!
-    if (income >= 50000) return 0.65;
-    if (income >= 30000) return 0.55;
-    return 0.45;
-  }
-};
-
-// ICICI Bank specific eligibility calculation
-export const calculateIciciEligibility = (userData) => {
-  const {
-    desiredLoanAmount,
-    loanTenure = 5,
-    basicSalary,
-    averageIncentive,
-    monthlyIncome,
-    existingEMI = 0,
-    creditCardObligation = 0, // 5% credit card obligation from active CC balances
-    companyName = '',
-    creditScore,
-    cibilScore,
-    employmentType = 'salaried',
-    interestRate,
-    age = 30,
-    category = 'Preferred',
-    existingLoanBanks = [],
-    existingLoanTypes = [],
-    state = '',
-    city = '',
-    // Admin Overrides (Logic Bridge)
-    interestRateOverride,
-    foirOverride,
-    maxTenureOverride,
-    isGovtEmployee,
-    govtROI,
-    govtFOIR,
-    govtMaxTenure,
-    // Balance Transfer fields
-    isBTMode,
-    loansForBT = [],
-    btTotalEMI = 0,
-    btTotalOutstanding = 0,
-    // Incentive Overrides
-    incentivePercentageOverride,
-    incentiveMonthsOverride
-  } = userData;
-
-  // ========== INCENTIVE CALCULATION LOGIC ==========
-  const effectiveIncentivePercentage = incentivePercentageOverride !== undefined 
-    ? incentivePercentageOverride 
-    : (iciciConfig.incentivePercentage || 0);
-
-  const effectiveIncentiveMonths = incentiveMonthsOverride !== undefined 
-    ? incentiveMonthsOverride 
-    : 0;
-
-  const bankIncentiveConsidered = (averageIncentive || 0) * effectiveIncentivePercentage;
-  const actualMonthlyIncome = (basicSalary || monthlyIncome || 0) + bankIncentiveConsidered;
-  const monthlyIncomeForCalc = actualMonthlyIncome;
-
-  const categoryNormalized = String(category || '').toUpperCase().trim();
-
-  // 1. Balance Transfer Restrictions
-  const isBT = isBTMode && loansForBT && loansForBT.length > 0;
-  if (isBT && loansForBT.some(l => {
-    const t = String(l.type || l.loanType || '').toLowerCase();
-    return t.includes('card') || t.includes('cc');
-  })) {
-    return {
-      eligible: false,
-      bankName: 'ICICI Bank',
-      reason: 'Credit Card Balance Transfer is Not Allowed for ICICI Bank (Only Personal Loan BT Allowed as per policy).',
-      isBTMode: true,
-      btNotAllowed: true
-    };
-  }
-  let adjustedIncome = monthlyIncomeForCalc;
-  let nonBTLoansEMI = 0;
-
-  if (isBT) {
-    nonBTLoansEMI = (existingEMI || 0) - btTotalEMI;
-    const creditCardDeduction = creditCardObligation || 0;
-    adjustedIncome = monthlyIncomeForCalc - nonBTLoansEMI - creditCardDeduction;
-
-    if (adjustedIncome <= 0) {
-      return {
-        eligible: false,
-        reason: `After deducting non-BT obligations (₹${(nonBTLoansEMI + creditCardDeduction).toLocaleString()}), no income remains for Balance Transfer calculation`,
-        isBTMode: true
-      };
-    }
-  }
-
-  // 2. Existing ICICI Loan Check
-  if (existingLoanBanks && existingLoanBanks.length > 0) {
-    const iciciBankNames = ['icici', 'icici bank'];
-    const hasExistingIciciLoan = existingLoanBanks.some(bank =>
-      iciciBankNames.some(name => String(bank).toLowerCase().includes(name))
-    );
-
-    if (hasExistingIciciLoan) {
-      return {
-        eligible: false,
-        reason: 'As an existing customer of ICICI Bank with an active personal loan, you are not eligible for a new loan from this bank'
-      };
-    }
-  }
-
-  // 3. CIBIL Score Verification (CIBIL 725+ required; CIBIL -1 is doable)
-  const effectiveCibil = cibilScore !== undefined ? cibilScore : (creditScore !== undefined ? creditScore : 750);
-  const isCibilMinusOne = effectiveCibil === -1 || effectiveCibil === '-1' || effectiveCibil === 0;
-
-  if (!isCibilMinusOne && Number(effectiveCibil) < 725) {
-    return {
-      eligible: false,
-      reason: `ICICI Bank policy strictly requires CIBIL score 725+ (Current CIBIL: ${effectiveCibil}). CIBIL -1 is doable for New to Credit applicants.`
-    };
-  }
-
-  // 4. Minimum Salary Requirement (Govt 25k, Pvt 30k, Open Market 75k, NRI 2L)
-  let categoryMinSalary = 30000;
-  if (categoryNormalized.includes('GOVT') || employmentType === 'government') {
-    categoryMinSalary = 25000;
-  } else if (categoryNormalized.includes('OPEN') || categoryNormalized === 'C' || categoryNormalized === 'D' || categoryNormalized.includes('UNLISTED')) {
-    categoryMinSalary = 75000;
-  } else if (categoryNormalized.includes('NRI')) {
-    categoryMinSalary = 200000;
-  }
-
-  const incomeToCheck = isBT ? adjustedIncome : monthlyIncomeForCalc;
-  if (incomeToCheck < categoryMinSalary) {
-    return {
-      eligible: false,
-      reason: `Minimum monthly income required for ${category} category is ₹${categoryMinSalary.toLocaleString()} (Current: ₹${Math.round(incomeToCheck).toLocaleString()})${isBT ? ' (after deducting non-BT loan EMIs)' : ''}`,
-      isBTMode: isBT
-    };
-  }
-
-  // 5. Work Experience Check (Minimum 1 Year / 12 Months overall work experience from Row 12)
-  const totalExp = Number(userData.totalWorkExperience || userData.workExperienceMonths || (userData.workExperience === 'above_24m' ? 25 : (userData.workExperience === '3m_to_24m' ? 12 : 2)) || 0);
-  if (totalExp > 0 && totalExp < 12) {
-    return {
-      eligible: false,
-      reason: `ICICI Bank policy requires minimum 1 year (12 months) overall work experience (Excel Row 12: 1 YEAR). Found: ${totalExp} months.`
-    };
-  }
-
-  // 6. Age Check (21 to 60 Years at maturity; Pensioner: 65)
-  const userAge = Number(age) || 30;
-  const isPensioner = categoryNormalized.includes('PENSION') || categoryNormalized.includes('RETIRED');
-  const maxAllowedAge = isPensioner ? 65 : 60;
-
-  if (userAge < 21 || userAge > maxAllowedAge) {
-    return {
-      eligible: false,
-      reason: `Age must be between 21 and ${maxAllowedAge} years for ICICI Bank. Current age: ${userAge}`
-    };
-  }
-
-  // 7. Tenure Determination (Up to 72 Months / 6 Years)
-  let maxTenureForCategory = 72; // Flat 72 Months (6 Years) from Row 39-45
-  if (maxTenureOverride) {
-    maxTenureForCategory = maxTenureOverride;
-  } else if (isGovtEmployee && govtMaxTenure) {
-    maxTenureForCategory = govtMaxTenure;
-  }
-
-  const maxAgeAllowedMonths = Math.max(0, (maxAllowedAge - userAge) * 12);
-  const cappedTenureMonths = Math.min(maxTenureForCategory, maxAgeAllowedMonths);
-  const cappedTenureYears = cappedTenureMonths / 12;
-
-  if (cappedTenureMonths <= 0) {
-    return {
-      eligible: false,
-      reason: `Age ${userAge} exceeds maximum retirement age limit of ${maxAllowedAge} years.`
-    };
-  }
-
-  // 8. FOIR Calculation (Factor Dependency Flow)
-  const hasRunningHl = Boolean(
-    (existingLoanTypes && (existingLoanTypes.includes('Home Loan') || existingLoanTypes.includes('HL'))) ||
-    (Array.isArray(loansForBT) && loansForBT.some(l => l.type === 'Home Loan')) ||
-    userData.hasEverHomeLoan
-  );
-
-  const factorFoir = getIciciFoirPercentage(categoryNormalized, monthlyIncomeForCalc, hasRunningHl);
-
-  let foirPercentage = foirOverride ? (foirOverride / 100) : ((isGovtEmployee && govtFOIR) ? (govtFOIR / 100) : factorFoir);
-
-  // FOIR Capacity Calculation
-  const totalObligations = (existingEMI || 0) + (creditCardObligation || 0);
-  const foirCap = isBT ? (adjustedIncome * foirPercentage) : (monthlyIncomeForCalc * foirPercentage);
-  const availableEMI = isBT ? foirCap : (foirCap - totalObligations);
-
-  if (availableEMI <= 0) {
-    return {
-      eligible: false,
-      reason: `Existing monthly obligations (₹${Math.round(totalObligations).toLocaleString()}) exceed maximum allowed FOIR limit of ₹${Math.round(foirCap).toLocaleString()}`
-    };
-  }
-
-  // Pass 1: Preliminary ROI & Principal Estimation
-  const baseRate = iciciConfig.interestRate;
-  const preliminaryFoirLoanAmount = calculateLoanAmountFromEMI(availableEMI, baseRate, cappedTenureYears);
-
-  // Take minimum of FOIR loan capacity and desired loan
-  const preliminaryMaxLoanAmount = Math.min(
-    desiredLoanAmount || Infinity,
-    preliminaryFoirLoanAmount
-  );
-
-  // Category Loan Capping Limits
-  let categoryMaxCap = 10000000; // 1 Crore for Super Prime, Preferred, Govt
-  if (categoryNormalized.includes('ELITE') || categoryNormalized === 'B') {
-    categoryMaxCap = 900000; // Elite: Max 9L
-  } else if (categoryNormalized.includes('OPEN') || categoryNormalized === 'C' || categoryNormalized === 'D' || categoryNormalized.includes('UNLISTED')) {
-    categoryMaxCap = 1500000; // Open Market: Max 15L
-  } else if (categoryNormalized.includes('ARMY') || categoryNormalized.includes('NRI')) {
-    categoryMaxCap = 1000000; // Army & NRI: Max 10L
-  }
-
-  const preliminaryLoanAmount = Math.min(preliminaryMaxLoanAmount, categoryMaxCap);
-
-  // Pass 2: Exact ROI Lookup based on Category + CIBIL + Sanctioned Loan Amount
-  let finalInterestRate = interestRateOverride || interestRate;
-  if (isGovtEmployee && govtROI) finalInterestRate = govtROI;
-  if (!finalInterestRate) {
-    finalInterestRate = getIciciInterestRate(categoryNormalized, preliminaryLoanAmount, effectiveCibil, monthlyIncomeForCalc);
-  }
-
-  const effectiveInterestRate = finalInterestRate;
-
-  // Recalculate FOIR loan capacity with exact effective interest rate
-  const foirLoanAmount = calculateLoanAmountFromEMI(availableEMI, effectiveInterestRate, cappedTenureYears);
-
-  const maxLoanAmount = Math.min(
-    desiredLoanAmount || Infinity,
-    foirLoanAmount
-  );
-
-  const maxLoanCapAmount = Math.min(maxLoanAmount, categoryMaxCap);
-  const loanCapped = maxLoanAmount > categoryMaxCap;
-
-  // 9. GEOGRAPHIC RAJASTHAN TICKET SIZE CHECK (Row 29-34: IN RAJASTHAN 6.10 LAC MINIMUM)
-  const isRajasthanLocation = String(state || '').toLowerCase().includes('rajasthan') ||
-                               String(city || '').toLowerCase().includes('jaipur') ||
-                               String(city || '').toLowerCase().includes('jodhpur') ||
-                               String(city || '').toLowerCase().includes('kota') ||
-                               String(city || '').toLowerCase().includes('bikaner') ||
-                               String(city || '').toLowerCase().includes('udaipur') ||
-                               String(city || '').toLowerCase().includes('bhilwara') ||
-                               String(city || '').toLowerCase().includes('alwar') ||
-                               String(city || '').toLowerCase().includes('sikar') ||
-                               String(city || '').toLowerCase().includes('pali') ||
-                               String(city || '').toLowerCase().includes('ajmer');
-
-  if (isRajasthanLocation) {
-    if (desiredLoanAmount && Number(desiredLoanAmount) < 610000) {
-      return {
-        eligible: false,
-        reason: `ICICI Bank policy strictly requires a minimum loan ticket size of ₹6.10 Lakhs in Rajasthan (Requested: ₹${Number(desiredLoanAmount).toLocaleString()}).`
-      };
-    }
-    if (maxLoanCapAmount < 610000) {
-      return {
-        eligible: false,
-        reason: `Eligible loan amount (₹${Math.round(maxLoanCapAmount).toLocaleString()}) is below ICICI Bank minimum ticket size requirement of ₹6.10 Lakhs for Rajasthan.`
-      };
-    }
-  }
-
-  let btFreshAmount = 0;
-  let btDetails = null;
-
-  if (isBT) {
-    btFreshAmount = maxLoanCapAmount - btTotalOutstanding;
-    if (btFreshAmount < 0) {
-      return {
-        eligible: false,
-        reason: `BT Outstanding (₹${btTotalOutstanding.toLocaleString()}) exceeds maximum eligible loan capacity (₹${Math.round(maxLoanCapAmount).toLocaleString()})`,
-        isBTMode: true,
-        maxEligibleLoan: Math.round(maxLoanCapAmount),
-        btOutstanding: btTotalOutstanding
-      };
-    }
-
-    btDetails = {
-      isBTMode: true,
-      loansConsolidated: loansForBT.length,
-      btTotalOutstanding: Math.round(btTotalOutstanding),
-      btTotalEMI: Math.round(btTotalEMI),
-      freshAmountDisbursed: Math.round(btFreshAmount),
-      nonBTLoansEMI: Math.round(nonBTLoansEMI),
-      creditCardObligation: Math.round(creditCardObligation || 0),
-      totalNonBTObligations: Math.round(nonBTLoansEMI + (creditCardObligation || 0)),
-      originalIncome: monthlyIncomeForCalc,
-      adjustedIncome: Math.round(adjustedIncome)
-    };
-  }
-
-  const monthlyEMI = calculateEMI(maxLoanCapAmount, effectiveInterestRate, cappedTenureYears);
-
-  return {
-    eligible: true,
-    bankId: iciciConfig.id,
-    bankName: iciciConfig.name,
-    loanAmount: Math.round(maxLoanCapAmount),
-    maxLoanCap: categoryMaxCap,
-    loanCappedByBank: loanCapped,
-    calculatedLoanBeforeCap: loanCapped ? Math.round(maxLoanAmount) : null,
-    bachelorCapped: false,
-    bachelorCapReason: null,
-    regularMaxLoan: Math.round(maxLoanCapAmount),
-    bachelorMaxLoanAmount: null,
-    interestRate: effectiveInterestRate,
-    appliedRoi: effectiveInterestRate,
-    loanTenure: cappedTenureYears,
-    loanTenureMonths: cappedTenureMonths,
-    maxTenure: Math.round(cappedTenureMonths / 12),
-    maxTenureMonths: cappedTenureMonths,
-    tenureCapped: cappedTenureMonths !== (loanTenure * 12),
-    requestedTenure: loanTenure,
-    requestedTenureMonths: loanTenure * 12,
-    maxTenureForCategory: maxTenureForCategory,
-    monthlyEMI: Math.round(monthlyEMI),
-    companyCategory: category,
-    calculationMethod: 'FOIR-based',
-    foirPercentage: foirPercentage,
-    incentivePercentage: effectiveIncentivePercentage,
-    incentiveMonths: effectiveIncentiveMonths,
-    incentiveConsidered: bankIncentiveConsidered,
-    details: {
-      companyCategory: category,
-      foirPercentage: (foirPercentage * 100).toFixed(0) + '%',
-      foirLoanAmount: Math.round(foirLoanAmount),
-      foirCap: Math.round(foirCap),
-      availableEMI: Math.round(availableEMI),
-      existingEMI: Math.round(existingEMI || 0),
-      creditCardObligation: Math.round(creditCardObligation || 0),
-      ccObligationPercent: '5%',
-      totalObligations: Math.round(totalObligations),
-      categoryMaxLoanCap: categoryMaxCap,
-      rajasthanRestrictionApplied: isRajasthanLocation,
-      cibilCheckPassed: true
-    },
-    ...btDetails
-  };
-};
+/** ICICI row label used for this customer (exported for tests / UI). */
+export const resolveIciciCategory = iciciLabel;

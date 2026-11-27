@@ -44,12 +44,12 @@ export const AU_BANK_EXCEL_POLICY = {
 
   // Section 3: MINIMUM LOAN AMOUNT AND MAX LOAN AMOUNT & Row 36 Capping
   loanCapping: [
-    { tier: 'Super A', minLoan: 50000, maxLoan: 1500000, bachelorCap: null, ntcCap: 300000, minSalary: 20000 },
-    { tier: 'A', minLoan: 50000, maxLoan: 1500000, bachelorCap: null, ntcCap: 300000, minSalary: 20000 },
-    { tier: 'B', minLoan: 50000, maxLoan: 1500000, bachelorCap: null, ntcCap: 300000, minSalary: 20000 },
-    { tier: 'C', minLoan: 50000, maxLoan: 1500000, bachelorCap: null, thinCibilCap: 750000, minSalary: 25000 },
-    { tier: 'D', minLoan: 50000, maxLoan: 1500000, bachelorCap: null, ntcCap: 300000, minSalary: 20000 },
-    { tier: 'Govt', minLoan: 50000, maxLoan: 1500000, bachelorCap: null, ntcCap: 300000, minSalary: 20000 }
+    { tier: 'Super A', minLoan: 50000, maxLoan: 1500000, ntcCap: 300000, minSalary: 20000 },
+    { tier: 'A', minLoan: 50000, maxLoan: 1500000, ntcCap: 300000, minSalary: 20000 },
+    { tier: 'B', minLoan: 50000, maxLoan: 1500000, ntcCap: 300000, minSalary: 20000 },
+    { tier: 'C', minLoan: 50000, maxLoan: 1500000, thinCibilCap: 750000, minSalary: 25000 },
+    { tier: 'D', minLoan: 50000, maxLoan: 1500000, ntcCap: 300000, minSalary: 20000 },
+    { tier: 'Govt', minLoan: 50000, maxLoan: 1500000, ntcCap: 300000, minSalary: 20000 }
   ],
 
   // Section 2: TENURE AND REPAYMENT WINDOWS
@@ -92,6 +92,9 @@ export const AU_BANK_EXCEL_POLICY = {
 
   // Section 1: DEMOGRAPHIC AND AGE ELIGIBILITY CRITERIA
   demographics: {
+    incentivePercent: 0, // incentive not counted (not given in AKSHAY BOHRA sheet → No, owner 2026-11-26)
+    // Owner 2026-11-26: AU Excel 'UNLISTED 25K' — unlisted allowed, min salary 25K, Others treatment (Others ROI column + fixed 2%, owner 2026-11-27).
+    unlistedAllowed: true, unlistedMinSalary: 25000, unlistedRoiPremium: 2,
     minAge: 21,                // 21 YEARS (Salaried) / 23 for Self Employed
     maxAge: 57,                // PVT 57 YEARS (At loan time / maturity)
     maxAgeGovt: 59,            // GOVT 59 YEARS
@@ -106,8 +109,7 @@ export const AU_BANK_EXCEL_POLICY = {
     nmiPriority0Metro: 35000,      // Cat C / Others Metro: 35K
     nmiPriority0NonMetro: 25000,   // Cat C / Others Non-metro: 25K
     nmiNtcBothMetroNonMetro: 30000,// NTC: 30K for Metro and Non-Metro
-    ntcPermittedCategories: ['Super A', 'A', 'B', 'Govt', 'D'], // Lending to NTC (-1,0) allowed for Super A, Cat A, Cat B, Cat D(Govt) ONLY
-    allowCashSalary: false,        // Cash Salary not to be considered
+    ntcPermittedCategories: ['Super A', 'A', 'B', 'Govt'], // NTC allowed for Super A, Cat A, Cat B, Cat D (= Govt) ONLY
     deductVariablePay: true,       // Variable pay (Incentive, bonus, one time allowances) to be deducted
     minExperienceTotal: 12,        // 1 YEAR (12 MONTHS)
     minExperienceCurrent: 12,      // 1 YEAR (12 MONTHS)
@@ -115,7 +117,7 @@ export const AU_BANK_EXCEL_POLICY = {
     allowNtc: true,
     ntcCapping: 300000,            // NTC (-1) 3 LAC
     thinCibilCapping: 750000,      // Thin Cibil Cat C/Others 7.5 LAC
-    bachelorCapping: null,         // Bachelor Capping REMOVED (Not in policy)
+    rentedBachelorMaxLoan: 500000, // Excel capping: PG / rented bachelor max 5L (single + rented house)
     ccObligationPercent: 5,        // 5% OBLIGATE
     allowCcBt: false,              // ONLY PL BT (Credit Card BT strictly not allowed)
     allowPlBt: true,

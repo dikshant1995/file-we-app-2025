@@ -10,12 +10,12 @@ export const SMFG_BANK_EXCEL_POLICY = {
     { category: 'Govt', roiAbove100k: 17.00, roi75kTo100k: 18.50, roi50kTo75k: 18.50, roi40kTo50k: 19.00, roi35kTo40k: 19.50, roi30kTo35k: 21.50, roi25kTo30k: 23.00, roiBelow25k: 24.00, roi25001: 24.00, minRoi: 17.00, maxRoi: 24.00, defaultRoi: 18.50 }
   ],
   loanCapping: [
-    { tier: 'Super A', minLoan: 100000, maxLoan: 3000000, bachelorCap: null, minSalary: 25000 },
-    { tier: 'A', minLoan: 100000, maxLoan: 3000000, bachelorCap: null, minSalary: 25000 },
-    { tier: 'B', minLoan: 100000, maxLoan: 3000000, bachelorCap: null, minSalary: 25000 },
-    { tier: 'C', minLoan: 100000, maxLoan: 3000000, bachelorCap: null, minSalary: 25000 },
-    { tier: 'D', minLoan: 100000, maxLoan: 3000000, bachelorCap: null, minSalary: 25000 },
-    { tier: 'Govt', minLoan: 100000, maxLoan: 3000000, bachelorCap: null, minSalary: 25000 }
+    { tier: 'Super A', minLoan: 100000, maxLoan: 3000000, minSalary: 25000 },
+    { tier: 'A', minLoan: 100000, maxLoan: 3000000, minSalary: 25000 },
+    { tier: 'B', minLoan: 100000, maxLoan: 3000000, minSalary: 25000 },
+    { tier: 'C', minLoan: 100000, maxLoan: 3000000, minSalary: 25000 },
+    { tier: 'D', minLoan: 100000, maxLoan: 3000000, minSalary: 25000 },
+    { tier: 'Govt', minLoan: 100000, maxLoan: 3000000, minSalary: 25000 }
   ],
   tenureRules: [
     { category: 'Super A', minMonths: 12, maxMonths: 60, description: '12 to 60 Months (Up to 5 Years)' },
@@ -47,6 +47,9 @@ export const SMFG_BANK_EXCEL_POLICY = {
     propPartLlpFirmMaxFoir: 55 // PROP/PART/LLP FIRM: 55% FOIR
   },
   demographics: {
+    incentivePercent: 0, // incentive not counted (not given in AKSHAY BOHRA sheet → No, owner 2026-11-26)
+    // Unlisted company: not in AKSHAY BOHRA sheet → not allowed (owner 2026-11-26: no value = No).
+    unlistedAllowed: false,
     minAge: 21, // MINIMUM APPLICANT AGE: 21
     maxAge: 60, // MAXIMUM AGE AT LOAN TIME: PVT 60
     maxAgePvt: 60,

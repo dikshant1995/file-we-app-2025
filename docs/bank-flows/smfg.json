@@ -1,0 +1,695 @@
+{
+  "id": "smfg",
+  "name": "SMFG India Credit",
+  "codeFile": "src/banks/smfg/calculator.js",
+  "policyFile": "src/config/smfgBankPolicy.js",
+  "overview": "SMFG uses its own company list for the category. Everything else is driven by the customer's net-salary band: the band gives FOIR %, a multiplier range (top of range for Super A / A / Govt, middle for B, bottom for C / D / Others) and the ROI column. ROI does not change with loan amount. Cap ₹30L, tenure 60 months, and the customer must have 24+ months in the current company. Same-bank rule (owner 2026-11-26): if the customer already has a running personal loan with this lender, this lender's card shows a TOP-UP (capacity minus that loan's outstanding; needs 6-12 EMIs paid) instead of a fresh or BT offer - in fresh-loan and BT requests alike. OD limits are a separate product and are not affected. BT type not allowed (owner 2026-11-27): when the customer selects a BT type this lender does not take (count 0 on the dashboard, e.g. credit-card BT), the lender is still shown in the results, marked not allowed with the reason - it is no longer hidden. Card dues that are NOT transferred always count as an obligation (card obligation % of outstanding), whether or not the lender allows card BT.",
+  "flowchart": [
+    {
+      "type": "start",
+      "text": "Customer details received"
+    },
+    {
+      "type": "process",
+      "text": "Category = SMFG list (SUPER CAT A / CAT A / CAT B / Others → C); not found → form category, else B (code); Govt → Govt · company listed twice: negative wins, else the lower category"
+    },
+    {
+      "type": "decision",
+      "text": "If BT list has a SMFG loan: this card becomes a Top-up from SMFG (EMIs paid 6–12+?)",
+      "no": "Yes but EMIs < 6–12 → Top-up card: not eligible. Top-up cards are shown last",
+      "yes": "No SMFG loan in BT → continue"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has credit cards: cards ≤ 2 (dashboard CC BT 2)?",
+      "no": "Reject: max 2 card BT"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has personal loans: PL ≤ unlimited (dashboard PL BT 999)?",
+      "no": "Reject: max 999 PL BT"
+    },
+    {
+      "type": "decision",
+      "text": "Age ≥ 21 and ≤ 60 (Govt ≤ 65)?",
+      "no": "Reject: age"
+    },
+    {
+      "type": "process",
+      "text": "No CIBIL minimum (0): NTC allowed"
+    },
+    {
+      "type": "decision",
+      "text": "Net salary ≥ ₹25,000?",
+      "no": "Reject: min salary"
+    },
+    {
+      "type": "decision",
+      "text": "Company not in smfg list (unlisted): not funded?",
+      "no": "Reject: unlisted company not funded"
+    },
+    {
+      "type": "decision",
+      "text": "Salary band lends (FOIR > 0 and a multiplier given)?",
+      "no": "Reject: band not eligible"
+    },
+    {
+      "type": "decision",
+      "text": "total experience ≥ 24 months? (total exp not checked)",
+      "no": "Reject: experience"
+    },
+    {
+      "type": "process",
+      "text": "Income = net salary + incentive × 0%; salary band = first band text that contains the income"
+    },
+    {
+      "type": "process",
+      "text": "FOIR = band FOIR (60 / 65 / 70%); company name or type has prop / partner / LLP → max 55% (code)"
+    },
+    {
+      "type": "process",
+      "text": "Multiplier from band range: Super A / A / Govt = high, B = average, C / D / Others = low (code)"
+    },
+    {
+      "type": "process",
+      "text": "Obligations = running loan EMIs (BT loans excluded) + 5% of card outstanding"
+    },
+    {
+      "type": "decision",
+      "text": "EMI room = income × FOIR − obligations > 0?",
+      "no": "Reject: EMIs use up FOIR"
+    },
+    {
+      "type": "process",
+      "text": "Tenure = min(60 months, months to retirement at 65, requested tenure)"
+    },
+    {
+      "type": "decision",
+      "text": "At least 12 months to retirement?",
+      "no": "Reject: too close to retirement"
+    },
+    {
+      "type": "process",
+      "text": "Cap = ₹30L (all categories); multiplier capacity = (income − obligations) × multiplier; marital status Single (bachelor) → max ₹20L"
+    },
+    {
+      "type": "process",
+      "text": "ROI = category row × salary-band column (picked by band position); loan amount not used"
+    },
+    {
+      "type": "process",
+      "text": "Eligible = min(FOIR capacity at ROI, multiplier capacity, cap)"
+    },
+    {
+      "type": "decision",
+      "text": "Eligible ≥ ₹1,00,000?",
+      "no": "Reject: below min loan"
+    },
+    {
+      "type": "process",
+      "text": "Offer = max amount at max tenure, EMI at ROI & tenure"
+    },
+    {
+      "type": "decision",
+      "text": "BT case: eligible ≥ total BT outstanding?",
+      "no": "Reject: cannot clear BT"
+    },
+    {
+      "type": "end",
+      "text": "Offer: amount, ROI, tenure, EMI"
+    }
+  ],
+  "steps": [
+    {
+      "no": 1,
+      "title": "Company category",
+      "dependsOn": [
+        "Company name",
+        "Employment type",
+        "Category selected on the form (fallback only)"
+      ],
+      "source": "public/data/smfg_companies.json (Company Category List): 176,857 companies, 4 raw labels",
+      "how": "Government employee → 'Govt' (no lookup). Otherwise exact (normalised) name lookup in SMFG's list (key 'smfg'). Raw label converted by mapCategoryToConfigKey: 'SUPER CAT A' → Super A, 'CAT A' → A, 'CAT B' → B, 'Others' → C. Not in list → category picked on the form, else 'B'. 'Caution' → reject (no SMFG label maps to it). Rows are matched on the raw label first, then the converted one; 'Others' finds the C row. 161,816 of the 176,857 companies (91%) are 'Others' and so are treated as C.",
+      "table": {
+        "headers": [
+          "Raw label in SMFG list",
+          "Companies",
+          "Category used by code"
+        ],
+        "rows": [
+          [
+            "Others",
+            "161,816",
+            "C"
+          ],
+          [
+            "CAT B",
+            "6,854",
+            "B"
+          ],
+          [
+            "CAT A",
+            "5,685",
+            "A"
+          ],
+          [
+            "SUPER CAT A",
+            "2,502",
+            "Super A"
+          ],
+          [
+            "Not in list",
+            "-",
+            "Category picked on form, else B"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "calculateLoanEligibility realLoanService.js:421-456 (category line 445); mapCategoryToConfigKey companyDatabaseService.js:464; rowForCategory policyHelpers.js:51"
+    },
+    {
+      "no": 2,
+      "title": "Basic eligibility checks",
+      "dependsOn": [
+        "Age",
+        "Employment type",
+        "Net salary",
+        "Current-company experience",
+        "Salary band"
+      ],
+      "source": "policy.demographics + policy.salaryBandsFoirAndMultiplier",
+      "how": "In order: (1) Age < 21 → reject. Age > 60 (private, demographics.maxAge) or > 65 (Govt, demographics.maxAgeGovt) → reject. (2) CIBIL: minCibilScore is 0, so there is NO CIBIL check; new-to-credit is allowed. (3) Net salary < ₹25,000 → reject (demographics.minSalary; incentive not counted). (4) If the salary band has FOIR 0 or no number in its multiplier text ('Not Eligible') → reject. Only the 'below 25K' band is like that, and step 3 already rejects those customers. (5) Current-company experience < 24 months → reject (demographics.minExperienceCurrent). Total experience is NOT checked. Form choices become 2 / 12 / 25 months, so only 'above 24 months' passes; '3 to 24 months' is always rejected.",
+      "table": {
+        "headers": [
+          "Check",
+          "Rule in code",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Min age",
+            "age < value → reject",
+            "21"
+          ],
+          [
+            "Max age private",
+            "age > value → reject",
+            "60"
+          ],
+          [
+            "Max age Govt",
+            "age > value → reject",
+            "65"
+          ],
+          [
+            "Min CIBIL",
+            "none (0)",
+            "no check, NTC allowed"
+          ],
+          [
+            "Min net salary",
+            "salary < value → reject",
+            "₹25,000"
+          ],
+          [
+            "Current company experience",
+            "months < value → reject",
+            "24"
+          ],
+          [
+            "Total experience",
+            "not checked",
+            "-"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "evaluateLender realLoanService.js:274-289; rules.ageLimits smfg/calculator.js:38; rules.checkEligibility smfg/calculator.js:43-49; dashboardRules.minSalary policyHelpers.js:172"
+    },
+    {
+      "no": 3,
+      "title": "Balance-transfer checks",
+      "dependsOn": [
+        "Loans/cards selected for BT",
+        "Their lender",
+        "Card outstanding",
+        "Net salary"
+      ],
+      "source": "policy.demographics plBtAllowedCount / ccBtAllowedCount / totalBtCaseCap / maxCreditCardBTMultiplier",
+      "how": "Only in BT mode, before the age checks. (1) BT loan whose lender text contains 'smfg' → reject. (2) More than 2 credit-card BTs → reject. (3) More than 999 PL BTs → reject (in practice no limit). (4) No app-loan limit. (5) More than 999 in total → reject (no limit). (6) Card BT outstanding > 6 × net salary → reject. BT EMIs are removed from obligations. At the end, eligible amount < total BT outstanding → not eligible.",
+      "table": {
+        "headers": [
+          "Limit",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Max credit-card BT",
+            "2"
+          ],
+          [
+            "Max PL BT",
+            "999 (no real limit)"
+          ],
+          [
+            "Max loans in one BT",
+            "999 (no real limit)"
+          ],
+          [
+            "Card BT outstanding",
+            "≤ 6 × net salary"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "evaluateLender realLoanService.js:244-271 and 405; dashboardRules.btLimits policyHelpers.js:185"
+    },
+    {
+      "no": 4,
+      "title": "Income counted",
+      "dependsOn": [
+        "Net salary",
+        "Average incentive"
+      ],
+      "source": "policy.demographics.incentivePercent",
+      "how": "Income = net salary + average incentive × 0% = net salary. This income picks the salary band (steps 5, 6, 10).",
+      "table": {
+        "headers": [
+          "Field",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Incentive counted",
+            "0%"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "evaluateLender realLoanService.js:292-295"
+    },
+    {
+      "no": 5,
+      "title": "FOIR",
+      "dependsOn": [
+        "Income (salary band)",
+        "Company type / company name"
+      ],
+      "source": "policy.salaryBandsFoirAndMultiplier: band text, foir",
+      "how": "The code reads the band TEXT (e.g. '30K-35K'), not the minSalary/maxSalary columns, and takes the first band that contains the income. Both ends are inclusive, so exactly ₹30,000 falls in '25K-30K' and ₹30,001 in '30K-35K'. FOIR = that band's foir. Then, if company type or company name contains 'prop…', 'propriet', 'partner' or 'llp', FOIR is cut to 55% (constant). This applies in every band, not just 35K-40K. Because it is a text match, a name like 'Sunrise Properties Pvt Ltd' also gets 55% (tested: ₹60,000 salary went from ₹15,00,000 to ₹12,85,737). The category-wise foirMultiplier table (60/65/70) is NOT read.",
+      "table": {
+        "headers": [
+          "Band text",
+          "Income range the code uses",
+          "FOIR",
+          "Firm (prop/partner/LLP)"
+        ],
+        "rows": [
+          [
+            "Income Less Than 25K",
+            "< ₹25,000",
+            "0 (not eligible)",
+            "-"
+          ],
+          [
+            "25K-30K",
+            "₹25,000 – ₹30,000",
+            "60%",
+            "55%"
+          ],
+          [
+            "30K-35K",
+            "₹30,001 – ₹35,000",
+            "65%",
+            "55%"
+          ],
+          [
+            "35K-40K",
+            "₹35,001 – ₹40,000",
+            "70%",
+            "55%"
+          ],
+          [
+            "40K-50K",
+            "₹40,001 – ₹50,000",
+            "70%",
+            "55%"
+          ],
+          [
+            "50K-75K",
+            "₹50,001 – ₹75,000",
+            "70%",
+            "55%"
+          ],
+          [
+            "75K-100K",
+            "₹75,001 – ₹1,00,000",
+            "70%",
+            "55%"
+          ],
+          [
+            "100K and Above",
+            "> ₹1,00,000",
+            "70%",
+            "55%"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "rules.foirAndMultiplier smfg/calculator.js:51-62; band() / bandIndex smfg/calculator.js:20-23; isFirm smfg/calculator.js:33; parseIncomeBand policyHelpers.js:128"
+    },
+    {
+      "no": 6,
+      "title": "Multiplier",
+      "dependsOn": [
+        "Income (salary band)",
+        "Category",
+        "Obligations"
+      ],
+      "source": "policy.salaryBandsFoirAndMultiplier: multiplier text ('12 TO 13')",
+      "how": "The code takes the numbers out of the band's multiplier text (multiplierMin / multiplierMax columns are not read). Super A, A, Govt → the higher number. B → the average of the two. Everything else (C, D, 'Others') → the lower number. Multiplier capacity = (income − obligations) × multiplier.",
+      "table": {
+        "headers": [
+          "Band",
+          "Range text",
+          "Super A / A / Govt",
+          "B",
+          "C / D / Others"
+        ],
+        "rows": [
+          [
+            "25K-30K",
+            "12 TO 13",
+            "13×",
+            "12.5×",
+            "12×"
+          ],
+          [
+            "30K-35K",
+            "15 TO 16",
+            "16×",
+            "15.5×",
+            "15×"
+          ],
+          [
+            "35K-40K",
+            "16 TO 18",
+            "18×",
+            "17×",
+            "16×"
+          ],
+          [
+            "40K-50K",
+            "18 TO 20",
+            "20×",
+            "19×",
+            "18×"
+          ],
+          [
+            "50K-75K",
+            "22 TO 25",
+            "25×",
+            "23.5×",
+            "22×"
+          ],
+          [
+            "75K-100K",
+            "23 TO 30",
+            "30×",
+            "26.5×",
+            "23×"
+          ],
+          [
+            "100K and Above",
+            "23 TO 30",
+            "30×",
+            "26.5×",
+            "23×"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "rules.foirAndMultiplier smfg/calculator.js:55-61; multiplierRange smfg/calculator.js:26; realLoanService.js:324"
+    },
+    {
+      "no": 7,
+      "title": "Existing obligations",
+      "dependsOn": [
+        "Existing loan EMIs",
+        "Credit-card outstanding",
+        "BT selection"
+      ],
+      "source": "policy.demographics.ccObligationPercent",
+      "how": "Loan obligation = EMIs of running loans not being transferred (or form EMI minus BT EMI if no loan list). Card obligation = 5% of non-BT card outstanding (demographics.ccObligationPercent; the ccObligation column of the category table is not read). No gold-loan / KCC rule: full EMI.",
+      "table": {
+        "headers": [
+          "Item",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Credit card",
+            "5% of outstanding"
+          ],
+          [
+            "Running loans incl. gold / KCC",
+            "full EMI"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "dashboardRules.ccObligationPercent policyHelpers.js:182; standardRules.loanObligations realLoanService.js:64; realLoanService.js:302-306"
+    },
+    {
+      "no": 8,
+      "title": "Tenure",
+      "dependsOn": [
+        "Category",
+        "Age",
+        "Requested tenure"
+      ],
+      "source": "policy.tenureRules maxMonths; demographics retirementSalaried / retirementGovt",
+      "how": "Max tenure = 60 months (all rows). Capped by months to retirement at 65 (private and Govt). Fewer than 12 months left → reject. Requested tenure, if given, is used when smaller. Example: Govt age 64 → 12 months. Private max age is 60, so private customers always keep 60 months. A category with no tenure row (e.g. 'E') is rejected with 'Tenure is not set'.",
+      "table": {
+        "headers": [
+          "Item",
+          "Value used"
+        ],
+        "rows": [
+          [
+            "Max tenure",
+            "60 months"
+          ],
+          [
+            "Retirement age",
+            "65 (private and Govt)"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "dashboardRules.maxTenureMonths policyHelpers.js:201; realLoanService.js:313-321"
+    },
+    {
+      "no": 9,
+      "title": "Loan limits",
+      "dependsOn": [
+        "Category"
+      ],
+      "source": "policy.loanCapping maxLoan / minLoan",
+      "how": "Cap = ₹30,00,000 and min loan = ₹1,00,000 for every category. bachelorCap and the minSalary column are not read.",
+      "table": {
+        "headers": [
+          "Category",
+          "Max loan",
+          "Min loan"
+        ],
+        "rows": [
+          [
+            "All (Super A, A, B, C, D, Govt)",
+            "₹30,00,000",
+            "₹1,00,000"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "dashboardRules.maxLoan / minLoan policyHelpers.js:195-200"
+    },
+    {
+      "no": 10,
+      "title": "Interest rate (ROI)",
+      "dependsOn": [
+        "Category",
+        "Income (salary band)"
+      ],
+      "source": "policy.interestRates row: roiBelow25k … roiAbove100k",
+      "how": "The ROI column is chosen by the POSITION of the salary band (1st band → roiBelow25k, 2nd → roi25kTo30k, … 8th → roiAbove100k). If someone reorders or adds bands, the columns shift. Loan amount does not matter. roi25001, minRoi, maxRoi, defaultRoi are not read. The 'E' row exists but no customer can reach it (list labels never map to E, and E has no tenure row).",
+      "table": {
+        "headers": [
+          "Category",
+          "25K-30K",
+          "30K-35K",
+          "35K-40K",
+          "40K-50K",
+          "50K-75K",
+          "75K-100K",
+          "100K+"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "23.00%",
+            "21.50%",
+            "19.50%",
+            "19.00%",
+            "18.50%",
+            "18.50%",
+            "17.00%"
+          ],
+          [
+            "A",
+            "23.00%",
+            "21.50%",
+            "19.50%",
+            "19.00%",
+            "18.50%",
+            "18.50%",
+            "17.00%"
+          ],
+          [
+            "B",
+            "24.00%",
+            "22.00%",
+            "21.00%",
+            "20.00%",
+            "18.50%",
+            "18.50%",
+            "17.00%"
+          ],
+          [
+            "C (incl. 'Others')",
+            "25.00%",
+            "23.50%",
+            "23.00%",
+            "21.50%",
+            "21.50%",
+            "19.50%",
+            "19.00%"
+          ],
+          [
+            "D",
+            "28.00%",
+            "25.00%",
+            "24.00%",
+            "24.00%",
+            "22.00%",
+            "20.00%",
+            "20.00%"
+          ],
+          [
+            "Govt",
+            "23.00%",
+            "21.50%",
+            "19.50%",
+            "19.00%",
+            "18.50%",
+            "18.50%",
+            "17.00%"
+          ]
+        ]
+      },
+      "notOnDashboard": false,
+      "code": "rules.interestRate smfg/calculator.js:64-70; ROI_COLUMNS smfg/calculator.js:15"
+    },
+    {
+      "no": 11,
+      "title": "Final eligible amount and EMI",
+      "dependsOn": [
+        "EMI room",
+        "Multiplier capacity",
+        "Cap",
+        "ROI",
+        "Tenure",
+        "Requested amount"
+      ],
+      "source": "Engine (same for every lender)",
+      "how": "ROI is fixed for the band, so there is only one round: FOIR capacity = largest loan whose EMI at the band ROI over the tenure fits the EMI room (income × FOIR − obligations). Eligible = smallest of FOIR capacity, multiplier capacity, ₹30L cap, rounded down. Below ₹1L → reject. If the customer typed a smaller wanted amount, loan = that amount at the same ROI. EMI = normal reducing-balance EMI. BT: eligible < total BT outstanding → not eligible.",
+      "table": null,
+      "notOnDashboard": true,
+      "code": "evaluateLender realLoanService.js:323-355 and 400-414"
+    }
+  ],
+  "example": {
+    "profile": "Category A (given directly, as in check-eligibility profile 'A 60k'), net salary ₹60,000, age 30, CIBIL 760, Mumbai, experience above 24 months, no loans, no BT.",
+    "walkthrough": [
+      "Step 1: Category A.",
+      "Step 2: Age 30 (21–60). No CIBIL rule. Salary ≥ ₹25,000. Band 50K-75K is eligible. Current company 25 months ≥ 24. Pass.",
+      "Step 4: Income ₹60,000.",
+      "Step 5: Band '50K-75K' → FOIR 70% → EMI room ₹42,000. Not a firm.",
+      "Step 6: '22 TO 25', category A → 25×. Multiplier capacity ₹15,00,000.",
+      "Step 8: 60 months.",
+      "Step 9: Cap ₹30,00,000.",
+      "Step 10: 6th band → roi50kTo75k = 18.5%.",
+      "Step 11: FOIR capacity at 18.5%/60 months = ₹16,36,393. Smallest = ₹15,00,000."
+    ],
+    "result": "Max eligible ₹15,00,000 at 18.5% for 60 months, EMI ₹38,499 (limited by salary multiplier 25×)."
+  },
+  "example2": {
+    "profile": "Same customer (₹60,000, age 30, CIBIL 760) but the company is not Cat A.",
+    "walkthrough": [
+      "Category B: multiplier = average of 22 and 25 = 23.5× → ₹14,10,000 at 18.5%, EMI ₹36,189.",
+      "Category C or list label 'Others': multiplier 22× → ₹13,20,000 at 21.5%, EMI ₹36,083.",
+      "Category A but company type 'Proprietorship' (or a name with 'Properties'): FOIR cut to 55% → EMI room ₹33,000 → FOIR capacity ₹12,85,737 at 18.5% (FOIR now the limit).",
+      "Salary exactly ₹30,000, category A: band '25K-30K', FOIR 60%, 13× → ₹3,90,000 at 23%, EMI ₹10,994.",
+      "Experience '3 to 24 months' (12 months): rejected, needs 24 months in current company."
+    ],
+    "result": "Same salary gives ₹15.00L (A), ₹14.10L (B), ₹13.20L (C / Others) or ₹12.86L (A, firm)."
+  },
+  "codeOnlyRules": [
+    {
+      "rule": "FOIR cap for proprietorship / partnership / LLP",
+      "value": "55% (all bands)",
+      "where": "calculator.js constant FIRM_MAX_FOIR; detected by text in company type + company name (isFirm)",
+      "dashboardStatus": "shown as text on dashboard (band note on 35K-40K row only)"
+    },
+    {
+      "rule": "Which end of the multiplier range is used",
+      "value": "Super A / A / Govt = high, B = average, others = low",
+      "where": "calculator.js foirAndMultiplier()",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "ROI column chosen by band position",
+      "value": "8 columns in fixed order",
+      "where": "calculator.js constant ROI_COLUMNS",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Band ranges come from the band text, not the min/max columns",
+      "value": "first band containing the income; both ends inclusive",
+      "where": "calculator.js bandIndex(); policyHelpers.js parseIncomeBand",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Form experience choice to months",
+      "value": "below 3m = 2, 3–24m = 12, above 24m = 25",
+      "where": "realLoanService.js:128",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Category when company not found and none chosen",
+      "value": "B",
+      "where": "realLoanService.js:445",
+      "dashboardStatus": "not on dashboard"
+    }
+  ],
+  "toVerify": [
+    "91% of SMFG's list is labelled 'Others', and the code treats 'Others' as Cat C (lowest multiplier, C ROI). Is that intended?",
+    "The firm check matches text: any company name containing 'prop' at a word start (e.g. 'Properties'), 'partner' or 'LLP' gets FOIR 55%, in every salary band.",
+    "Only 'above 24 months' experience passes (24 months in current company). '3 to 24 months' is always rejected. Total experience is not checked.",
+    "There is no CIBIL minimum at all (minCibilScore 0). New-to-credit is accepted.",
+    "Govt max age 65 and retirement 65 means a 64-year-old Govt customer gets a 12-month loan.",
+    "The category-wise foirMultiplier table (FOIR 60/65/70, multiplier 30/25/22/18) and its ccObligation column are not read.",
+    "ROI does not depend on the loan amount. A customer asking for a smaller amount pays the same rate.",
+    "Columns not read: interestRates roi25001 / minRoi / maxRoi / defaultRoi; band minSalary / maxSalary / multiplierMin / multiplierMax / eligible; demographics minExperienceTotal / maxAgePvt / maxCcBt / allowAppLoanBt; specialCompanyFoir."
+  ]
+}

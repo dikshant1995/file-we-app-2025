@@ -1,0 +1,743 @@
+{
+  "id": "tata",
+  "name": "Tata Capital",
+  "codeFile": "src/banks/tata/calculator.js",
+  "policyFile": "src/config/tataBankPolicy.js",
+  "overview": "Tata gives the smaller of FOIR capacity and multiplier capacity, capped by the category maximum loan. FOIR depends only on income slab (and whether a home loan is running); the multiplier depends on category and income slab. ROI depends on category and amount (up to 20L / above 20L / 50L+). The FOIR and multiplier tables and the 20L+/50L+ rates actually used are values written in the code, not the policy file. Same-bank rule (owner 2026-11-26): if the customer already has a running personal loan with this lender, this lender's card shows a TOP-UP (capacity minus that loan's outstanding; needs 6-12 EMIs paid) instead of a fresh or BT offer - in fresh-loan and BT requests alike. OD limits are a separate product and are not affected. BT type not allowed (owner 2026-11-27): when the customer selects a BT type this lender does not take (count 0 on the dashboard, e.g. credit-card BT), the lender is still shown in the results, marked not allowed with the reason - it is no longer hidden. Card dues that are NOT transferred always count as an obligation (card obligation % of outstanding), whether or not the lender allows card BT.",
+  "flowchart": [
+    {
+      "type": "start",
+      "text": "Customer details received"
+    },
+    {
+      "type": "process",
+      "text": "Category = Govt if government employee; else Tata list label (Tata Group / Super CAT A -> Super A); not found -> chosen or B · company listed twice: negative wins, else the lower category"
+    },
+    {
+      "type": "decision",
+      "text": "Company not labelled 'Delist'?",
+      "no": "Reject: caution company"
+    },
+    {
+      "type": "decision",
+      "text": "If BT list has a Tata loan: this card becomes a Top-up from Tata (EMIs paid 6–12+?)",
+      "no": "Yes but EMIs < 6–12 → Top-up card: not eligible. Top-up cards are shown last",
+      "yes": "No Tata loan in BT → continue"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has credit cards: cards ≤ 6 (dashboard CC BT 6)?",
+      "no": "Reject: max 6 card BT"
+    },
+    {
+      "type": "decision",
+      "text": "If BT has personal loans: PL ≤ 6 (dashboard PL BT 6)?",
+      "no": "Reject: max 6 PL BT"
+    },
+    {
+      "type": "decision",
+      "text": "Company not in tata list (unlisted): min ₹40K, max ₹10L; ROI = Cat D rate + 2%; FOIR, multiplier, tenure & caps from row UNLISTED / CAT D; shown as \"Unlisted\"?",
+      "no": "Reject: below unlisted minimum salary"
+    },
+    {
+      "type": "decision",
+      "text": "Age 21-58 (demographics); govt employees 21-60 (code)?",
+      "no": "Reject: age"
+    },
+    {
+      "type": "decision",
+      "text": "Net salary at least 25,000 (demographics.minSalary)? CIBIL check is off (min 0)",
+      "no": "Reject: salary too low"
+    },
+    {
+      "type": "decision",
+      "text": "Total experience at least 12 months (demographics.minExperienceTotal)?",
+      "no": "Reject: experience"
+    },
+    {
+      "type": "decision",
+      "text": "total experience under 12 months (code)? Pass only if age >= 26, CIBIL > 750, income > 50,000",
+      "no": "Reject: job stability"
+    },
+    {
+      "type": "decision",
+      "text": "Requested amount (if given) at least minLoan 75,000?",
+      "no": "Reject: request below minimum"
+    },
+    {
+      "type": "process",
+      "text": "Income = salary + incentive × 100% (demographics.incentivePercent = 0)"
+    },
+    {
+      "type": "process",
+      "text": "FOIR by salary slab (one Max FOIR column): <=25K 45%, 25–50K 55%, 50–75K 60%, >75K 70%"
+    },
+    {
+      "type": "process",
+      "text": "Multiplier (code table) by category and income: >75K / 50K-75K / <50K, e.g. Cat A 27 / 23.5 / 20"
+    },
+    {
+      "type": "process",
+      "text": "Obligations = running EMIs (not BT) + 5% of card outstanding (demographics.ccObligationPercent)"
+    },
+    {
+      "type": "decision",
+      "text": "EMI room = income x FOIR - obligations. Above 0?",
+      "no": "Reject: EMIs use up FOIR"
+    },
+    {
+      "type": "process",
+      "text": "Tenure = row maxMonths (SA/A/Govt 96, B 84 but 72 if income <=75K (code), C/D 60), cut to retirement 58 (govt 60)"
+    },
+    {
+      "type": "decision",
+      "text": "At least 24 months (Tenure row minMonths) left before retirement age?",
+      "no": "Reject: under 2 years to retirement"
+    },
+    {
+      "type": "process",
+      "text": "Cap = Loan Capping maxLoan (SA/A/Govt 50L, B 25L, C 25L, D 10L); multiplier amount = (income - obligations) x multiplier; marital status Single (bachelor) → max ₹20L"
+    },
+    {
+      "type": "process",
+      "text": "ROI by category × amount: ≥50L roi50L (10.99%), >20L roi20Lto50L (12%, Cat C 13%), else roiBelow20L (14%, C 15%); Cat D 13.5/13.5/16 (code)"
+    },
+    {
+      "type": "process",
+      "text": "Max loan = min(FOIR amount at ROI and tenure, multiplier amount, cap); ROI re-picked for that amount"
+    },
+    {
+      "type": "decision",
+      "text": "Max loan at least minLoan 75,000?",
+      "no": "Reject: below minimum loan"
+    },
+    {
+      "type": "process",
+      "text": "Requested amount below max ? use it, re-pick ROI : offer max. EMI from amount, ROI, tenure"
+    },
+    {
+      "type": "decision",
+      "text": "BT case: max loan at least the total balance being transferred?",
+      "no": "Reject: not enough for BT"
+    },
+    {
+      "type": "end",
+      "text": "Offer: amount, ROI, tenure, EMI"
+    }
+  ],
+  "steps": [
+    {
+      "no": 1,
+      "title": "Company category",
+      "dependsOn": [
+        "Company name",
+        "Employment type",
+        "Category chosen by the customer (only when company not in list)"
+      ],
+      "source": "Tata company list public/data/tata_companies.json: 44,112 companies, 7 raw labels. Hint: dashboard -> Company Category List.",
+      "code": "realLoanService.js:445; companyDatabaseService.js:464 mapCategoryToConfigKey; realLoanService.js:234 (Caution); tata/calculator.js:56-61 categoryRow",
+      "how": "1) Government employee -> Govt, list not searched. 2) Else the Tata list label is converted (table). 3) Not found -> chosen category, else B. 4) 'Delist' -> rejected. 5) A company with label 'Government Sector' gets the Govt rows, but is NOT treated as a government employee (age limit 58 and retirement 58 still apply). 6) For the multiplier table the code also matches combined labels such as 'UNLISTED / CAT D'.",
+      "table": {
+        "headers": [
+          "Label in Tata list",
+          "Companies",
+          "Code uses row"
+        ],
+        "rows": [
+          [
+            "Tata Group Employer",
+            "166",
+            "Super A"
+          ],
+          [
+            "Super CAT A",
+            "1,497",
+            "Super A"
+          ],
+          [
+            "Category A",
+            "3,896",
+            "A"
+          ],
+          [
+            "Category B",
+            "16,629",
+            "B"
+          ],
+          [
+            "Category C",
+            "14,318",
+            "C"
+          ],
+          [
+            "Government Sector",
+            "2,474",
+            "Govt"
+          ],
+          [
+            "Delist",
+            "5,132",
+            "Rejected"
+          ],
+          [
+            "(not in list)",
+            "-",
+            "customer's chosen category, else B"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 2,
+      "title": "Basic eligibility checks",
+      "dependsOn": [
+        "Age",
+        "Employment type",
+        "Net salary",
+        "CIBIL",
+        "Existing loan lenders",
+        "Total and current experience",
+        "Requested amount"
+      ],
+      "source": "policy.demographics + code constants",
+      "code": "realLoanService.js:273-289; tata/calculator.js:47-53, 70-97",
+      "how": "In this order: (a) Cash salary accepted (no rule). (b) Age: rejected if < 21 (demographics.minAge) or > 58 (demographics.maxAge); for government employees max age is 60 (code constant MAX_AGE_GOVT). (c) CIBIL: minCibilScore 0 -> check off. (d) Salary: rejected if net salary < 25,000 (demographics.minSalary), same for every category. (e) Existing Tata loan: if any running loan's bank name or the 'existing loan banks' list contains 'tata' -> rejected (code). (f) Total experience < 12 months (demographics.minExperienceTotal) -> rejected. (g) Current job < 12 months (code constant, demographics.minExperienceCurrent is not read) -> rejected UNLESS age >= 26 AND CIBIL > 750 AND income > 50,000 (code constants; the tradeline part of the waiver is not checked). (h) Requested amount given and below minLoan 75,000 -> rejected. Form experience options: below 3m = 2 months (fails total 12), 3-24m = 12 (passes), above 24m = 25.",
+      "table": {
+        "headers": [
+          "Check",
+          "Value used",
+          "Comes from"
+        ],
+        "rows": [
+          [
+            "Minimum age",
+            "21",
+            "demographics.minAge"
+          ],
+          [
+            "Maximum age private",
+            "58 (age > 58 rejected)",
+            "demographics.maxAge"
+          ],
+          [
+            "Maximum age government",
+            "60",
+            "code MAX_AGE_GOVT"
+          ],
+          [
+            "Minimum CIBIL",
+            "0 = off",
+            "demographics.minCibilScore"
+          ],
+          [
+            "Minimum salary (all categories)",
+            "25,000",
+            "demographics.minSalary"
+          ],
+          [
+            "Existing Tata loan",
+            "rejected",
+            "code REJECT_IF_EXISTING_TATA_LOAN"
+          ],
+          [
+            "Total experience",
+            "at least 12 months",
+            "demographics.minExperienceTotal"
+          ],
+          [
+            "Current job",
+            "at least 12 months, waived if age >= 26 and CIBIL > 750 and income > 50,000",
+            "code MIN_EXPERIENCE_CURRENT_MONTHS / STABILITY_WAIVER"
+          ],
+          [
+            "Requested amount",
+            "at least 75,000",
+            "loanCapping[row].minLoan"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 3,
+      "title": "Balance-transfer checks (only when customer wants BT)",
+      "dependsOn": [
+        "Loans/cards in BT",
+        "Lender names",
+        "Card BT outstanding",
+        "Net salary"
+      ],
+      "source": "policy.demographics BT fields",
+      "code": "realLoanService.js:243-271 (before age check); policyHelpers.js:185 btLimits",
+      "how": "In order: lender name contains 'tata' -> rejected; card BT count > 5 -> rejected; PL BT count > 999 -> rejected; total > 999 -> rejected; card BT outstanding > 6 x salary -> rejected. End check: max loan must be >= total BT outstanding. The BT counts inside 'stabilityWaiverConditions' (6) are not read.",
+      "table": {
+        "headers": [
+          "BT limit",
+          "Value used",
+          "Field"
+        ],
+        "rows": [
+          [
+            "PL BT count",
+            "999",
+            "demographics.plBtAllowedCount"
+          ],
+          [
+            "Card BT count",
+            "5",
+            "demographics.ccBtAllowedCount"
+          ],
+          [
+            "Total",
+            "999",
+            "demographics.totalBtCaseCap"
+          ],
+          [
+            "Card BT outstanding",
+            "6 x salary",
+            "demographics.maxCreditCardBTMultiplier"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 4,
+      "title": "Income counted",
+      "dependsOn": [
+        "Net salary",
+        "Incentive"
+      ],
+      "source": "policy.demographics.incentivePercent = 0",
+      "code": "realLoanService.js:291-295",
+      "how": "Income = salary + 0% of incentive, so incentive is ignored.",
+      "table": {
+        "headers": [
+          "Item",
+          "Value"
+        ],
+        "rows": [
+          [
+            "Incentive counted",
+            "0%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 5,
+      "title": "FOIR",
+      "dependsOn": [
+        "Income",
+        "Running home loan or LAP"
+      ],
+      "source": "Code table DASHBOARD_SHOWN_FOIR_SLABS (policy has no tataFoirSlabs, so the code's built-in table is used)",
+      "code": "tata/calculator.js:21-26, 64, 99-102; policyHelpers.js:128 parseIncomeBand, 157 rowForIncome",
+      "how": "The first row whose band contains the income is used. Bands as the code reads them: '<= 25K' = up to 25,000; '25K TO 50K' = 25,000 to 50,000 (both ends included, but 25,000 already matched row 1) -> 25,001-50,000; '50K TO 75K' -> 50,001-75,000; '> 75K' = above 75,000. No home loan -> maxUnsecuredFoir column; home loan or LAP running -> maxFoir column. FOIR does NOT depend on category. The policy's foirMultiplier slab1Foir / slab2Foir / maxFoir per category are NOT read.",
+      "table": {
+        "headers": [
+          "Income",
+          "FOIR (no home loan)",
+          "FOIR (home loan / LAP running)"
+        ],
+        "rows": [
+          [
+            "up to 25,000",
+            "40%",
+            "50%"
+          ],
+          [
+            "25,001 - 50,000",
+            "50%",
+            "60%"
+          ],
+          [
+            "50,001 - 75,000",
+            "55%",
+            "65%"
+          ],
+          [
+            "above 75,000",
+            "65%",
+            "75%"
+          ]
+        ]
+      },
+      "notOnDashboard": true
+    },
+    {
+      "no": 6,
+      "title": "Multiplier",
+      "dependsOn": [
+        "Category",
+        "Income",
+        "Obligations"
+      ],
+      "source": "Code table DASHBOARD_SHOWN_MULTIPLIERS (policy has no tataMultiplierMatrix)",
+      "code": "tata/calculator.js:27-34, 39-40, 65, 103-106; realLoanService.js:324",
+      "how": "Income > 75,000 -> 'above 75K' column; income >= 50,000 -> '50K-75K' column; else '< 50K' column. Note: at exactly 50,000 the multiplier is the middle column but FOIR is still the 25K-50K slab; at exactly 75,000 both are the middle slab. Multiplier amount = (income - obligations) x multiplier. The policy's foirMultiplier multiplier columns are not read (values happen to match).",
+      "table": {
+        "headers": [
+          "Category",
+          "Income < 50,000",
+          "50,000 - 75,000",
+          "Above 75,000"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "20",
+            "23.5",
+            "27"
+          ],
+          [
+            "A",
+            "20",
+            "23.5",
+            "27"
+          ],
+          [
+            "B",
+            "19",
+            "22",
+            "25"
+          ],
+          [
+            "C",
+            "15",
+            "18",
+            "18"
+          ],
+          [
+            "D (row 'UNLISTED / CAT D')",
+            "9",
+            "15",
+            "15"
+          ],
+          [
+            "Govt",
+            "20",
+            "23.5",
+            "27"
+          ]
+        ]
+      },
+      "notOnDashboard": true
+    },
+    {
+      "no": 7,
+      "title": "Existing obligations",
+      "dependsOn": [
+        "Running EMIs not in BT",
+        "Card outstanding not in BT"
+      ],
+      "source": "policy.demographics.ccObligationPercent = 5",
+      "code": "policyHelpers.js:182 ccObligationPercent; realLoanService.js:301-310",
+      "how": "Obligations = running EMIs + round(card outstanding x 5%). EMI room = income x FOIR - obligations; 0 or less -> rejected. The FOIR table's ccObligation column is not read.",
+      "table": {
+        "headers": [
+          "Item",
+          "Value"
+        ],
+        "rows": [
+          [
+            "Card obligation",
+            "5%"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 8,
+      "title": "Tenure",
+      "dependsOn": [
+        "Category",
+        "Income",
+        "Age",
+        "Employment type",
+        "Requested tenure"
+      ],
+      "source": "policy.tenureRules[row].maxMonths; demographics.retirementSalaried 58 / retirementGovt 60; code constant for Cat B",
+      "code": "tata/calculator.js:45-46, 120-124; realLoanService.js:312-321",
+      "how": "Max = tenure row maxMonths. Cat B with income <= 75,000 -> max 72 months (code). Then cut to floor((retirement age - age) x 12): 58 for private, 60 for government employees; fewer than 12 months left -> rejected. Then cut to the requested tenure. Example: age 57 private -> only 12 months.",
+      "table": {
+        "headers": [
+          "Category",
+          "Max tenure (months)"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "96"
+          ],
+          [
+            "A",
+            "96"
+          ],
+          [
+            "B",
+            "84 (72 if income <= 75,000)"
+          ],
+          [
+            "C",
+            "60"
+          ],
+          [
+            "D",
+            "60"
+          ],
+          [
+            "Govt",
+            "96"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 9,
+      "title": "Loan limits",
+      "dependsOn": [
+        "Category"
+      ],
+      "source": "policy.loanCapping[row].maxLoan / minLoan",
+      "code": "policyHelpers.js:195-200; realLoanService.js:325, 339",
+      "how": "Cap = maxLoan of category row. Max loan below minLoan 75,000 -> rejected.",
+      "table": {
+        "headers": [
+          "Category",
+          "Min loan",
+          "Max loan"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "75,000",
+            "50,00,000"
+          ],
+          [
+            "A",
+            "75,000",
+            "50,00,000"
+          ],
+          [
+            "B",
+            "75,000",
+            "25,00,000"
+          ],
+          [
+            "C",
+            "75,000",
+            "25,00,000"
+          ],
+          [
+            "D",
+            "75,000",
+            "10,00,000"
+          ],
+          [
+            "Govt",
+            "75,000",
+            "50,00,000"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 10,
+      "title": "Interest rate (ROI)",
+      "dependsOn": [
+        "Category",
+        "Loan amount"
+      ],
+      "source": "policy.interestRates[row].roiBelow20L + code values for the 20L+ and 50L+ rates and for all of Cat D",
+      "code": "tata/calculator.js:35-36, 43, 110-118",
+      "how": "Amount >= 50,00,000 -> '50L' rate; amount > 20,00,000 -> '20L-50L' rate; amount <= 20,00,000 -> roiBelow20L from the policy row. Exactly 20L gets the higher 'up to 20L' rate. The code looks for fields roi50L and roi20Lto50L, but the policy file stores roiAbove50L and roiAbove20L, so these are never found and the code's own values are used: 10.99% (50L+) and 12.00% (20L-50L), 12.50% for Cat C. Cat D ignores the policy row completely and uses code values 13.50 / 13.50 / 16.00. CIBIL does not change the rate.",
+      "table": {
+        "headers": [
+          "Category",
+          "Up to 20L (policy roiBelow20L)",
+          "Above 20L to below 50L (code)",
+          "50L and above (code)",
+          "Policy file says (not used) 20L+ / 50L+"
+        ],
+        "rows": [
+          [
+            "Super A",
+            "14.00%",
+            "12.00%",
+            "10.99%",
+            "12.00 / 10.99"
+          ],
+          [
+            "A",
+            "14.00%",
+            "12.00%",
+            "10.99%",
+            "12.00 / 10.99"
+          ],
+          [
+            "B",
+            "14.00%",
+            "12.00%",
+            "10.99%",
+            "12.00 / 10.99"
+          ],
+          [
+            "C",
+            "15.00%",
+            "12.50%",
+            "10.99%",
+            "13.00 / 12.00"
+          ],
+          [
+            "D",
+            "16.00% (code)",
+            "13.50% (code)",
+            "13.50% (code)",
+            "13.50 / 13.50"
+          ],
+          [
+            "Govt",
+            "14.00%",
+            "12.00%",
+            "10.99%",
+            "12.00 / 10.99"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    },
+    {
+      "no": 11,
+      "title": "Final eligible amount and EMI",
+      "dependsOn": [
+        "EMI room",
+        "Multiplier amount",
+        "Cap",
+        "ROI",
+        "Tenure",
+        "Requested amount",
+        "BT outstanding"
+      ],
+      "source": "Engine (same for all lenders)",
+      "code": "realLoanService.js:323-351, 400-411",
+      "how": "First ROI for min(cap, multiplier amount); FOIR amount = largest loan whose EMI fits EMI room at that ROI and tenure; max = min(FOIR amount, multiplier amount, cap); ROI re-picked for max (repeat up to 6 times). Below 75,000 -> rejected. Requested amount smaller than max -> used, ROI re-picked. BT: max must be >= BT outstanding.",
+      "table": {
+        "headers": [
+          "Item",
+          "Rule"
+        ],
+        "rows": [
+          [
+            "Max loan",
+            "min(FOIR amount, (income - obligations) x multiplier, cap)"
+          ]
+        ]
+      },
+      "notOnDashboard": false
+    }
+  ],
+  "example": {
+    "profile": "Salary 60,000, no incentive, age 30, Category A, CIBIL 760, Mumbai, no EMIs, experience above 24 months",
+    "walkthrough": [
+      "Step 1: Category A",
+      "Step 2: age 30 <= 58; salary >= 25,000; no Tata loan; experience 25 months",
+      "Step 4: income 60,000",
+      "Step 5: 60,000 is in 50,001-75,000, no home loan -> FOIR 55%; EMI room = 33,000",
+      "Step 6: 50,000-75,000 column, Cat A -> 23.5; 60,000 x 23.5 = 14,10,000",
+      "Step 8: tenure 96 months (retirement 58 - 30 = 336 months, no cut)",
+      "Step 9: cap 50,00,000",
+      "Step 10: ROI for min(50L, 14.1L) -> up to 20L -> 14.00%",
+      "Step 11: FOIR amount for 33,000 at 14% / 96m = 18,99,663; max = min(18,99,663, 14,10,000, 50L) = 14,10,000"
+    ],
+    "result": "Max eligible 14,10,000 at 14.00% for 96 months, EMI 24,494 (limited by multiplier 23.5x)"
+  },
+  "example2": {
+    "profile": "Salary 40,000, no incentive, age 35, Category B, CIBIL 740, Jaipur, running EMI 8,000",
+    "walkthrough": [
+      "Step 5: 40,000 is in 25,001-50,000 -> FOIR 50%; EMI room = 20,000 - 8,000 = 12,000",
+      "Step 6: below 50,000, Cat B -> 19; (40,000 - 8,000) x 19 = 6,08,000",
+      "Step 8: Cat B and income <= 75,000 -> 72 months",
+      "Step 10: ROI up to 20L, Cat B -> 14.00%",
+      "Step 11: FOIR amount for 12,000 at 14% / 72m = 5,82,362; max = min(5,82,362, 6,08,000, 25L) = 5,82,362"
+    ],
+    "result": "Max eligible 5,82,362 at 14.00% for 72 months, EMI 12,000 (limited by FOIR 50%)"
+  },
+  "codeOnlyRules": [
+    {
+      "rule": "FOIR table by income slab",
+      "value": "40/50/55/65% (home loan 50/60/65/75%)",
+      "where": "tata/calculator.js:21-26 DASHBOARD_SHOWN_FOIR_SLABS",
+      "dashboardStatus": "used because the policy has no tataFoirSlabs; the code comment says the dashboard shows these same built-in values"
+    },
+    {
+      "rule": "Multiplier table",
+      "value": "see step 6",
+      "where": "tata/calculator.js:27-34 DASHBOARD_SHOWN_MULTIPLIERS",
+      "dashboardStatus": "used because the policy has no tataMultiplierMatrix"
+    },
+    {
+      "rule": "ROI 50L+ and 20L-50L",
+      "value": "10.99% and 12.00% (Cat C 12.50%)",
+      "where": "tata/calculator.js:35-36",
+      "dashboardStatus": "the policy's roiAbove50L / roiAbove20L are never read"
+    },
+    {
+      "rule": "Cat D ROI",
+      "value": "13.50 / 13.50 / 16.00",
+      "where": "tata/calculator.js:43 CAT_D_ROI",
+      "dashboardStatus": "not on dashboard (code comment: Cat D row hidden on the ROI tab)"
+    },
+    {
+      "rule": "ROI fallback when roiBelow20L is empty",
+      "value": "14.00% (Cat C 14.50%)",
+      "where": "tata/calculator.js:117",
+      "dashboardStatus": "not used today (all rows have roiBelow20L)"
+    },
+    {
+      "rule": "Cat B tenure when income <= 75,000",
+      "value": "72 months",
+      "where": "tata/calculator.js:45-46",
+      "dashboardStatus": "shown as text in the tenure description"
+    },
+    {
+      "rule": "Max age government",
+      "value": "60",
+      "where": "tata/calculator.js:48",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Current job months and waiver",
+      "value": "12 months; waived if age >= 26, CIBIL > 750, income > 50,000",
+      "where": "tata/calculator.js:50-51",
+      "dashboardStatus": "waiver shown as text (stabilityWaiverRule); tradeline condition not checked"
+    },
+    {
+      "rule": "Existing Tata loan rejected",
+      "value": "yes",
+      "where": "tata/calculator.js:53, 77",
+      "dashboardStatus": "not on dashboard"
+    },
+    {
+      "rule": "Multiplier slab boundaries",
+      "value": "> 75,000 and >= 50,000",
+      "where": "tata/calculator.js:39-40",
+      "dashboardStatus": "column labels only"
+    }
+  ],
+  "toVerify": [
+    "Cat C ROI above 20L: code gives 12.50% (20L-50L) and 10.99% (50L+), but the policy file says 13.00% and 12.00%. The code reads field names (roi50L, roi20Lto50L) that the policy file does not have. Which is correct?",
+    "Without a home loan the code uses the 'unsecured' FOIR (40/50/55/65%), not the max FOIR (50/60/65/75%). Is that right for a normal customer with no home loan?",
+    "FOIR does not depend on category at all (policy file per-category FOIR 75/65/60% is ignored). Correct?",
+    "At income exactly 50,000 the FOIR is 50% (25K-50K slab) but the multiplier is 23.5 (50K-75K column). Should the boundaries match?",
+    "A loan of exactly 20L gets 14% but 20L + 1 rupee gets 12%. Should exactly 20L get 12%?",
+    "Any existing loan whose bank name contains 'tata' blocks the customer (not only Tata Capital personal loans). Intended?",
+    "Companies labelled 'Government Sector' get Govt rates/multipliers but still the private max age 58 and retirement 58. Intended?",
+    "Incentive counted is 0%. Correct?"
+  ]
+}

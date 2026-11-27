@@ -93,12 +93,12 @@ export const ICICI_BANK_EXCEL_POLICY = {
     }
   ],
   loanCapping: [
-    { tier: 'Super Prime', minLoan: 610000, minLoanOther: 100000, maxLoan: 10000000, bachelorCap: null, minSalary: 30000, note: 'In Rajasthan 6.10 Lac | Max 1 CR' },
-    { tier: 'Preferred', minLoan: 610000, minLoanOther: 100000, maxLoan: 10000000, bachelorCap: null, minSalary: 30000, note: 'In Rajasthan 6.10 Lac | Max 1 CR' },
-    { tier: 'Elite', minLoan: 610000, minLoanOther: 100000, maxLoan: 10000000, bachelorCap: null, minSalary: 30000, note: 'In Rajasthan 6.10 Lac | Band 6L-9L (Sanction up to 1 CR)' },
-    { tier: 'Open Market', minLoan: 610000, minLoanOther: 100000, maxLoan: 1500000, bachelorCap: null, minSalary: 75000, note: 'In Rajasthan 6.10 Lac | Max 15 Lac' },
-    { tier: 'Govt', minLoan: 610000, minLoanOther: 100000, maxLoan: 10000000, bachelorCap: null, minSalary: 25000, note: 'In Rajasthan 6.10 Lac | Max 1 CR' },
-    { tier: 'Army Profile', minLoan: 610000, minLoanOther: 100000, maxLoan: 1000000, bachelorCap: null, minSalary: 25000, note: 'In Rajasthan 6.10 Lac | Max 10 Lac' }
+    { tier: 'Super Prime', minLoan: 610000, minLoanOther: 100000, maxLoan: 10000000, minSalary: 30000, note: 'Min 6.10 Lac (pan-India) | Max 1 CR' },
+    { tier: 'Preferred', minLoan: 610000, minLoanOther: 100000, maxLoan: 10000000, minSalary: 30000, note: 'Min 6.10 Lac (pan-India) | Max 1 CR' },
+    { tier: 'Elite', minLoan: 610000, minLoanOther: 100000, maxLoan: 10000000, minSalary: 30000, note: 'Min 6.10 Lac (pan-India) | Max 1 CR (Excel ROI band 6L-9L)' },
+    { tier: 'Open Market', minLoan: 610000, minLoanOther: 100000, maxLoan: 1500000, minSalary: 75000, note: 'Min 6.10 Lac (pan-India) | Max 15 Lac' },
+    { tier: 'Govt', minLoan: 610000, minLoanOther: 100000, maxLoan: 10000000, minSalary: 25000, note: 'Min 6.10 Lac (pan-India) | Max 1 CR' },
+    { tier: 'Army Profile', minLoan: 610000, minLoanOther: 100000, maxLoan: 1000000, minSalary: 25000, note: 'Min 6.10 Lac (pan-India) | Max 10 Lac' }
   ],
   tenureRules: [
     { category: 'Super Prime', minMonths: 12, maxMonths: 72, description: 'Up to 6 Years (72 Months)' },
@@ -116,7 +116,38 @@ export const ICICI_BANK_EXCEL_POLICY = {
     { category: 'Army Profile', criteria: 'CIBIL 725+ + 25K+ Sal', slab1Foir: 45, maxFoir: 65, hlFoir: 70, ccObligation: 5, note: 'Base 45%, Max 65%, HL Running Bonus: 70% (+5% bonus)' },
     { category: 'Open Market', criteria: 'CIBIL 750+ + 50K+ Sal', slab1Foir: 45, maxFoir: 55, hlFoir: null, ccObligation: 5, note: 'Base 45%, Max 55% (HL Running Bonus Excluded)' }
   ],
+  // ROI (owner 2026-11-25). Excel: "CIBIL based and loan amount based basis pricing".
+  // 1) Special rules from the Excel notes (applied first, Super Prime / Preferred / Elite / Govt):
+  iciciRoiNotes: { minSalary: 75000, minLoan: 2000000, roiCibil775: 9.99, roiCibil750: 10.30 },
+  // 2) Everyone else: CIBIL × loan amount, inside the Excel ranges (main 9.99%–12%, Open Market 11%–12.80%).
+  //    CIBIL -1 (new to credit) uses the 725 – 749 row.
+  iciciRoiGrid: {
+    // Salary condition of the Excel ROI table (NOT the minimum salary): main table from ₹30K, Open Market from ₹50K.
+    // Salary below ₹30K (Govt / Army ₹25K–₹30K) → mainBelow table (owner 2026-11-25; rough values = main + 0.50%).
+    mainMinSalary: 30000,
+    openMarketMinSalary: 50000,
+    main: [
+      { scoreBand: '775+', lt5L: 11.25, l5To10L: 10.75, l10To20L: 10.50, gte20L: 10.25 },
+      { scoreBand: '750 - 774', lt5L: 11.50, l5To10L: 11.00, l10To20L: 10.75, gte20L: 10.50 },
+      { scoreBand: '725 - 749', lt5L: 12.00, l5To10L: 11.75, l10To20L: 11.50, gte20L: 11.25 }
+    ],
+    mainBelow: [ // not in Excel: main table + 0.50% (owner 2026-11-25: rough values are fine)
+      { scoreBand: '775+', lt5L: 11.75, l5To10L: 11.25, l10To20L: 11.00, gte20L: 10.75 },
+      { scoreBand: '750 - 774', lt5L: 12.00, l5To10L: 11.50, l10To20L: 11.25, gte20L: 11.00 },
+      { scoreBand: '725 - 749', lt5L: 12.50, l5To10L: 12.25, l10To20L: 12.00, gte20L: 11.75 }
+    ],
+    openMarket: [
+      { scoreBand: '775+', lt5L: 11.80, l5To10L: 11.40, l10To15L: 11.00 },
+      { scoreBand: '750 - 774', lt5L: 12.80, l5To10L: 12.40, l10To15L: 12.00 }
+    ]
+  },
+
   demographics: {
+    minCibilOpenMarket: 750, // Excel: Open Market needs CIBIL 750+
+    incentivePercent: 0, // incentive not counted (not given in AKSHAY BOHRA sheet → No, owner 2026-11-26)
+    // Unlisted company (not in this bank's company list) — AKSHAY BOHRA sheet, owner 2026-11-26.
+    unlistedAllowed: true, unlistedRoiPremium: 2, // ROI = Cat D rate + 2%
+    unlistedMinSalary: 50000, unlistedMaxLoan: 1000000,
     minAge: 21,
     maxAge: 60,
     maxAgePensioner: 65,
