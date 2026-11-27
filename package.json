@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/build-company-index.mjs && vite build",
+    "build": "node scripts/build-company-index.mjs && vite build && node scripts/prerender.mjs",
     "check:eligibility": "node scripts/check-eligibility.mjs",
     "lint": "eslint . --ext js,jsx --report-unused-disable-directives --max-warnings 0",
     "preview": "vite preview"

@@ -11,11 +11,33 @@
   ],
   "routes": [
     {
-      "handle": "filesystem"
+      "src": "/(.*)",
+      "has": [{ "type": "host", "value": "laxmicredit.in" }],
+      "headers": { "X-Robots-Tag": "noindex, nofollow" },
+      "continue": true
     },
     {
       "src": "/(.*)",
-      "dest": "/index.html"
+      "has": [{ "type": "host", "value": "www.laxmicredit.in" }],
+      "headers": { "X-Robots-Tag": "noindex, nofollow" },
+      "continue": true
+    },
+    {
+      "src": "/(.*)",
+      "has": [{ "type": "host", "value": "admin.laxmicredit.in" }],
+      "headers": { "X-Robots-Tag": "noindex, nofollow" },
+      "continue": true
+    },
+    {
+      "handle": "filesystem"
+    },
+    {
+      "src": "^/(products/(?:personal-loan|balance-transfer|loan-top-up|od-limit)|personal-loan|balance-transfer|top-up-loan|od-limit|privacy-policy|terms-and-conditions|cashback-terms|blog|blog/(?:how-to-improve-loan-eligibility|balance-transfer-guide-2026))/?$",
+      "dest": "/$1/index.html"
+    },
+    {
+      "src": "/(.*)",
+      "dest": "/spa.html"
     }
   ]
 }

@@ -287,4 +287,10 @@ function renderLegal(k){
   </div>`;
 }
 
-export { inr, lakh, emi, yrs, ICON, svg, paintIcons, paintLogos, P, ORDER, LEGAL, renderProduct, renderLegal };
+/* lists built from the product data (home product cards, product chooser, phone menu, phone products sheet) */
+const productCardsHTML = () => ORDER.map(k => `<a class="prod" href="#" data-go="product:${k}"><span class="ic ${P[k].ic}">${svg(P[k].icon)}</span><h4>${P[k].name}</h4><p>${P[k].card}</p><span class="go">Learn more ${svg('arrow', 16)}</span></a>`).join('');
+const chooserOptsHTML = () => ORDER.map(k => `<button class="opt" data-go="form:${k}"><span class="ic ${P[k].ic}">${svg(P[k].icon)}</span><span class="ot"><b>${P[k].name}</b><span>${P[k].short}</span><em>${P[k].tag}</em></span><span class="arr">${svg('arrow', 18)}</span></button>`).join('');
+const mnavListHTML = () => ORDER.map(k => `<a href="#" data-go="product:${k}"><span class="ic ${P[k].ic}" style="width:38px;height:38px;border-radius:12px">${svg(P[k].icon, 18)}</span><span>${P[k].name}<small>${P[k].short}</small></span></a>`).join('');
+const loanSheetListHTML = () => ORDER.map(k => `<a href="#" data-go="product:${k}"><span class="ic ${P[k].ic}" style="width:42px;height:42px;border-radius:13px">${svg(P[k].icon, 19)}</span><span><b>${P[k].name}</b><small>${P[k].short}</small></span>${svg('arrow', 16)}</a>`).join('');
+
+export { inr, lakh, emi, yrs, ICON, svg, paintIcons, paintLogos, P, ORDER, LEGAL, renderProduct, renderLegal, LOGO, productCardsHTML, chooserOptsHTML, mnavListHTML, loanSheetListHTML };

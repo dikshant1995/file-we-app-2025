@@ -37,11 +37,16 @@ if (typeof document !== 'undefined') {
   // The customer site is responsive; the admin dashboard keeps its fixed desktop canvas (see siteShell.css).
   if (!isAdminDomain) document.documentElement.classList.add('lx-site');
 
-  // Set appropriate page title for .in (admin) vs .com (consumer)
+  // The admin console gets its own title and is kept out of search results. Customer pages keep the title
+  // written into their HTML at build time (scripts/prerender.mjs) and update it per route (site/seo.js).
   if (isAdminDomain) {
     document.title = 'Laxmi Credit Core Admin - Enterprise Console';
-  } else {
-    document.title = 'Laxmi Credit - Intelligent Lending Platform';
+    if (!document.querySelector('meta[name="robots"]')) {
+      const robots = document.createElement('meta');
+      robots.name = 'robots';
+      robots.content = 'noindex, nofollow';
+      document.head.appendChild(robots);
+    }
   }
 }
 

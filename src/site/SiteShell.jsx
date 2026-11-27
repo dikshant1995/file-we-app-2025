@@ -1,16 +1,13 @@
 import React, { useCallback, useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { HEADER_HTML, FOOTER_HTML, OVERLAYS_HTML } from './siteHtml.js';
-import { P, ORDER, svg, paintIcons, paintLogos } from './siteData.js';
+import { paintIcons, paintLogos, chooserOptsHTML, mnavListHTML, loanSheetListHTML } from './siteData.js';
+import { SITE_ROUTES, withHrefs } from './siteRoutes.js';
 import './lx.css';
 import './siteShell.css';
 
-/** Where each data-go target lives. Form URLs are the long-standing ones, so ads and old links keep working. */
-export const SITE_ROUTES = {
-  product: { pl: '/products/personal-loan', bt: '/products/balance-transfer', topup: '/products/loan-top-up', od: '/products/od-limit' },
-  form: { pl: '/personal-loan', bt: '/balance-transfer', topup: '/top-up-loan', od: '/od-limit' },
-  legal: { privacy: '/privacy-policy', terms: '/terms-and-conditions', cashback: '/cashback-terms' }
-};
+export { SITE_ROUTES };
+const HEADER = withHrefs(HEADER_HTML), FOOTER = withHrefs(FOOTER_HTML), OVERLAYS = withHrefs(OVERLAYS_HTML);
 const keyFor = (group, path) => Object.keys(SITE_ROUTES[group]).find(k => SITE_ROUTES[group][k] === path) || null;
 
 /** Which product a path belongs to (product page or its form), or null. */
@@ -22,7 +19,8 @@ const REVEAL = '.head,.xwhy>div,.xneeds,.prod,.pcard,.xphase,.xb,.xc,.xdocs,.rv,
 /**
  * Page frame of the customer site: header, footer, phone tab bar, product chooser, help sheets and feedback form.
  * The static markup comes from the design sample (siteHtml.js); one click handler on the root turns its
- * data-go links and buttons into behaviour.
+ * data-go links and buttons into behaviour. Links also carry their real URL (withHrefs) so search engines can
+ * follow them and ctrl/middle-click opens them in a new tab.
  *
  * page: 'home' | 'product' | 'legal' | 'form' | 'results' | 'other'  (drives data-page, which the stylesheet reads)
  */
@@ -67,9 +65,9 @@ export default function SiteShell({ page, children }) {
   // Fill the lists that the sample builds from the product data (chooser, phone menu, products sheet).
   useEffect(() => {
     const el = root.current; if (!el) return;
-    q('#opts').innerHTML = ORDER.map(k => `<button class="opt" data-go="form:${k}"><span class="ic ${P[k].ic}">${svg(P[k].icon)}</span><span class="ot"><b>${P[k].name}</b><span>${P[k].short}</span><em>${P[k].tag}</em></span><span class="arr">${svg('arrow', 18)}</span></button>`).join('');
-    q('#mnavList').innerHTML = ORDER.map(k => `<a href="#" data-go="product:${k}"><span class="ic ${P[k].ic}" style="width:38px;height:38px;border-radius:12px">${svg(P[k].icon, 18)}</span><span>${P[k].name}<small>${P[k].short}</small></span></a>`).join('');
-    q('#loanSheetList').innerHTML = ORDER.map(k => `<a href="#" data-go="product:${k}"><span class="ic ${P[k].ic}" style="width:42px;height:42px;border-radius:13px">${svg(P[k].icon, 19)}</span><span><b>${P[k].name}</b><small>${P[k].short}</small></span>${svg('arrow', 16)}</a>`).join('');
+    q('#opts').innerHTML = chooserOptsHTML();
+    q('#mnavList').innerHTML = withHrefs(mnavListHTML());
+    q('#loanSheetList').innerHTML = withHrefs(loanSheetListHTML());
     const year = el.querySelector('.fbottom span');
     if (year) year.innerHTML = year.innerHTML.replace(/© \d{4}/, '© ' + new Date().getFullYear());
     const onKey = (e) => { if (e.key === 'Escape') { closeOverlays(); q('#fbModal')?.classList.remove('show'); } };
@@ -104,6 +102,8 @@ export default function SiteShell({ page, children }) {
   const onClick = (e) => {
     const t = e.target;
     const goEl = t.closest('[data-go]');
+    // ctrl/cmd/shift/middle click on a real link: let the browser open it in a new tab or window
+    if (goEl && goEl.tagName === 'A' && (e.ctrlKey || e.metaKey || e.shiftKey || e.button > 0)) return;
     if (goEl) { e.preventDefault(); go(goEl.dataset.go); return; }
 
     if (t.closest('#burger')) { q('#mnav')?.classList.toggle('open'); return; }
@@ -173,10 +173,10 @@ export default function SiteShell({ page, children }) {
 
   return (
     <div ref={root} className="customer-facing-app lx js" data-page={page} onClick={onClick} onSubmit={onSubmit}>
-      <div className="lx-island" dangerouslySetInnerHTML={{ __html: HEADER_HTML }} />
+      <div className="lx-island" dangerouslySetInnerHTML={{ __html: HEADER }} />
       {children}
-      <div className="lx-island" dangerouslySetInnerHTML={{ __html: FOOTER_HTML }} />
-      <div className="lx-island" dangerouslySetInnerHTML={{ __html: OVERLAYS_HTML }} />
+      <div className="lx-island" dangerouslySetInnerHTML={{ __html: FOOTER }} />
+      <div className="lx-island" dangerouslySetInnerHTML={{ __html: OVERLAYS }} />
     </div>
   );
 }

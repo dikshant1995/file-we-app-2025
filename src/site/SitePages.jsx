@@ -1,14 +1,9 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { HOME_HTML } from './siteHtml.js';
-import { P, ORDER, svg, emi, inr, renderProduct, renderLegal, paintIcons, paintLogos } from './siteData.js';
+import { emi, inr, renderProduct, renderLegal, paintIcons, paintLogos, productCardsHTML } from './siteData.js';
+import { withHrefs } from './siteRoutes.js';
 
-/** Sets the document title and meta description for a page. */
-const useSeo = (title, description) => {
-  useEffect(() => {
-    document.title = title;
-    if (description) document.querySelector('meta[name="description"]')?.setAttribute('content', description);
-  }, [title, description]);
-};
+// Page titles and descriptions live in seo.js (applied on every route change by CustomerFacingApp).
 
 const DONUT_LENGTH = 2 * Math.PI * 48;
 
@@ -59,33 +54,21 @@ function bindEmiCalculator(main) {
 
 export function HomePage() {
   const main = useRef(null);
-  useSeo('Laxmi Credit — Compare personal loan offers from 15+ banks in 60 seconds',
-    'Know which bank will say yes before you apply. Compare pre-approved personal loan, balance transfer, top-up and OD limit offers from 15+ banks & NBFCs with zero CIBIL impact.');
   useEffect(() => {
     const el = main.current;
-    el.querySelector('#prodCards').innerHTML = ORDER.map(k => `<a class="prod" href="#" data-go="product:${k}"><span class="ic ${P[k].ic}">${svg(P[k].icon)}</span><h4>${P[k].name}</h4><p>${P[k].card}</p><span class="go">Learn more ${svg('arrow', 16)}</span></a>`).join('');
+    el.querySelector('#prodCards').innerHTML = withHrefs(productCardsHTML());
     paintIcons(el); paintLogos(el);
     return bindEmiCalculator(el);
   }, []);
-  return <main id="home" className="screen on" ref={main} dangerouslySetInnerHTML={{ __html: HOME_HTML }} />;
+  return <main id="home" className="screen on" ref={main} dangerouslySetInnerHTML={{ __html: withHrefs(HOME_HTML) }} />;
 }
 
-const PRODUCT_SEO = {
-  pl: ['Personal Loan — compare offers from 15+ banks | Laxmi Credit', 'See how much each bank will lend you — amount, rate, EMI and tenure — before you apply. Loans up to ₹1 crore, no CIBIL impact while you compare.'],
-  bt: ['Balance Transfer — move loans & card dues to a lower rate | Laxmi Credit', 'Transfer running personal loans and credit card dues to a bank that charges less. See your new EMI and monthly saving bank by bank.'],
-  topup: ['Loan Top-Up — extra money on your running loan | Laxmi Credit', 'Already paying a personal loan? Check how much extra the same bank can give you on top of it.'],
-  od: ['OD Limit — a credit line that charges only when used | Laxmi Credit', 'Check your pre-approved overdraft limit with our OD partner banks. Pay interest only on the amount you use.']
-};
-
 export function ProductPage({ productKey }) {
-  const html = useMemo(() => renderProduct(productKey), [productKey]);
-  const [title, description] = PRODUCT_SEO[productKey];
-  useSeo(title, description);
+  const html = useMemo(() => withHrefs(renderProduct(productKey)), [productKey]);
   return <main id="product" className="screen on" key={productKey} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 export function LegalPage({ legalKey }) {
-  const html = useMemo(() => renderLegal(legalKey), [legalKey]);
-  useSeo({ privacy: 'Privacy Policy', terms: 'Terms & Conditions', cashback: 'Cashback Terms & Conditions' }[legalKey] + ' | Laxmi Credit');
+  const html = useMemo(() => withHrefs(renderLegal(legalKey)), [legalKey]);
   return <main id="legal" className="screen on" key={legalKey} dangerouslySetInnerHTML={{ __html: html }} />;
 }

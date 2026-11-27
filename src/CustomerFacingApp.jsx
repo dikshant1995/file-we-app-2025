@@ -13,6 +13,7 @@ import { Routes, Route, Link, useNavigate, useLocation } from 'react-router-dom'
 import BlogHome from './components/BlogHome.jsx';
 import BlogArticle from './components/BlogArticle.jsx';
 import { HomePage, ProductPage, LegalPage } from './site/SitePages.jsx';
+import { applySeo } from './site/seo.js';
 import './CustomerFacingApp.css';
 
 function NotFoundPage() {
@@ -27,13 +28,6 @@ function NotFoundPage() {
 
 // Routes that open the application form directly (ad and old links keep working).
 const FORM_ROUTES = ['/personal-loan', '/balance-transfer', '/top-up-loan', '/od-limit'];
-
-const FORM_TITLES = {
-  '/personal-loan': 'Personal Loan Eligibility Check',
-  '/balance-transfer': 'Balance Transfer Check',
-  '/top-up-loan': 'Loan Top-Up Check',
-  '/od-limit': 'OD Limit Check'
-};
 
 function CustomerFacingApp() {
   const [results, setResults] = useState(null);
@@ -267,14 +261,9 @@ function CustomerFacingApp() {
     }
   }, [location.pathname]);
 
-  // Keep canonical / og:url in sync with the current route
+  // Title, description, canonical and social tags of the current route (site/seo.js; the build writes the same into each page's HTML)
   React.useEffect(() => {
-    const url = 'https://laxmicredit.com' + (location.pathname === '/' ? '/' : location.pathname.replace(/\/+$/, ''));
-    document.querySelector('link[rel="canonical"]')?.setAttribute('href', url);
-    document.querySelector('meta[property="og:url"]')?.setAttribute('content', url);
-    // Marketing pages set their own title (SitePages.jsx); the application forms get theirs here.
-    const formTitle = FORM_TITLES[location.pathname];
-    if (formTitle) document.title = formTitle + ' | Laxmi Credit';
+    applySeo(location.pathname);
   }, [location.pathname]);
 
   // Handle browser BACK button (from Results to Form)
