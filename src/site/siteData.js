@@ -124,9 +124,9 @@ const P = {
   },
   od: {
     name: 'OD Limit', icon: 'od', ic: 'g', short: 'Credit line — pay only for use', tag: 'Interest on use',
-    card: 'A pre-approved credit line. Draw anytime and pay interest only on what you use.',
+    card: 'Check your soft eligibility for a credit line. Draw anytime and pay interest only on what you use.',
     kicker: 'Overdraft (OD) limit', h1: 'A credit line that charges <span class="hl">only when you use it</span>.',
-    sub: 'An OD limit is a pre-approved amount you can draw anytime. Interest is charged only on the amount you use, for the days you use it. Repay and the limit is free again.',
+    sub: 'An OD limit is an amount the bank sanctions that you can draw anytime. Interest is charged only on the amount you use, for the days you use it. Repay and the limit is free again.',
     cta: 'Check my OD limit', formTitle: 'OD limit check', s4: 'Existing EMIs',
     stats: [['5','OD partner banks'],['₹21.35L','Highest limit in example'],['₹0','Interest on unused limit']],
     what: [['clock','Interest only on usage','An unused limit costs ₹0 in interest. Draw and repay anytime.'],['repeat','Use it again and again','Repay and the limit is available again — ideal for planned and surprise expenses.'],['layers','Close old loans with it','Optionally clear running loans from the limit — their EMIs stop.']],
@@ -263,7 +263,7 @@ const LEGAL = {
     ['Changes to this policy', ['We may update this policy from time to time. The latest version will always be on this page.']] ] },
   terms: { title: 'Terms & Conditions', intro: 'By using the Laxmi Credit website you agree to these terms. Please read them before you check your eligibility.', sec: [
     ['What Laxmi Credit does', ['Laxmi Credit compares the lending policies of its partner banks and NBFCs against the details you enter, and shows you indicative offers for a personal loan, balance transfer, loan top-up or overdraft (OD) limit. We then help you apply to the bank you choose. We are not a lender and we do not sanction or disburse loans.']],
-    ['Results are indicative', ['The amounts, interest rates, EMIs and tenures shown are pre-approved, indicative values worked out from each bank’s policy using the details you entered. They are not a sanction or a guarantee of a loan.', 'The final loan amount, rate, EMI, tenure, fees and approval are decided only by the bank after you apply and it verifies your documents and credit record.']],
+    ['Results are indicative', ['The amounts, interest rates, EMIs and tenures shown are soft-eligibility, indicative values worked out from each bank’s policy using the details you entered. They are not a sanction or a guarantee of a loan.', 'The final loan amount, rate, EMI, tenure, fees and approval are decided only by the bank after you apply and it verifies your documents and credit record.']],
     ['Your responsibilities', ['You agree to give true, accurate and complete information, and to use the website only for yourself. Incorrect details (for example salary, CIBIL score, company or existing EMIs) will make the result inaccurate.']],
     ['No fee to borrowers', ['Checking eligibility and comparing offers on Laxmi Credit is free. Any processing fee, interest or other charge on a loan is charged by the lending bank under its own terms. Laxmi Credit is paid by the partner bank when a loan is disbursed.']],
     ['Contact from us', ['By submitting the form you agree that Laxmi Credit and the partner banks you select may contact you by phone, SMS, WhatsApp or email about your application, even if your number is registered under DND.']],

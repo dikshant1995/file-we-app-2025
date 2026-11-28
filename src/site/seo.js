@@ -33,7 +33,7 @@ export const PAGE_SEO = {
   },
   [R.product.od]: {
     title: 'OD Limit — a credit line that charges only when used | Laxmi Credit', crumb: 'OD Limit',
-    description: 'Check your pre-approved overdraft limit with our OD partner banks. Pay interest only on the amount you use, from 9.95% p.a. No CIBIL impact while you check.'
+    description: 'Check your soft eligibility for an overdraft limit with our OD partner banks. Pay interest only on the amount you use, from 9.95% p.a. No CIBIL impact while you check.'
   },
   [R.form.pl]: {
     title: T('Personal Loan Eligibility Check'), crumb: 'Check Eligibility', h1: 'Personal loan eligibility',
@@ -49,7 +49,7 @@ export const PAGE_SEO = {
   },
   [R.form.od]: {
     title: T('OD Limit Check'), crumb: 'OD Limit Check', h1: 'OD limit check',
-    description: 'Check your pre-approved overdraft (OD) limit with our partner banks in 60 seconds. Interest only on what you use. Free check, zero CIBIL impact.'
+    description: 'Check your soft eligibility for an overdraft (OD) limit with our partner banks in 60 seconds. Interest only on what you use. Free check, zero CIBIL impact.'
   },
   [R.legal.privacy]: {
     title: T('Privacy Policy'), crumb: 'Privacy Policy',

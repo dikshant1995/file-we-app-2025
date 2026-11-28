@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import './CustomerLoanForm.css';
-import { fetchCompanySuggestions } from '../services/companyDatabaseService.js';
+import { fetchCompanySuggestions, preloadCompanySuggestions } from '../services/companyDatabaseService.js';
 import { indianStates, stateCityData } from '../data/locationData.js';
 
 export const LENDER_OPTIONS = [
@@ -159,13 +159,13 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
       incentiveMonth2: saved?.incentiveMonth2 || '',
       incentiveMonth3: saved?.incentiveMonth3 || '',
       age: saved?.age || '',
-      creditScore: isNewCreditSaved ? '-1' : (saved?.creditScore !== undefined ? String(saved.creditScore) : '750'),
+      creditScore: isNewCreditSaved ? '-1' : (saved?.creditScore ? String(saved.creditScore) : ''),
       isNewToCredit: isNewCreditSaved,
       category: saved?.category || 'B',
-      employmentType: saved?.employmentType || 'salaried',
+      employmentType: saved?.employmentType || '',
       salaryMode: 'bank',
-      hasPpfDeduction: saved?.hasPpfDeduction !== undefined ? saved.hasPpfDeduction : (saved?.hasPfDeduction !== undefined ? saved.hasPfDeduction : true),
-      hasPfDeduction: saved?.hasPfDeduction !== undefined ? saved.hasPfDeduction : (saved?.hasPpfDeduction !== undefined ? saved.hasPpfDeduction : true),
+      hasPpfDeduction: saved?.hasPpfDeduction !== undefined ? saved.hasPpfDeduction : (saved?.hasPfDeduction !== undefined ? saved.hasPfDeduction : false),
+      hasPfDeduction: saved?.hasPfDeduction !== undefined ? saved.hasPfDeduction : (saved?.hasPpfDeduction !== undefined ? saved.hasPpfDeduction : false),
       companyName: saved?.companyName || '',
       hasExistingLoans: saved?.hasExistingLoans !== undefined ? saved.hasExistingLoans : (initialLoans.length > 0),
       existingLoans: initialLoans,
@@ -192,7 +192,7 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
       city: saved?.city || '',
       maritalStatus: saved?.maritalStatus || '',
       livingStatus: normalizeLiving(saved?.livingStatus),
-      workExperience: saved?.workExperience || 'above_24m'
+      workExperience: saved?.workExperience || ''
     };
   });
 
@@ -231,7 +231,7 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
         ...initialData,
         salaryMode: 'bank',
         livingStatus: normalizeLiving(initialData.livingStatus !== undefined ? initialData.livingStatus : prev.livingStatus),
-        creditScore: isNewInit ? '-1' : (initialData.creditScore !== undefined ? String(initialData.creditScore) : (prev.creditScore || '750')),
+        creditScore: isNewInit ? '-1' : (initialData.creditScore !== undefined && initialData.creditScore !== null ? String(initialData.creditScore) : (prev.creditScore || '')),
         isNewToCredit: isNewInit !== undefined ? isNewInit : (prev.isNewToCredit || false),
         hasExistingLoans: initialData.hasExistingLoans !== undefined ? initialData.hasExistingLoans : (initialLoans.length > 0 || prev.hasExistingLoans),
         existingLoans: initialLoans.length > 0 ? initialLoans : prev.existingLoans,
@@ -254,9 +254,10 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
   // Text typed in the company field that still needs suggestions (null = nothing pending)
   const [companyQuery, setCompanyQuery] = useState(null);
 
-  // Nothing to preload: company lists are looked up on demand (a few KB per lender).
+  // Warm the company autocomplete index while the customer fills the first steps.
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    preloadCompanySuggestions();
   }, []);
 
   // Debounced company autocomplete: loads one small word-prefix shard per query.
@@ -268,7 +269,7 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
       fetchCompanySuggestions(companyQuery)
         .then(list => { if (!cancelled) setCompanySuggestions(list); })
         .catch(() => { if (!cancelled) setCompanySuggestions([]); });
-    }, 200);
+    }, 120);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [companyQuery]);
 
@@ -326,7 +327,7 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
     setFormData(prev => ({
       ...prev,
       isNewToCredit: checked,
-      creditScore: checked ? '-1' : (prev.creditScore === '-1' ? '750' : prev.creditScore)
+      creditScore: checked ? '-1' : (prev.creditScore === '-1' ? '' : prev.creditScore)
     }));
   };
 
@@ -571,9 +572,11 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
     }
 
     if (i === 2) {
+      if (!formData.employmentType) return { msg: 'Please choose your employment type: Private or Government Employee.' };
       if (formData.employmentType === 'salaried' && !String(formData.companyName || '').trim()) {
         return { msg: 'Please enter your company name.', focus: 'companyName' };
       }
+      if (!formData.workExperience) return { msg: 'Please select your total work experience.', focus: 'workExperience' };
       const parsedAge = parseInt(formData.age);
       if (!parsedAge || parsedAge < 21 || parsedAge > 65) {
         return { msg: `Age must be between 21 and 65. You entered ${formData.age || 'nothing'}.`, focus: 'age' };
@@ -964,7 +967,7 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
                     name="customerName"
                     value={formData.customerName}
                     onChange={handleInputChange}
-                    placeholder="Enter your full name"
+                    placeholder="e.g. Rohan Sharma"
                     autoComplete="off"
                   />
                 </div>
@@ -978,7 +981,7 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
                       name="mobileNumber"
                       value={formData.mobileNumber}
                       onChange={handleInputChange}
-                      placeholder="10-digit mobile number"
+                      placeholder="e.g. 98765 43210"
                       maxLength={10}
                       autoComplete="off"
                       inputMode="numeric"
@@ -1032,7 +1035,7 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
               <div className="g2">
                 <div className={`field${engineMode === 'pl' ? '' : ' full'}`}>
                   <label htmlFor="basicSalary">Monthly Basic / In-Hand Salary <small>(Min: ₹25,000)</small> <u>*</u></label>
-                  <MoneyInput id="basicSalary" name="basicSalary" value={formData.basicSalary} onChange={handleInputChange} placeholder="50,000" />
+                  <MoneyInput id="basicSalary" name="basicSalary" value={formData.basicSalary} onChange={handleInputChange} placeholder="e.g. 60,000" />
                   <label className="chk2">
                     <input
                       type="checkbox"
@@ -1046,7 +1049,7 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
                 {engineMode === 'pl' && (
                   <div className="field">
                     <label htmlFor="askedLoanAmount">Loan Amount Required (₹) <small>(₹50,000 – ₹1 crore)</small> <u>*</u></label>
-                    <MoneyInput id="askedLoanAmount" name="askedLoanAmount" value={formData.askedLoanAmount} onChange={handleInputChange} placeholder="5,00,000" />
+                    <MoneyInput id="askedLoanAmount" name="askedLoanAmount" value={formData.askedLoanAmount} onChange={handleInputChange} placeholder="e.g. 5,00,000" />
                   </div>
                 )}
                 <div className="field full">
@@ -1055,15 +1058,15 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
                   <div className="g3">
                     <div>
                       <label className="sub" htmlFor="incentiveMonth1">Current Month</label>
-                      <MoneyInput id="incentiveMonth1" name="incentiveMonth1" value={formData.incentiveMonth1} onChange={handleInputChange} placeholder="0" />
+                      <MoneyInput id="incentiveMonth1" name="incentiveMonth1" value={formData.incentiveMonth1} onChange={handleInputChange} placeholder="e.g. 5,000" />
                     </div>
                     <div>
                       <label className="sub" htmlFor="incentiveMonth2">Last Month</label>
-                      <MoneyInput id="incentiveMonth2" name="incentiveMonth2" value={formData.incentiveMonth2} onChange={handleInputChange} placeholder="0" />
+                      <MoneyInput id="incentiveMonth2" name="incentiveMonth2" value={formData.incentiveMonth2} onChange={handleInputChange} placeholder="e.g. 5,000" />
                     </div>
                     <div>
                       <label className="sub" htmlFor="incentiveMonth3">2 Months Ago</label>
-                      <MoneyInput id="incentiveMonth3" name="incentiveMonth3" value={formData.incentiveMonth3} onChange={handleInputChange} placeholder="0" />
+                      <MoneyInput id="incentiveMonth3" name="incentiveMonth3" value={formData.incentiveMonth3} onChange={handleInputChange} placeholder="e.g. 5,000" />
                     </div>
                   </div>
                   {incentiveTotal > 0 && (
@@ -1107,7 +1110,7 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
                       value={formData.companyName}
                       onChange={handleInputChange}
                       onBlur={() => setTimeout(() => { setCompanyQuery(null); setCompanySuggestions([]); }, 200)}
-                      placeholder="Start typing company name..."
+                      placeholder="e.g. Tata Consultancy Services"
                       autoComplete="off"
                     />
                     {companySuggestions.length > 0 && (
@@ -1137,9 +1140,10 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
                   <select
                     id="workExperience"
                     name="workExperience"
-                    value={formData.workExperience || 'above_24m'}
+                    value={formData.workExperience || ''}
                     onChange={handleInputChange}
                   >
+                    <option value="" disabled>-- Select experience --</option>
                     <option value="below_3m">Less than 3 Months</option>
                     <option value="3m_to_6m">3 to 6 Months</option>
                     <option value="6m_to_12m">6 to 12 Months</option>
@@ -1156,7 +1160,7 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
                     value={formData.age}
                     onChange={handleInputChange}
                     onWheel={(e) => e.target.blur()}
-                    placeholder="30"
+                    placeholder="e.g. 32"
                     maxLength={2}
                     inputMode="numeric"
                     autoComplete="off"
@@ -1270,17 +1274,17 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
                           </div>
                           <div className="field">
                             <label>Outstanding Amount / POS (₹){mode === 'topup' && isPartnerPL(loan) ? <> <u>*</u></> : null}</label>
-                            <MoneyInput value={loan.outstandingAmount} onChange={(e) => handleLoanChange(loan.id, 'outstandingAmount', e.target.value)} placeholder="5,00,000" />
+                            <MoneyInput value={loan.outstandingAmount} onChange={(e) => handleLoanChange(loan.id, 'outstandingAmount', e.target.value)} placeholder="e.g. 5,00,000" />
                           </div>
                           {loan.loanType === 'hl' && (
                             <div className="field">
                               <label>Home Loan Amount Taken (₹) <u>*</u></label>
-                              <MoneyInput value={loan.hlLoanAmount || ''} onChange={(e) => handleLoanChange(loan.id, 'hlLoanAmount', e.target.value)} placeholder="25,00,000" />
+                              <MoneyInput value={loan.hlLoanAmount || ''} onChange={(e) => handleLoanChange(loan.id, 'hlLoanAmount', e.target.value)} placeholder="e.g. 25,00,000" />
                             </div>
                           )}
                           <div className="field">
                             <label>Current Monthly EMI (₹)</label>
-                            <MoneyInput value={loan.monthlyEMI} onChange={(e) => handleLoanChange(loan.id, 'monthlyEMI', e.target.value)} placeholder="15,000" />
+                            <MoneyInput value={loan.monthlyEMI} onChange={(e) => handleLoanChange(loan.id, 'monthlyEMI', e.target.value)} placeholder="e.g. 15,000" />
                           </div>
                           {mode !== 'od' && (loan.loanType || 'pl') === 'pl' && (isBT || isPartnerPL(loan)) && (
                             <div className="field">
@@ -1343,11 +1347,11 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
                           </div>
                           <div className="field">
                             <label>Credit Limit (₹)</label>
-                            <MoneyInput value={card.creditLimit} onChange={(e) => handleCreditCardChange(card.id, 'creditLimit', e.target.value)} placeholder="2,00,000" />
+                            <MoneyInput value={card.creditLimit} onChange={(e) => handleCreditCardChange(card.id, 'creditLimit', e.target.value)} placeholder="e.g. 2,00,000" />
                           </div>
                           <div className="field">
                             <label>Credit Limit Used / Outstanding (₹)</label>
-                            <MoneyInput value={card.creditLimitUsed} onChange={(e) => handleCreditCardChange(card.id, 'creditLimitUsed', e.target.value)} placeholder="50,000" />
+                            <MoneyInput value={card.creditLimitUsed} onChange={(e) => handleCreditCardChange(card.id, 'creditLimitUsed', e.target.value)} placeholder="e.g. 50,000" />
                           </div>
                         </div>
                       </div>

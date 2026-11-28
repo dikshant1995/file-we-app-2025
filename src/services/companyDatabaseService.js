@@ -367,9 +367,15 @@ export const fetchCompanySuggestions = async (searchTerm, limit = 50) => {
   const sm = await getSuggestManifest();
   const pick = pickSuggestToken(searchTerm, sm.splitSet);
   if (!pick) return [];
-  const [staticNames, cloudPrefixes] = await Promise.all([getSuggestNode(pick.key, sm).catch(() => []), getCloudSuggestMeta()]);
+  // Names admins added in the cloud are extra; never make the customer wait for Firestore (its first
+  // connection can take seconds on a phone). If the cloud list is not ready within 150 ms it is skipped
+  // for this keystroke and used from the next one.
+  const cloudPrefixesSoon = Promise.race([getCloudSuggestMeta(), new Promise(r => setTimeout(() => r(null), 150))]);
+  const [staticNames, cloudPrefixes] = await Promise.all([getSuggestNode(pick.key, sm).catch(() => []), cloudPrefixesSoon]);
   const pfx = cloudSuggestPrefix(pick.token);
-  const cloudNames = pfx.length === 3 && cloudPrefixes.has(pfx) ? await getCloudSuggestNames(pfx) : [];
+  const cloudNames = cloudPrefixes && pfx.length === 3 && cloudPrefixes.has(pfx)
+    ? await Promise.race([getCloudSuggestNames(pfx), new Promise(r => setTimeout(() => r([]), 300))])
+    : [];
   return rankSuggestions([...cloudNames, ...staticNames], searchTerm, limit);
 };
 
@@ -384,6 +390,12 @@ export const getCompanySuggestions = (searchTerm) => {
   const pool = [];
   for (const names of suggestNodeValues.values()) pool.push(...names);
   return rankSuggestions(pool, searchTerm, 50);
+};
+
+/** Warm the autocomplete index (two small files + the cloud check) so the first suggestions appear at once. */
+export const preloadCompanySuggestions = () => {
+  getSuggestManifest().catch(() => {});
+  getCloudSuggestMeta();
 };
 
 /** @deprecated nothing to preload anymore; warms the tiny autocomplete manifest. */

@@ -48,7 +48,7 @@ const tenureOptions = (minMonths, maxMonths) => {
 const sliderStep = (lo, hi) => (lo % 12 === 0 && hi % 12 === 0 ? 12 : (lo % 6 === 0 && hi % 6 === 0 ? 6 : 1));
 
 const DISCLAIMER = [
-  <span key="a"><b>Pre-approved, indicative values.</b> Worked out from each bank&rsquo;s lending policy using the details you entered.</span>,
+  <span key="a"><b>Soft eligibility, indicative values.</b> Worked out from each bank&rsquo;s lending policy using the details you entered.</span>,
   <span key="b">Final loan amount, interest rate, EMI and tenure are confirmed only after you apply and the bank processes your application.</span>
 ];
 
@@ -444,7 +444,7 @@ const CustomerResultsDisplay = ({ results, metadata, onNewCalculation }) => {
           </td>
           <td style="padding: 6px 10px; text-align: center;">
             <span style="background: #ECFDF5; color: #059669; font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 8px; border: 1px solid #6EE7B7;">
-              OD Pre-Approved
+              OD Soft Eligibility
             </span>
           </td>
         </tr>
@@ -496,7 +496,7 @@ const CustomerResultsDisplay = ({ results, metadata, onNewCalculation }) => {
           </td>
           <td style="padding: 6px 10px; text-align: center;">
             <span style="background: #ECFDF5; color: #15803D; font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 8px; border: 1px solid #A7F3D0;">
-              Pre-Approved
+              Soft Eligibility
             </span>
           </td>
         </tr>
@@ -537,7 +537,7 @@ const CustomerResultsDisplay = ({ results, metadata, onNewCalculation }) => {
                   : (isODMode && isODBT)
                     ? 'Overdraft (OD) <span style="color: #059669;">Balance Transfer & Takeover Assessment</span>'
                     : isODMode 
-                      ? 'Pre-Approved <span style="color: #059669;">Overdraft (OD) Facility Assessment</span>' 
+                      ? 'Soft Eligibility <span style="color: #059669;">Overdraft (OD) Facility Assessment</span>' 
                       : isReportBT 
                         ? 'Personal Loan <span style="color: #F58220;">Balance Transfer & Consolidation</span>' 
                         : 'Personal Loan <span style="color: #F58220;">Eligibility Summary</span>'}
@@ -621,7 +621,7 @@ const CustomerResultsDisplay = ({ results, metadata, onNewCalculation }) => {
                     ? 'Institutional <span style="color: #059669;">Overdraft (OD) Limits (5 Partners)</span>' 
                     : isReportBT 
                       ? 'Consolidated <span style="color: #F58220;">Balance Transfer Offers Comparison</span>' 
-                      : 'Pre-Approved <span style="color: #F58220;">Bank Offers Comparison</span>'}
+                      : 'Soft Eligibility <span style="color: #F58220;">Bank Offers Comparison</span>'}
             </div>
             <table style="width: 100%; border-collapse: collapse; margin-bottom: 12px;">
               <thead>
@@ -899,7 +899,7 @@ const CustomerResultsDisplay = ({ results, metadata, onNewCalculation }) => {
                     </span>
                   </div>
                   <span style="background: #E0F2FE; color: #0369A1; font-size: 11px; font-weight: 750; padding: 3px 10px; border-radius: 12px;">
-                    Top-Up Pre-Approved
+                    Top-Up Soft Eligibility
                   </span>
                 </div>
                 <table style="width: 100%; border: none;">
@@ -1007,7 +1007,7 @@ const CustomerResultsDisplay = ({ results, metadata, onNewCalculation }) => {
                     </span>
                   </div>
                   <span style="background: #EEF3FA; color: #1E40AF; font-size: 11px; font-weight: 750; padding: 3px 10px; border-radius: 12px;">
-                    Consolidated Pre-Approved
+                    Consolidated Soft Eligibility
                   </span>
                 </div>
                 <table style="width: 100%; border: none;">
@@ -1043,7 +1043,7 @@ const CustomerResultsDisplay = ({ results, metadata, onNewCalculation }) => {
                     </span>
                   </div>
                   <span style="background: #EEF3FA; color: #1E40AF; font-size: 11px; font-weight: 750; padding: 3px 10px; border-radius: 12px;">
-                    Pre-Approved
+                    Soft Eligibility
                   </span>
                 </div>
                 <table style="width: 100%; border: none;">
@@ -1093,7 +1093,7 @@ const CustomerResultsDisplay = ({ results, metadata, onNewCalculation }) => {
                         : (isODMode && isODBT)
                           ? 'The OD lender issues foreclosure payout to close your old running loans and eliminate their high EMI.'
                           : isODMode 
-                            ? 'Link your bank account to set up your pre-approved institutional credit line.' 
+                            ? 'Link your bank account to set up your institutional credit line.' 
                             : 'Choose the offer best matching your required amount or lowest monthly EMI.'}
                     </div>
                   </td>
@@ -1492,7 +1492,7 @@ const CustomerResultsDisplay = ({ results, metadata, onNewCalculation }) => {
               }} />
           </div>
           <div className="vrow"><span>Interest per day</span><b>{inr((use * rate) / 36500)}</b></div>
-          <div className="vrow"><span>Unused limit</span><b>{inr(limit - use)} · ₹0</b></div>
+          <div className="vrow"><span>Unused limit <small>(₹0 interest)</small></span><b>{inr(limit - use)}</b></div>
           <div className="emibox" style={{ marginTop: 10 }}><div><small>Interest this month</small><b>{inr((use * rate) / 1200)}</b></div>{chooseBtn}</div>
         </>
       );
@@ -1670,7 +1670,7 @@ const CustomerResultsDisplay = ({ results, metadata, onNewCalculation }) => {
 
         <p className="note rs-note">
           {k !== 'od' && <>*Cashback: 50% of your first EMI, paid by Laxmi Credit — not by the bank. T&amp;C apply.<br /></>}
-          Pre-approved, indicative figures worked out from each bank&rsquo;s lending policy for the details you entered. Loans are subject to lender approval.
+          Soft-eligibility, indicative figures worked out from each bank&rsquo;s lending policy for the details you entered. Loans are subject to lender approval.
           {' '}<button type="button" className="rs-link" onClick={onNewCalculation}>Edit details / check again</button>
         </p>
         {nSel > 0 && <div className="rs-barspace" aria-hidden="true" />}
