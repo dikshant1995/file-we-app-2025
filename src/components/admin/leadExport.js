@@ -7,7 +7,7 @@
  * the form is rebuilt from those and the report is calculated again from them.
  */
 import * as XLSX from 'xlsx';
-import { parseLeadForm, parseLeadResults } from '../../services/leadService.js';
+import { parseLeadForm, parseLeadResults } from '../../services/leadParse.js';
 
 const num = (v) => { const n = Number(String(v ?? '').replace(/[^0-9.-]/g, '')); return Number.isFinite(n) ? n : 0; };
 const yesNo = (v) => (v === true || v === 'Yes' || v === 'yes' ? 'Yes' : v === false || v === 'No' || v === 'no' ? 'No' : '');
@@ -138,8 +138,9 @@ const widths = (rows) => Object.keys(rows[0] || {}).map(k => ({
   wch: Math.min(60, Math.max(k.length + 2, ...rows.map(r => Math.min(60, String(r[k] ?? '').split('\n').reduce((m, line) => Math.max(m, line.length), 0) + 2))))
 }));
 
-/** Excel file with every detail of the given leads: sheet 1 one row per lead, sheet 2 one row per bank result. */
-export const downloadLeadsExcel = (leads, fileSuffix) => {
+/** Workbook with every detail of the given leads: sheet 1 one row per lead, sheet 2 one row per bank result.
+ *  Also used by the Telegram bot (api/telegram.js) to send filtered lead Excels. */
+export const buildLeadsWorkbook = (leads) => {
   const rows = leads.map(leadRow);
   const banks = leads.flatMap(bankRows);
   const wb = XLSX.utils.book_new();
@@ -149,7 +150,12 @@ export const downloadLeadsExcel = (leads, fileSuffix) => {
     const s2 = XLSX.utils.json_to_sheet(banks); s2['!cols'] = widths(banks);
     XLSX.utils.book_append_sheet(wb, s2, 'Bank results');
   }
-  XLSX.writeFile(wb, `LaxmiCredit_Leads_${fileSuffix}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  return wb;
+};
+
+/** Excel file with every detail of the given leads, saved to the admin's computer. */
+export const downloadLeadsExcel = (leads, fileSuffix) => {
+  XLSX.writeFile(buildLeadsWorkbook(leads), `LaxmiCredit_Leads_${fileSuffix}_${new Date().toISOString().slice(0, 10)}.xlsx`);
 };
 
 /** Results for the report: the stored ones, or (older leads) calculated again from the lead's details. */

@@ -5,7 +5,7 @@
 // Environment (Vercel → Settings → Environment Variables):
 //   TELEGRAM_BOT_TOKEN  token from @BotFather (never in the code or the browser)
 //   TELEGRAM_CHAT_IDS   comma-separated chat ids that get the alerts (owner chat, team group)
-import { sendText, sendDocument, chatIds, esc } from './lib/telegram.js';
+import { sendText, sendDocument, chatIds, esc, MENU_BUTTON } from './lib/telegram.js';
 
 const MAX_PDF_BYTES = 3 * 1024 * 1024;   // Vercel accepts request bodies up to 4.5 MB
 const recent = new Map();                 // mobile → time of last alert (per running instance; best effort)
@@ -54,12 +54,12 @@ export default async function handler(req, res) {
   try {
     const sent = [];
     for (const chat of chatIds()) {
-      if (body.kind !== 'report') sent.push(await sendText(chat, leadMessage(lead)));
+      if (body.kind !== 'report') sent.push(await sendText(chat, leadMessage(lead), MENU_BUTTON));
       if (body.pdfBase64) {
         const pdf = Buffer.from(String(body.pdfBase64), 'base64');
         if (pdf.length > 0 && pdf.length <= MAX_PDF_BYTES && pdf.subarray(0, 4).toString() === '%PDF') {
           const fileName = str(body.fileName, 80).replace(/[^\w.-]/g, '_') || 'Eligibility_Report.pdf';
-          sent.push(await sendDocument(chat, pdf, fileName, `📄 Report: ${esc(str(lead.name, 60))} (${esc(mobile.slice(-10))})`));
+          sent.push(await sendDocument(chat, pdf, fileName, `📄 Report: ${esc(str(lead.name, 60))} (${esc(mobile.slice(-10))})`, MENU_BUTTON));
         }
       }
     }

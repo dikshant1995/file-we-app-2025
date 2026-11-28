@@ -1,7 +1,7 @@
 // Tells the owner's Telegram (bot "Laxmi Credit Alerts", see api/lead-alert.js) about a new lead: first a short
 // summary right away, then the customer's eligibility report PDF once it is built in the background.
 // Never throws and never slows the customer's results screen.
-import { parseLeadForm, parseLeadResults } from './leadService.js';
+import { parseLeadForm, parseLeadResults } from './leadParse.js';
 
 const ENDPOINT = '/api/lead-alert';
 const SENT_KEY = 'lx_alerted_';
@@ -36,14 +36,16 @@ export function sendLeadAlert(lead) {
 
     const form = parseLeadForm(lead);
     const results = parseLeadResults(lead);
-    const eligible = results.filter(r => r && r.eligible && Number(r.loanAmount) > 0)
-      .sort((a, b) => Number(b.loanAmount) - Number(a.loanAmount));
+    // Offer amount as the results page shows it: OD limit for OD, otherwise the maximum eligible loan.
+    const amountOf = (r) => Number(r.isOD ? (r.odLimit ?? r.maxEligibleLoan) : r.maxEligibleLoan) || 0;
+    const eligible = results.filter(r => r && r.eligible && amountOf(r) > 0)
+      .sort((a, b) => amountOf(b) - amountOf(a));
     const summary = {
       name: lead.name, mobile: lead.mobile, city: lead.city, state: lead.state,
       time: lead.timestamp, company: lead.company, salary: lead.totalIncome || lead.basicSalary,
-      cibil: form.cibilScore || '', product: lead.productType, asked: lead.askedLoanAmount, existingEMI: lead.existingEMI,
+      cibil: form.isNewToCredit || String(form.creditScore ?? form.cibilScore) === '-1' ? 'New to credit' : (form.creditScore ?? form.cibilScore ?? ''), product: lead.productType, asked: lead.askedLoanAmount, existingEMI: lead.existingEMI,
       eligibleCount: eligible.length,
-      offers: eligible.slice(0, 5).map(r => ({ bank: r.bankName, amount: r.loanAmount, rate: r.interestRate }))
+      offers: eligible.slice(0, 5).map(r => ({ bank: r.bankName, amount: amountOf(r), rate: r.interestRate }))
     };
     post({ kind: 'lead', lead: summary });
 

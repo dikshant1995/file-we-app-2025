@@ -149,8 +149,7 @@ const toResultsJson = (results) => {
 };
 
 /** Parse the stored form / results of a lead (empty object / array for older leads). */
-export const parseLeadForm = (lead) => { try { return lead?.form ? JSON.parse(lead.form) : {}; } catch { return {}; } };
-export const parseLeadResults = (lead) => { try { return lead?.results ? JSON.parse(lead.results) : []; } catch { return []; } };
+export { parseLeadForm, parseLeadResults } from './leadParse.js';
 
 export const saveLead = async (formData = {}, submissionData = {}, eligibleBanks = '', calculationResults = null) => {
     // Local development only: set localStorage lx_no_leads = '1' to try the form and results without writing a lead.
