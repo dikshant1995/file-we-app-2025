@@ -17,7 +17,7 @@ import {
 import {
   INDEX_FORMAT, LENDER_LIST_KEYS, buildLookupShards, shardIndexFor, findCategoryInShard,
   normalizeCompanyName, indexableWords, cloudSuggestPrefix, pickSuggestToken, rankSuggestions,
-  suggestFileIndexFor
+  suggestFileIndexFor, stripCompanySuffixes
 } from './companyNameIndex.js';
 
 const META_COLLECTION = 'company_databases';
@@ -201,6 +201,26 @@ const lookupRawCategory = async (key, companyName) => {
  *          `category` = mapCategoryToConfigKey(raw). null = not in that lender's list, lender has no list,
  *          or the list could not be loaded.
  */
+/**
+ * A company name the customer typed without picking it from the list (or a shortened name, e.g.
+ * "Tata consultancy"): find the full name in the company lists. Only a safe match is accepted —
+ * the list name must be the typed name itself (ignoring Ltd / Pvt / spaces / case) or start with
+ * all the typed words. Very short names (e.g. "Tata") are not guessed. Returns the list name or null.
+ */
+export async function resolveTypedCompanyName(typed) {
+  const t = stripCompanySuffixes(normalizeCompanyName(typed));
+  const tight = t.replace(/ /g, '');
+  if (tight.length < 6 || (t.split(' ').length < 2 && tight.length < 8)) return null;
+  let names = [];
+  try { names = await fetchCompanySuggestions(typed, 200); } catch { return null; }
+  const cands = names
+    .map(n => ({ n, s: stripCompanySuffixes(normalizeCompanyName(n)) }))
+    .filter(c => c.s && (c.s === t || c.s.replace(/ /g, '') === tight || c.s.startsWith(`${t} `)));
+  if (!cands.length) return null;
+  cands.sort((a, b) => a.s.length - b.s.length || a.n.length - b.n.length);
+  return cands[0].n;
+}
+
 /** True when the lender has its own company-category list. */
 export const lenderHasCompanyList = (bank) => LENDER_LIST_KEYS.includes(resolveBankDbKey(bank));
 

@@ -77,15 +77,32 @@
   background-size:12px 12px,22px 22px,100% 100%;
   background-position:right 14px center,right 9px center,0 0;
   font-family:inherit;font-size:.9rem;font-weight:800;color:var(--navy);line-height:1;
-  text-overflow:ellipsis;white-space:nowrap;overflow:hidden;cursor:pointer;outline:none;
+  text-align:left;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;cursor:pointer;outline:none;
   box-shadow:0 6px 14px -12px rgba(30,64,175,.9);
   transition:border-color .15s ease,box-shadow .15s ease,transform .15s ease;
 }
 .lx .ocard .ocm .tsel:hover{border-color:#93A8F0;box-shadow:0 8px 18px -12px rgba(30,64,175,.95)}
 .lx .ocard .ocm .tsel:focus-visible,.lx .ocard .ocm .tsel:focus{border-color:var(--blue2);box-shadow:0 0 0 3px rgba(37,99,235,.18),0 8px 18px -12px rgba(245,130,32,.9)}
 .lx .ocard .ocm .tsel:active{transform:scale(.98)}
-.lx .ocard .ocm .tsel option{font-weight:700;color:var(--navy)}
 .lx .ocard.sel .ocm .tsel{border-color:#F5B57A}
 @media (max-width:680px){
   .lx .ocard .ocm .tsel{font-size:.82rem;padding:0 30px 0 11px;background-position:right 11px center,right 6px center,0 0}
+}
+
+/* Tenure list (opens from the pill) */
+.lx .ocard .ocm .tsel.on{border-color:var(--blue2);box-shadow:0 0 0 3px rgba(37,99,235,.18),0 8px 18px -12px rgba(30,64,175,.95)}
+.lx .tlist{position:fixed;z-index:1000;overflow-y:auto;overscroll-behavior:contain;padding:6px;background:#fff;border:1px solid #DCE4F6;border-radius:16px;box-shadow:0 24px 48px -18px rgba(11,18,56,.45),0 6px 14px -8px rgba(11,18,56,.18);animation:lxTlistIn .14s ease-out}
+@keyframes lxTlistIn{from{opacity:0;transform:translateY(-4px) scale(.98)}to{opacity:1;transform:none}}
+.lx .tlist .tlh{padding:6px 10px;font-size:.66rem;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#94A3B8}
+.lx .tlist button{display:flex;width:100%;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;margin:0;border:0;border-radius:11px;background:transparent;font-family:inherit;text-align:left;cursor:pointer;color:var(--navy);transition:background .12s ease}
+.lx .tlist button span{display:flex;align-items:baseline;gap:8px;white-space:nowrap}
+.lx .tlist button b{font-size:.92rem;font-weight:800}
+.lx .tlist button small{font-size:.74rem;font-weight:600;color:#94A3B8}
+.lx .tlist button i{flex:none;width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-style:normal;font-size:.72rem;font-weight:900;color:#fff}
+.lx .tlist button:hover,.lx .tlist button:focus-visible{background:#F3F6FF;outline:none}
+.lx .tlist button.on{background:linear-gradient(90deg,#EEF3FF,#FFF4EA)}
+.lx .tlist button.on b{color:var(--blue2)}
+.lx .tlist button.on i{background:var(--blue2)}
+@media (max-width:680px){
+  .lx .tlist button{padding:12px}
 }

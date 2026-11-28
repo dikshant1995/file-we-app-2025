@@ -13,7 +13,8 @@
  * No policy numbers live in this file.
  */
 import { LENDERS, loadBankPolicies, getEffectivePolicy, getPolicySource, isLenderEnabled } from './policyStore.js';
-import { getCompanyCategoriesForBanks, lenderHasCompanyList } from './companyDatabaseService.js';
+import { getCompanyCategoriesForBanks, lenderHasCompanyList, resolveTypedCompanyName } from './companyDatabaseService.js';
+import { normalizeCompanyName } from './companyNameIndex.js';
 import { LENDER_RULES } from '../banks/index.js';
 import { num, firstNum, rowForCategory, emiFor, principalFor } from '../banks/shared/policyHelpers.js';
 import { getCityTier } from '../utils/policyUtils.js';
@@ -615,6 +616,16 @@ export const calculateLoanEligibility = async (userData) => {
   if (profile.companyName && !profile.isGovt) {
     try {
       companyCats = await getCompanyCategoriesForBanks(profile.companyName, active.map(l => l.id)) || {};
+      // Typed (not picked from the list) or shortened name that no list has as written:
+      // look for the full name in the lists before treating the company as unlisted.
+      const values = Object.values(companyCats);
+      if (values.length && values.every(v => v === null)) {
+        const full = await resolveTypedCompanyName(profile.companyName);
+        if (full && normalizeCompanyName(full) !== normalizeCompanyName(profile.companyName)) {
+          companyCats = await getCompanyCategoriesForBanks(full, active.map(l => l.id)) || {};
+          profile.companyMatchedAs = full;
+        }
+      }
     } catch (err) {
       console.warn('Company category lookup failed; using the customer-selected category.', err?.message);
     }

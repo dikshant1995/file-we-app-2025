@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import './CustomerResultsDisplay.css';
 import { saveSelectedBanks } from '../services/leadService.js';
 import { quoteOffer, maxAmountForTenure } from '../services/offerQuote.js';
@@ -37,6 +38,105 @@ const BankMono = ({ bank }) => {
   return url
     ? <span className="mono lg"><img src={url} alt="" /></span>
     : <span className="mono">{bankInitials(bank.bankName)}</span>;
+};
+
+/**
+ * Tenure picker on a bank card: the pill button opens our own list (the browser's native
+ * list looked plain). The list floats above the page so the card never clips it.
+ */
+const TenurePicker = ({ value, options, onChange, label, fmt }) => {
+  const short = (m) => { const y = m / 12; return `${Number.isInteger(y) ? y : y.toFixed(1)} yrs`; };
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState(null);
+  const btn = useRef(null);
+  const list = useRef(null);
+  const place = () => {
+    const r = btn.current?.getBoundingClientRect();
+    if (!r) return;
+    const width = Math.max(r.width, 224);
+    const maxH = Math.min(options.length * 46 + 40, 320);
+    // keep clear of the "banks selected" bar fixed at the bottom
+    const bar = document.querySelector('.abar.show');
+    const floor = window.innerHeight - (bar ? bar.getBoundingClientRect().height : 0);
+    const below = floor - r.bottom;
+    const up = below < maxH + 12 && r.top > below;
+    setPos({
+      left: Math.min(Math.max(8, r.left + r.width / 2 - width / 2), window.innerWidth - width - 8),
+      width, maxH,
+      ...(up ? { bottom: window.innerHeight - r.top + 6 } : { top: r.bottom + 6 })
+    });
+  };
+  useEffect(() => {
+    if (!open) return undefined;
+    place();
+    const inside = (t) => btn.current?.contains(t) || list.current?.contains(t);
+    const onDown = (e) => { if (!inside(e.target)) setOpen(false); };
+    const onKey = (e) => { if (e.key === 'Escape') { setOpen(false); btn.current?.focus(); } };
+    const onScroll = (e) => { if (!list.current?.contains(e.target)) setOpen(false); };
+    // phones change the height when the address bar hides: only a width change closes the list
+    const startW = window.innerWidth;
+    const onResize = () => { if (window.innerWidth !== startW) setOpen(false); else place(); };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('touchstart', onDown, { passive: true });
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', onScroll, true);
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('touchstart', onDown);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', onResize);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+  // bring the chosen option into view inside the list (never scroll the page — that closes the list)
+  // and focus it, so arrow keys work
+  useEffect(() => {
+    if (!open || !pos || !list.current) return;
+    const el = list.current.querySelector('[aria-selected="true"]');
+    if (!el) return;
+    list.current.scrollTop = Math.max(0, el.offsetTop - list.current.clientHeight / 2 + el.offsetHeight / 2);
+    el.focus({ preventScroll: true });
+  }, [open, pos]);
+  const pick = (t) => { setOpen(false); if (t !== value) onChange(t); btn.current?.focus(); };
+  const onListKey = (e) => {
+    const items = [...(list.current?.querySelectorAll('button') || [])];
+    const i = items.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown') { e.preventDefault(); items[Math.min(items.length - 1, i + 1)]?.focus(); }
+    if (e.key === 'ArrowUp') { e.preventDefault(); items[Math.max(0, i - 1)]?.focus(); }
+    if (e.key === 'Tab') setOpen(false);
+  };
+  const host = btn.current?.closest('.lx') || (typeof document !== 'undefined' ? document.body : null);
+  return (
+    <>
+      <button
+        type="button" ref={btn} className={`tsel${open ? ' on' : ''}`} aria-label={label}
+        aria-haspopup="listbox" aria-expanded={open}
+        onClick={(e) => { e.stopPropagation(); setOpen(o => !o); }}
+        onKeyDown={(e) => { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setOpen(true); } }}
+      >
+        {short(value)}
+      </button>
+      {open && pos && host && createPortal(
+        <div
+          ref={list} className="tlist" role="listbox" aria-label={label} onKeyDown={onListKey}
+          onClick={(e) => e.stopPropagation()}
+          style={{ left: pos.left, width: pos.width, maxHeight: pos.maxH, top: pos.top, bottom: pos.bottom }}
+        >
+          <div className="tlh">Choose tenure</div>
+          {options.map(t => (
+            <button key={t} type="button" role="option" aria-selected={t === value}
+              className={t === value ? 'on' : ''} onClick={() => pick(t)}>
+              <span><b>{fmt(t)}</b><small>{t} months</small></span>
+              <i aria-hidden="true">{t === value ? '✓' : ''}</i>
+            </button>
+          ))}
+        </div>,
+        host
+      )}
+    </>
+  );
 };
 
 /** Tenures offered on a card: every full year from the bank's minimum, plus the bank's maximum. */
@@ -442,7 +542,7 @@ const CustomerResultsDisplay = ({ results, metadata, onNewCalculation }) => {
   const isPhone = () => typeof window !== 'undefined' && window.matchMedia('(max-width:680px)').matches;
   const isOpen = (bank) => openCards.includes(cardKey(bank));
   const onCardClick = (e, bank) => {
-    if (e.target.closest('.tsel')) return;
+    if (e.target.closest('.tsel,.tlist')) return;
     // phone: a tile opens for details; the tick or the button selects. desktop: the whole card selects.
     if (isPhone() && !e.target.closest('.chk,.selbtn')) {
       const key = cardKey(bank);
@@ -729,10 +829,8 @@ const CustomerResultsDisplay = ({ results, metadata, onNewCalculation }) => {
                   <div>
                     <small>{v.od ? 'Repayment' : 'Tenure'}</small>
                     {v.fixed ? <b>{tenureText}</b> : (
-                      <select className="tsel" aria-label={`Tenure for ${bank.bankName}`} value={v.t}
-                        onChange={(e) => setOfferChoice(bank, null, Number(e.target.value))}>
-                        {v.opts.map(t => <option key={t} value={t}>{yrs(t)}</option>)}
-                      </select>
+                      <TenurePicker label={`Tenure for ${bank.bankName}`} value={v.t} options={v.opts} fmt={yrs}
+                        onChange={(t) => setOfferChoice(bank, null, Number(t))} />
                     )}
                   </div>
                 </div>
