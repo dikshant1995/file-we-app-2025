@@ -110,6 +110,32 @@ class GlobalErrorBoundary extends React.Component {
   }
 }
 
+// Customer site: index.html keeps the page hidden (html.lx-boot) until the app has drawn it, its web fonts have
+// loaded and the images on the first screen (bank logos) are in, so a first visit shows the finished page in one go
+// instead of a fallback-font, logo-less version that then blinks into the real design. Never waits more than 3 s.
+function revealWhenReady() {
+  const html = document.documentElement;
+  if (!html.classList.contains('lx-boot')) return;
+  const reveal = () => html.classList.remove('lx-boot');
+  setTimeout(reveal, 3000);
+  const nextFrame = () => new Promise(r => requestAnimationFrame(() => r()));
+  const appDrawn = () => new Promise(resolve => {
+    const check = () => (document.querySelector('#root > :not([data-prerender])') ? resolve() : requestAnimationFrame(check));
+    check();
+  });
+  const imagesOnScreen = () => [...document.querySelectorAll('#root img')]
+    .filter(img => {
+      if (img.complete) return false;
+      const box = img.getBoundingClientRect(); // closed menus and sheets have no box: their images are not on screen
+      return box.width > 0 && box.height > 0 && box.top < window.innerHeight;
+    })
+    .map(img => new Promise(r => { img.addEventListener('load', r, { once: true }); img.addEventListener('error', r, { once: true }); }));
+  appDrawn()
+    .then(nextFrame).then(nextFrame) // the site paints its icons and bank logos one frame after rendering
+    .then(() => Promise.all([document.fonts ? document.fonts.ready : null, ...imagesOnScreen()]))
+    .then(reveal, reveal);
+}
+
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <GlobalErrorBoundary>
@@ -125,3 +151,5 @@ ReactDOM.createRoot(document.getElementById('root')).render(
     </GlobalErrorBoundary>
   </React.StrictMode>,
 )
+
+if (!isAdminDomain) revealWhenReady();

@@ -30,11 +30,12 @@
         var html = document.documentElement;
         if (!isAdmin) {
           html.classList.add('lx-site');
-          // The pre-rendered page is in the HTML for search engines. Visitors see the page once the app has drawn it
-          // (with fonts, bank logos and icons in place), so it never shows half-loaded for a moment.
-          // If the app fails to start, the pre-rendered page is shown after 4 s instead of a blank screen.
+          // The page is shown in one go, once the app has drawn it with its fonts and the bank logos on screen
+          // (src/main.jsx removes lx-boot). Without this a first visit briefly shows the fallback font (heavier
+          // heading) and empty logo tiles, then "blinks" into the real design. The pre-rendered HTML stays in the
+          // page for search engines. Safety net: if the app fails to start, the page is shown after 4 s anyway.
           html.classList.add('lx-boot');
-          var boot = document.createElement('style'); boot.textContent = 'html.lx-boot [data-prerender]{visibility:hidden}';
+          var boot = document.createElement('style'); boot.textContent = 'html.lx-boot #root{visibility:hidden}';
           document.head.appendChild(boot);
           setTimeout(function () { html.classList.remove('lx-boot'); }, 4000);
           return;
@@ -68,6 +69,11 @@
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <!-- bank logos in the home page hero card: fetch them early so they are ready when the page first shows -->
+    <link rel="preload" as="image" href="/logos/AX.png">
+    <link rel="preload" as="image" href="/logos/CH.png">
+    <link rel="preload" as="image" href="/logos/IC.png">
+    <link rel="preload" as="image" href="/logos/KO.png">
     <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@300;400;500;600;700;800;900&family=Mulish:ital,wght@0,400;0,500;0,600;0,700;0,800;0,900;1,900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   </head>
   <body>

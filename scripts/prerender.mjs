@@ -77,7 +77,7 @@ const blogHome = () => `<div class="blog-home-page"><div class="blog-nav-header"
 const blogArticle = (post) => `<div class="blog-article-page"><div class="article-container"><a href="/blog" class="back-to-blog">← Back to Insights</a>
   <header class="article-header"><div class="article-meta"><span>${esc(post.date)} • By ${esc(post.author)}</span></div><h1 class="article-title gradient-text-ai">${esc(post.title)}</h1></header>
   <div class="article-content">${post.content}</div>
-  <div class="article-footer glass-panel"><h3>Ready to check your eligibility?</h3><p>Our AI analyzes 12+ banks to find your best matches instantly.</p><a href="/" class="cta-btn">Check Eligibility Now</a></div></div></div>`;
+  <div class="article-footer glass-panel"><h3>Ready to check your eligibility?</h3><p>Our AI analyzes 15+ banks to find your best matches instantly.</p><a href="/" class="cta-btn">Check Eligibility Now</a></div></div></div>`;
 
 /** { page (data-page), productKey, main } for a path. */
 function bodyFor(p, seo) {

@@ -54,7 +54,7 @@ const BlogArticle = () => {
 
                 <div className="article-footer glass-panel">
                     <h3>Ready to check your eligibility?</h3>
-                    <p>Our AI analyzes 12+ banks to find your best matches instantly.</p>
+                    <p>Our AI analyzes 15+ banks to find your best matches instantly.</p>
                     <Link to="/" className="cta-btn">Check Eligibility Now</Link>
                 </div>
             </div>
