@@ -181,8 +181,13 @@
 }
 
 /* Consent box at the end of the form */
-.lx .lxform .consentbox{display:flex;gap:12px;align-items:flex-start;margin-top:18px;padding:14px 16px;border:1.5px solid var(--line);border-radius:14px;background:#FBFBFD;font-size:.8rem;line-height:1.55;color:var(--muted);cursor:pointer}
-.lx .lxform .consentbox:has(input:checked){border-color:var(--blue2);background:var(--blue-soft);color:var(--ink)}
-.lx .lxform .consentbox input{width:20px;height:20px;flex:none;margin-top:1px;accent-color:var(--blue2)}
-.lx .lxform .consentbox a{color:var(--blue2);font-weight:700;text-decoration:underline}
+.lx .lxform .consentbox{position:relative;display:flex;gap:14px;align-items:center;margin-top:20px;padding:16px 18px;border:1.5px solid var(--line);border-radius:16px;background:#fff;box-shadow:0 1px 2px rgba(15,23,42,.04);cursor:pointer;transition:border-color .2s,background .2s,box-shadow .2s}
+.lx .lxform .consentbox:hover{border-color:var(--blue2)}
+.lx .lxform .consentbox:has(input:checked){border-color:var(--blue2);background:var(--blue-soft);box-shadow:0 6px 18px -10px rgba(37,99,235,.45)}
+.lx .lxform .consentbox input{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
+.lx .lxform .consentbox .consentmark{flex:none;width:26px;height:26px;border-radius:8px;border:2px solid #C7D0E2;background:#fff;color:transparent;display:flex;align-items:center;justify-content:center;transition:all .2s}
+.lx .lxform .consentbox input:checked + .consentmark{background:var(--blue2);border-color:var(--blue2);color:#fff}
+.lx .lxform .consentbox input:focus-visible + .consentmark{outline:3px solid rgba(37,99,235,.3);outline-offset:2px}
+.lx .lxform .consentbox .consenttext{font-size:.86rem;line-height:1.5;color:var(--ink)}
+.lx .lxform .consentbox .consenttext b{display:block;font-size:.72rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--blue2);margin-bottom:2px}
 .lx .lxform .consentbox u{color:var(--red);text-decoration:none}

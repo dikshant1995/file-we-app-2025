@@ -777,7 +777,7 @@ const decoratePages = (pdf, product) => {
  * Render the report to a multi-page A4 PDF and save it.
  * Resolves with { fileName, pages }. onProgress(stage) gets 'preparing' | 'rendering' | 'saving' | 'done'.
  */
-export const downloadEligibilityReport = async ({ form, results, fileName, onProgress, choices } = {}) => {
+export const downloadEligibilityReport = async ({ form, results, fileName, onProgress, choices, save = true } = {}) => {
   const step = (s) => { try { if (typeof onProgress === 'function') onProgress(s); } catch { /* ignore */ } };
   step('preparing');
   await waitForFonts();
@@ -798,6 +798,11 @@ export const downloadEligibilityReport = async ({ form, results, fileName, onPro
   const worker = html2pdf().set(opt).from(html).toPdf();
   const pdf = await worker.get('pdf');
   const pages = decoratePages(pdf, m.k);
+  if (!save) {
+    // Caller shares the file itself (admin "Share" buttons)
+    step('done');
+    return { fileName: name, pages, blob: pdf.output('blob') };
+  }
   step('saving');
   pdf.save(name);
   step('done');

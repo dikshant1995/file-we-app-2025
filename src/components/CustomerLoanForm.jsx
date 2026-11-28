@@ -60,8 +60,8 @@ const experienceToMonths = (code) => ({
 const STEP_COUNT = 4;
 
 /** Consent the customer gives before checking (stored word-for-word with the lead, with date and time). */
-export const CONSENT_VERSION = '2026-11-28';
-export const CONSENT_TEXT = 'I agree that the details I have entered may be stored and used by Laxmi Credit, and shared with its partner banks and NBFCs, to check my soft eligibility, show me offers and contact me about my loan application. I confirm the details are true. I have read the Privacy Policy and Terms & Conditions.';
+export const CONSENT_VERSION = '2026-11-28.2';
+export const CONSENT_TEXT = 'I consent to Laxmi Credit using the information I have entered to check my soft eligibility with its eligibility engine.';
 const FORM_TITLES = { pl: 'Personal loan eligibility', bt: 'Balance transfer check', topup: 'Loan top-up check', od: 'OD limit check' };
 const PRODUCT_NAMES = { pl: 'Personal Loan', bt: 'Balance Transfer', topup: 'Top-Up Loan', od: 'OD Limit' };
 const SIDE_NEXT = {
@@ -1442,12 +1442,12 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
                     checked={consentChecked}
                     onChange={(e) => { setConsentChecked(e.target.checked); if (e.target.checked) setValidationError(''); }}
                   />
-                  <span>
-                    I agree that the details I have entered may be stored and used by Laxmi Credit, and shared with its
-                    partner banks and NBFCs, to check my soft eligibility, show me offers and contact me about my loan
-                    application. I confirm the details are true. I have read the{' '}
-                    <a href="/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy Policy</a> and{' '}
-                    <a href="/terms-and-conditions" target="_blank" rel="noopener noreferrer">Terms &amp; Conditions</a>. <u>*</u>
+                  <span className="consentmark" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="14" height="14"><path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                  </span>
+                  <span className="consenttext">
+                    <b>Your consent <u>*</u></b>
+                    {CONSENT_TEXT}
                   </span>
                 </label>
               </div>

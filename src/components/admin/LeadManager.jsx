@@ -528,23 +528,124 @@ const LeadManager = ({ userRole }) => {
         downloadLeadsExcel(exportData, filterSuffix);
     };
 
+    // ── Customer reports, built ahead of time ─────────────────────────────
+    // Every lead on screen gets its report PDF made in the background (one at a time, so the page
+    // stays smooth). Clicking Download / WhatsApp / Mail then uses the ready file instantly.
+    const reportCache = useRef(new Map()); // cacheKey -> Promise<File>
+    const reportChain = useRef(Promise.resolve());
+    const [readyReports, setReadyReports] = useState(() => new Set()); // cacheKeys ready
+    const reportKey = (lead) => `${lead?.id}|${(lead?.results || '').length}|${(lead?.form || '').length}`;
+    const buildReport = (lead) => {
+        const key = reportKey(lead);
+        if (reportCache.current.has(key)) return reportCache.current.get(key);
+        // One PDF at a time (the PDF maker draws on the page): wait for the one before
+        const job = reportChain.current.catch(() => {}).then(async () => {
+            const { results } = await resultsForReport(lead);
+            const { blob, fileName } = await downloadEligibilityReport({ form: leadForm(lead), results, save: false });
+            return new File([blob], fileName, { type: 'application/pdf' });
+        });
+        reportChain.current = job;
+        reportCache.current.set(key, job);
+        job.then(
+            () => setReadyReports(prev => { const next = new Set(prev); next.add(key); return next; }),
+            () => reportCache.current.delete(key) // try again on the next click
+        );
+        return job;
+    };
+    // Background queue: the leads on screen, top first. Restarts when the list / filter changes.
+    useEffect(() => {
+        let stopped = false;
+        const queue = filteredLeads.slice(0, 60);
+        const idle = (fn) => (window.requestIdleCallback ? window.requestIdleCallback(fn, { timeout: 1500 }) : setTimeout(fn, 250));
+        const next = async () => {
+            if (stopped) return;
+            const lead = queue.shift();
+            if (!lead) return;
+            try { await buildReport(lead); } catch (e) { console.warn('Report pre-build failed for', lead?.id, e); }
+            if (!stopped) idle(next);
+        };
+        const start = setTimeout(() => idle(next), 800);
+        return () => { stopped = true; clearTimeout(start); };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [filteredLeads]);
+
+    const saveFile = (file) => {
+        const url = URL.createObjectURL(file);
+        const a = document.createElement('a');
+        a.href = url; a.download = file.name; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+    };
+
     // The customer's eligibility report (same PDF the customer downloads on the results page)
     const handleDownloadReport = async (lead) => {
-        if (!lead || reportBusyId) return;
-        setReportBusyId(lead.id);
+        if (!lead || reportBusyId === lead.id) return;
+        const ready = readyReports.has(reportKey(lead));
+        if (!ready) setReportBusyId(lead.id);
         try {
-            const { results, recalculated } = await resultsForReport(lead);
-            if (recalculated) {
-                alert('This lead was saved before full results were stored, so the report is calculated again from the details on the lead (bank policies of today). Newer leads show exactly what the customer saw.');
-            }
-            await downloadEligibilityReport({ form: leadForm(lead), results });
+            saveFile(await buildReport(lead));
         } catch (err) {
             console.error('Report download failed:', err);
             alert('Could not create the report: ' + (err?.message || err));
         } finally {
-            setReportBusyId(null);
+            if (!ready) setReportBusyId(null);
         }
     };
+
+    // Share the report PDF with anyone (WhatsApp / Mail) — the file only, no message text.
+    // If the report was still being made, the share sheet needs a fresh tap: the button then says "Tap to share".
+    const [shareBusy, setShareBusy] = useState(null);   // `${leadId}:${via}` while the PDF is made
+    const [shareReady, setShareReady] = useState(null); // { key, file } waiting for a tap
+    const openShareTarget = (via, file) => {
+        // No file sharing on this browser: save the PDF and open WhatsApp / mail to attach it
+        saveFile(file);
+        if (via === 'whatsapp') window.open('https://web.whatsapp.com/', '_blank', 'noopener');
+        else window.location.href = 'mailto:';
+    };
+    const shareFile = async (via, file, key) => {
+        const canFiles = typeof navigator !== 'undefined' && navigator.canShare && navigator.canShare({ files: [file] });
+        if (!canFiles) { setShareReady(null); openShareTarget(via, file); return; }
+        try {
+            await navigator.share({ files: [file] });
+            setShareReady(null);
+        } catch (err) {
+            if (err?.name === 'NotAllowedError') setShareReady({ key, file }); // needs a fresh tap
+            else setShareReady(null); // AbortError = closed the share sheet
+        }
+    };
+    const handleShareReport = async (lead, via) => {
+        if (!lead) return;
+        const key = `${lead.id}:${via}`;
+        if (shareReady?.key === key) { await shareFile(via, shareReady.file, key); return; }
+        if (shareBusy === key) return;
+        const ready = readyReports.has(reportKey(lead));
+        if (!ready) setShareBusy(key);
+        setShareReady(null);
+        try {
+            await shareFile(via, await buildReport(lead), key);
+        } catch (err) {
+            console.error('Report share failed:', err);
+            alert('Could not create the report: ' + (err?.message || err));
+        } finally {
+            if (!ready) setShareBusy(null);
+        }
+    };
+    const shareButtons = (lead, big = false) => ['whatsapp', 'mail'].map(via => {
+        const key = `${lead?.id}:${via}`;
+        const label = shareBusy === key ? 'Preparing…' : (shareReady?.key === key ? 'Tap to share' : (via === 'whatsapp' ? 'WhatsApp' : 'Mail'));
+        return (
+            <button
+                key={via}
+                className={`btn-share-report ${via}`}
+                style={big ? { padding: '8px 14px' } : undefined}
+                title={via === 'whatsapp' ? 'Share the report PDF on WhatsApp' : 'Share the report PDF by mail'}
+                onClick={() => handleShareReport(lead, via)}
+                disabled={shareBusy === key}
+            >
+                {via === 'whatsapp' ? <MessageCircle size={big ? 16 : 14} /> : <Mail size={big ? 16 : 14} />}
+                <span>{label}</span>
+            </button>
+        );
+    });
 
     // Format text dossier for sharing
     const generateLeadShareText = (lead) => {
@@ -933,10 +1034,12 @@ const LeadManager = ({ userRole }) => {
                                             title="Download the customer's eligibility report (PDF)"
                                             onClick={() => handleDownloadReport(lead)}
                                             disabled={reportBusyId === lead.id}
+                                            onMouseEnter={() => buildReport(lead).catch(() => {})}
                                         >
                                             <Download size={14} />
                                             <span>{reportBusyId === lead.id ? 'Preparing…' : 'Download Report'}</span>
                                         </button>
+                                        {shareButtons(lead)}
 
                                         {/* Delete Action */}
                                         <button
@@ -1309,6 +1412,7 @@ const LeadManager = ({ userRole }) => {
                                     <Download size={16} />
                                     <span>{reportBusyId === activeDetailLead?.id ? 'Preparing…' : 'Download Report (PDF)'}</span>
                                 </button>
+                                {shareButtons(activeDetailLead, true)}
                             </div>
                             <button className="btn-modal-close" onClick={() => setActiveDetailLead(null)}>
                                 Close Dossier
