@@ -43,7 +43,7 @@ service cloud.firestore {
         'company', 'category', 'employment', 'existingEMI', 'wantsBT',
         'personalLoans', 'creditCards', 'state', 'city', 'age', 'salaryMode',
         'maritalStatus', 'livingStatus', 'status', 'selectedBanks', 'eligibleBanks',
-        'action', 'bankCount'];
+        'action', 'bankCount', 'uiMode', 'form', 'results'];
     }
 
     function validLeadData(d, leadId) {
@@ -82,7 +82,11 @@ service cloud.firestore {
         && (!('incentive3' in d) || numOrStr(d.incentive3))
         && (!('totalIncome' in d) || numOrStr(d.totalIncome))
         && (!('existingEMI' in d) || numOrStr(d.existingEMI))
-        && (!('bankCount' in d) || numOrStr(d.bankCount));
+        && (!('bankCount' in d) || numOrStr(d.bankCount))
+        && (!('uiMode' in d) || strMax(d.uiMode, 10))
+        // Everything the customer entered, and the bank results shown to them (JSON text).
+        && (!('form' in d) || strMax(d.form, 20000))
+        && (!('results' in d) || strMax(d.results, 300000));
     }
 
     match /leads/{leadId} {

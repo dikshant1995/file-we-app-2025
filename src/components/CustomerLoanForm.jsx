@@ -58,6 +58,10 @@ const experienceToMonths = (code) => ({
 }[code] ?? 25);
 
 const STEP_COUNT = 4;
+
+/** Consent the customer gives before checking (stored word-for-word with the lead, with date and time). */
+export const CONSENT_VERSION = '2026-11-28';
+export const CONSENT_TEXT = 'I agree that the details I have entered may be stored and used by Laxmi Credit, and shared with its partner banks and NBFCs, to check my soft eligibility, show me offers and contact me about my loan application. I confirm the details are true. I have read the Privacy Policy and Terms & Conditions.';
 const FORM_TITLES = { pl: 'Personal loan eligibility', bt: 'Balance transfer check', topup: 'Loan top-up check', od: 'OD limit check' };
 const PRODUCT_NAMES = { pl: 'Personal Loan', bt: 'Balance Transfer', topup: 'Top-Up Loan', od: 'OD Limit' };
 const SIDE_NEXT = {
@@ -464,6 +468,8 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
     : (mode === 'od' && hasBTObligations && wantsBT && selectedForBT.length === 0);
 
   const [validationError, setValidationError] = useState('');
+  // Consent is asked fresh on every check (not restored from an earlier visit)
+  const [consentChecked, setConsentChecked] = useState(false);
   const [step, setStep] = useState(0);
 
   // Any edit clears the last error message
@@ -686,8 +692,18 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
       }
     }
 
+    if (!consentChecked) {
+      showError({ msg: 'Please tick the consent box at the end of the form to continue.', focus: 'consentBox' });
+      return;
+    }
+
     // Answers as the engine reads them (balance transfer page = wantsBT on; salary always by bank transfer)
     const fd = { ...formData, wantsBT, selectedLoansForBT: selectedForBT, salaryMode: 'bank' };
+    // Consent proof, stored with the lead
+    fd.consentGiven = true;
+    fd.consentAt = new Date().toISOString();
+    fd.consentVersion = CONSENT_VERSION;
+    fd.consentText = CONSENT_TEXT;
     // Top-up: one loan list. Personal loans with a partner bank are the loans to top up (same ids as in existingLoans,
     // so the top-up engine does not count them again as obligations); every other loan stays an obligation.
     if (mode === 'topup') fd.hasExistingLoans = true;
@@ -1418,6 +1434,22 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
                 {mode === 'pl' && (
                   <div className="tipbox">Want to move a costly loan or card dues to a lower rate? Use <Link to="/balance-transfer">Balance Transfer</Link> instead.</div>
                 )}
+
+                <label className="consentbox" htmlFor="consentBox">
+                  <input
+                    type="checkbox"
+                    id="consentBox"
+                    checked={consentChecked}
+                    onChange={(e) => { setConsentChecked(e.target.checked); if (e.target.checked) setValidationError(''); }}
+                  />
+                  <span>
+                    I agree that the details I have entered may be stored and used by Laxmi Credit, and shared with its
+                    partner banks and NBFCs, to check my soft eligibility, show me offers and contact me about my loan
+                    application. I confirm the details are true. I have read the{' '}
+                    <a href="/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy Policy</a> and{' '}
+                    <a href="/terms-and-conditions" target="_blank" rel="noopener noreferrer">Terms &amp; Conditions</a>. <u>*</u>
+                  </span>
+                </label>
               </div>
             </div>
 

@@ -128,7 +128,31 @@ export const isGenuineCustomerLead = (lead) => {
  * @param {Object} submissionData - the processed submission sent to loan engine
  * @param {String|Array} eligibleBanks - list of banks customer is eligible for
  */
-export const saveLead = async (formData = {}, submissionData = {}, eligibleBanks = '') => {
+// Everything the customer entered (as the results page receives it), stored with the lead so the admin can
+// export it and re-create the customer's report. Functions and internal copies are dropped.
+const FORM_LIMIT = 20000;
+const RESULTS_LIMIT = 300000;
+const toFormJson = (form) => {
+    const { _metadata, ...rest } = form || {};
+    const json = JSON.stringify(rest, (k, v) => (typeof v === 'function' ? undefined : v));
+    return json && json.length <= FORM_LIMIT ? json : '';
+};
+// The bank results exactly as the results page showed them (offer-adjustment helpers dropped to save space).
+const toResultsJson = (results) => {
+    if (!Array.isArray(results) || !results.length) return '';
+    const slim = results.map(r => { const { adjust, ...rest } = r || {}; return rest; });
+    let json = JSON.stringify(slim, (k, v) => (typeof v === 'function' ? undefined : v));
+    if (json.length > RESULTS_LIMIT) {
+        json = JSON.stringify(slim.map(({ details, ...r }) => r));
+    }
+    return json.length <= RESULTS_LIMIT ? json : '';
+};
+
+/** Parse the stored form / results of a lead (empty object / array for older leads). */
+export const parseLeadForm = (lead) => { try { return lead?.form ? JSON.parse(lead.form) : {}; } catch { return {}; } };
+export const parseLeadResults = (lead) => { try { return lead?.results ? JSON.parse(lead.results) : []; } catch { return []; } };
+
+export const saveLead = async (formData = {}, submissionData = {}, eligibleBanks = '', calculationResults = null) => {
     // Local development only: set localStorage lx_no_leads = '1' to try the form and results without writing a lead.
     if (import.meta.env?.DEV && typeof localStorage !== 'undefined' && localStorage.getItem('lx_no_leads') === '1') return null;
     try {
@@ -270,7 +294,10 @@ export const saveLead = async (formData = {}, submissionData = {}, eligibleBanks
             livingStatus: rawForm.livingStatus || metaData.livingStatus || subData.livingStatus || '',
             status: selectedBanksArr.length > 0 ? 'Selected' : 'New',
             selectedBanks: formattedSelectedBanks,
-            eligibleBanks: formattedEligibleBanks
+            eligibleBanks: formattedEligibleBanks,
+            uiMode: String(rawForm.uiMode || metaData.uiMode || rawMode || '').slice(0, 10),
+            form: toFormJson(rawForm),
+            results: toResultsJson(calculationResults)
         };
 
         // Customer PII is never written to this browser's localStorage.
@@ -295,7 +322,7 @@ export const saveLead = async (formData = {}, submissionData = {}, eligibleBanks
             fetch(APPS_SCRIPT_URL, {
                 method: 'POST',
                 headers: { 'Content-Type': 'text/plain' },
-                body: JSON.stringify({ ...lead, ownerUid: undefined }),
+                body: JSON.stringify({ ...lead, ownerUid: undefined, form: undefined, results: undefined }),
             }).then(() => console.log('✅ Google Sheets synced'))
                 .catch(e => console.warn('⚠️ Google Sheets background sync notice:', e));
         }

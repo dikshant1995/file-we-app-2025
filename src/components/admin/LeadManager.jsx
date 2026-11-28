@@ -9,6 +9,8 @@ import * as XLSX from 'xlsx';
 import { db } from '../../config/firebase.js';
 import { collection, getDocs, doc, setDoc, deleteDoc, updateDoc, onSnapshot, writeBatch } from 'firebase/firestore';
 import { formatBanksShortList, isGenuineCustomerLead } from '../../services/leadService.js';
+import { downloadLeadsExcel, leadAskedAmount, leadForm, resultsForReport } from './leadExport.js';
+import { downloadEligibilityReport } from '../../services/eligibilityReport.js';
 import './LeadManager.css';
 
 const MONTH_NAMES = [
@@ -153,6 +155,9 @@ const LeadManager = ({ userRole }) => {
     // Filter states
     const [dateFilter, setDateFilter] = useState('all'); // 'today', 'week', 'month', 'specific_month', 'all'
     const [productFilter, setProductFilter] = useState('all'); // 'all', 'pl', 'pl_bt', 'od', 'od_bt', 'topup'
+    // Loan amount the customer asked for: 'all' | 'below10' | 'above10' | 'above20' (lakh)
+    const [amountFilter, setAmountFilter] = useState('all');
+    const [reportBusyId, setReportBusyId] = useState(null);
     const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth()); // 0-11
     const [selectedYear, setSelectedYear] = useState(new Date().getFullYear()); // e.g. 2026
 
@@ -318,6 +323,14 @@ const LeadManager = ({ userRole }) => {
                 if (productFilter === 'pl' && !productText.includes('fresh')) return false;
             }
 
+            if (amountFilter !== 'all') {
+                const asked = leadAskedAmount(lead);
+                if (!asked) return false; // no amount asked (top-up / OD) — only under "All amounts"
+                if (amountFilter === 'below10' && asked >= 1000000) return false;
+                if (amountFilter === 'above10' && asked < 1000000) return false;
+                if (amountFilter === 'above20' && asked <= 2000000) return false;
+            }
+
             if (dateFilter === 'all') return true;
 
             const leadDate = parseLeadDate(lead);
@@ -349,7 +362,7 @@ const LeadManager = ({ userRole }) => {
 
             return true;
         });
-    }, [leads, searchTerm, dateFilter, productFilter, selectedMonth, selectedYear]);
+    }, [leads, searchTerm, dateFilter, productFilter, amountFilter, selectedMonth, selectedYear]);
 
     // Selection Handlers
     const handleSelectLead = (id) => {
@@ -500,86 +513,37 @@ const LeadManager = ({ userRole }) => {
         XLSX.writeFile(workbook, fileName);
     };
 
-    // Excel Export Feature (.xlsx)
+    // Excel export: every detail the customer entered + every bank result, for the leads on screen
+    // (or the ticked ones). Sheet 1 = one row per lead, sheet 2 = one row per bank result.
     const handleDownloadExcel = () => {
         const exportData = selectedLeadIds.size > 0
             ? leads.filter(l => selectedLeadIds.has(l.id))
             : filteredLeads;
-
         if (exportData.length === 0) {
             alert('No leads found for current selection/filter.');
             return;
         }
+        let filterSuffix = dateFilter === 'specific_month' ? `${MONTH_NAMES[selectedMonth]}_${selectedYear}` : dateFilter;
+        if (amountFilter !== 'all') filterSuffix += `_${amountFilter}`;
+        downloadLeadsExcel(exportData, filterSuffix);
+    };
 
-        const rows = exportData.map((l, index) => ({
-            'S.No': index + 1,
-            'Lead ID': l.id || `LD-${index + 1}`,
-            'Facility / Product': getLeadProductText(l),
-            'Date & Time': l.timestamp || (l.createdAt ? new Date(l.createdAt).toLocaleString('en-IN') : 'N/A'),
-            'Customer Name': l.name || 'Anonymous',
-            'Mobile Number': l.mobile || 'N/A',
-            'Company / Employer': l.company || l.employer || 'N/A',
-            'Company Category': l.category || 'N/A',
-            'Employment Type': l.employment || 'Salaried',
-            'Net Monthly Income (₹)': Number(l.totalIncome || l.monthlyIncome || 0),
-            'Basic Salary (₹)': Number(l.basicSalary || 0),
-            'Loan Amount Required (₹)': Number(l.askedLoanAmount || 0) || '',
-            'Monthly Incentives (₹)': (Number(l.incentive1 || 0) + Number(l.incentive2 || 0) + Number(l.incentive3 || 0)),
-            'Existing Total EMI (₹)': Number(l.existingEMI || 0),
-            'Balance Transfer (BT)': l.wantsBT || 'No',
-            'Personal Loans Summary': l.personalLoans || 'None',
-            'Credit Cards Summary': l.creditCards || 'None',
-            'City': l.city || 'N/A',
-            'State': l.state || 'N/A',
-            'Age': l.age || 'N/A',
-            'Salary Mode': l.salaryMode || 'N/A',
-            'Marital Status': l.maritalStatus || 'N/A',
-            'House (Owned / Rented)': l.livingStatus || 'N/A',
-            'Pre-approved / Selected Banks': formatBanksShortList(l.selectedBanks || l.eligibleBanks),
-            'Lead Status': l.status || 'New'
-        }));
-
-        const worksheet = XLSX.utils.json_to_sheet(rows);
-
-        // Auto-size columns for crystal-clear readability
-        const columnWidths = [
-            { wch: 6 },  // S.No
-            { wch: 18 }, // Lead ID
-            { wch: 28 }, // Facility / Product
-            { wch: 22 }, // Date & Time
-            { wch: 22 }, // Customer Name
-            { wch: 14 }, // Mobile Number
-            { wch: 28 }, // Company
-            { wch: 16 }, // Category
-            { wch: 16 }, // Employment Type
-            { wch: 22 }, // Net Monthly Income
-            { wch: 16 }, // Basic Salary
-            { wch: 22 }, // Loan Amount Required
-            { wch: 20 }, // Incentives
-            { wch: 20 }, // Existing EMI
-            { wch: 20 }, // BT
-            { wch: 30 }, // Personal Loans
-            { wch: 25 }, // Credit Cards
-            { wch: 18 }, // City
-            { wch: 18 }, // State
-            { wch: 8 },  // Age
-            { wch: 16 }, // Salary Mode
-            { wch: 16 }, // Marital Status
-            { wch: 18 }, // Living Status
-            { wch: 36 }, // Selected Banks
-            { wch: 14 }, // Lead Status
-        ];
-        worksheet['!cols'] = columnWidths;
-
-        const workbook = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(workbook, worksheet, 'LaxmiCredit Leads');
-
-        let filterSuffix = dateFilter;
-        if (dateFilter === 'specific_month') {
-            filterSuffix = `${MONTH_NAMES[selectedMonth]}_${selectedYear}`;
+    // The customer's eligibility report (same PDF the customer downloads on the results page)
+    const handleDownloadReport = async (lead) => {
+        if (!lead || reportBusyId) return;
+        setReportBusyId(lead.id);
+        try {
+            const { results, recalculated } = await resultsForReport(lead);
+            if (recalculated) {
+                alert('This lead was saved before full results were stored, so the report is calculated again from the details on the lead (bank policies of today). Newer leads show exactly what the customer saw.');
+            }
+            await downloadEligibilityReport({ form: leadForm(lead), results });
+        } catch (err) {
+            console.error('Report download failed:', err);
+            alert('Could not create the report: ' + (err?.message || err));
+        } finally {
+            setReportBusyId(null);
         }
-        const fileName = `LaxmiCredit_Leads_${filterSuffix}_${new Date().toISOString().slice(0, 10)}.xlsx`;
-        XLSX.writeFile(workbook, fileName);
     };
 
     // Format text dossier for sharing
@@ -657,7 +621,7 @@ const LeadManager = ({ userRole }) => {
                 <div>
                     <div className="lead-title-badge">INSTITUTIONAL PIPELINE</div>
                     <h2>Lead Management System</h2>
-                    <p>Real-time loan applications with smart period filtering, Excel export, and instant sharing</p>
+                    <p>Real-time loan applications with period, product and loan-amount filters, full Excel export and customer reports</p>
                 </div>
                 <div className="header-actions">
                     <button className="btn-refresh-leads" onClick={fetchLeads} title="Reload live leads">
@@ -796,6 +760,20 @@ const LeadManager = ({ userRole }) => {
                         >
                             ⚡ Top-Up Loan
                         </button>
+                    </div>
+                </div>
+
+                {/* Loan amount asked */}
+                <div className="product-filter-row" style={{ marginTop: '12px', paddingTop: '10px', borderTop: '1px solid rgba(255,255,255,0.08)', display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                    <div className="filter-group-title" style={{ fontSize: '0.85rem' }}>
+                        <span>Loan Amount Asked:</span>
+                    </div>
+                    <div className="date-filter-pills">
+                        {[['all', 'All Amounts'], ['below10', 'Below ₹10 Lakh'], ['above10', '₹10 Lakh & Above'], ['above20', 'Above ₹20 Lakh']].map(([key, label]) => (
+                            <button key={key} className={`filter-pill ${amountFilter === key ? 'active' : ''}`} onClick={() => setAmountFilter(key)}>
+                                {label}
+                            </button>
+                        ))}
                     </div>
                 </div>
             </div>
@@ -949,24 +927,15 @@ const LeadManager = ({ userRole }) => {
                                 </td>
                                 <td>
                                     <div className="action-buttons-cell">
-                                        {/* Download Single Lead Report */}
+                                        {/* The customer's eligibility report (PDF) */}
                                         <button
                                             className="btn-download-lead-single"
-                                            title="Download Customer Excel Report (.xlsx)"
-                                            onClick={() => handleDownloadSingleLead(lead)}
+                                            title="Download the customer's eligibility report (PDF)"
+                                            onClick={() => handleDownloadReport(lead)}
+                                            disabled={reportBusyId === lead.id}
                                         >
                                             <Download size={14} />
-                                            <span>Report</span>
-                                        </button>
-
-                                        {/* Main Share Lead Button */}
-                                        <button
-                                            className="btn-share-lead-main"
-                                            title="Share Lead (WhatsApp, Email, Copy, System)"
-                                            onClick={() => setActiveShareLead(lead)}
-                                        >
-                                            <Share2 size={15} />
-                                            <span>Share Lead</span>
+                                            <span>{reportBusyId === lead.id ? 'Preparing…' : 'Download Report'}</span>
                                         </button>
 
                                         {/* Delete Action */}
@@ -1331,24 +1300,14 @@ const LeadManager = ({ userRole }) => {
 
                         <div className="modal-footer detail-modal-footer">
                             <div className="footer-left">
-                                <button 
+                                <button
                                     className="btn-download-lead-single"
                                     style={{ padding: '8px 14px' }}
-                                    onClick={() => handleDownloadSingleLead(activeDetailLead)}
+                                    onClick={() => handleDownloadReport(activeDetailLead)}
+                                    disabled={reportBusyId === activeDetailLead?.id}
                                 >
                                     <Download size={16} />
-                                    <span>Download Excel Report</span>
-                                </button>
-                                <button 
-                                    className="btn-share-lead-main"
-                                    onClick={() => {
-                                        const lead = activeDetailLead;
-                                        setActiveDetailLead(null);
-                                        setActiveShareLead(lead);
-                                    }}
-                                >
-                                    <Share2 size={16} />
-                                    <span>Share This Lead</span>
+                                    <span>{reportBusyId === activeDetailLead?.id ? 'Preparing…' : 'Download Report (PDF)'}</span>
                                 </button>
                             </div>
                             <button className="btn-modal-close" onClick={() => setActiveDetailLead(null)}>

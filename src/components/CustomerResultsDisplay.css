@@ -62,3 +62,30 @@
 
 /* KPI tile caption: wrap tightly when it runs to two lines */
 .lx .tiles .tile span{display:block;line-height:1.35}
+
+/* Tenure picker on each bank card: brand pill with its own chevron (native list on phones). */
+.lx .ocard .ocm .tsel{
+  -webkit-appearance:none;-moz-appearance:none;appearance:none;
+  display:block;width:100%;max-width:100%;min-width:0;height:40px;margin-top:3px;
+  padding:0 34px 0 14px;border:1.5px solid #D6DDF5;border-radius:999px;
+  background-color:#fff;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3C/svg%3E"),
+    radial-gradient(circle closest-side,#2563EB 0,#1E40AF 92%,transparent 100%),
+    linear-gradient(180deg,#FFFFFF,#F3F6FF);
+  background-repeat:no-repeat;
+  background-size:12px 12px,22px 22px,100% 100%;
+  background-position:right 14px center,right 9px center,0 0;
+  font-family:inherit;font-size:.9rem;font-weight:800;color:var(--navy);line-height:1;
+  text-overflow:ellipsis;white-space:nowrap;overflow:hidden;cursor:pointer;outline:none;
+  box-shadow:0 6px 14px -12px rgba(30,64,175,.9);
+  transition:border-color .15s ease,box-shadow .15s ease,transform .15s ease;
+}
+.lx .ocard .ocm .tsel:hover{border-color:#93A8F0;box-shadow:0 8px 18px -12px rgba(30,64,175,.95)}
+.lx .ocard .ocm .tsel:focus-visible,.lx .ocard .ocm .tsel:focus{border-color:var(--blue2);box-shadow:0 0 0 3px rgba(37,99,235,.18),0 8px 18px -12px rgba(245,130,32,.9)}
+.lx .ocard .ocm .tsel:active{transform:scale(.98)}
+.lx .ocard .ocm .tsel option{font-weight:700;color:var(--navy)}
+.lx .ocard.sel .ocm .tsel{border-color:#F5B57A}
+@media (max-width:680px){
+  .lx .ocard .ocm .tsel{font-size:.82rem;padding:0 30px 0 11px;background-position:right 11px center,right 6px center,0 0}
+}

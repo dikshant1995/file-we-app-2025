@@ -179,3 +179,10 @@
     padding: 0 16px;
   }
 }
+
+/* Consent box at the end of the form */
+.lx .lxform .consentbox{display:flex;gap:12px;align-items:flex-start;margin-top:18px;padding:14px 16px;border:1.5px solid var(--line);border-radius:14px;background:#FBFBFD;font-size:.8rem;line-height:1.55;color:var(--muted);cursor:pointer}
+.lx .lxform .consentbox:has(input:checked){border-color:var(--blue2);background:var(--blue-soft);color:var(--ink)}
+.lx .lxform .consentbox input{width:20px;height:20px;flex:none;margin-top:1px;accent-color:var(--blue2)}
+.lx .lxform .consentbox a{color:var(--blue2);font-weight:700;text-decoration:underline}
+.lx .lxform .consentbox u{color:var(--red);text-decoration:none}
