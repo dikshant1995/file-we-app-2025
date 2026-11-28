@@ -7,26 +7,55 @@
       "config": {
         "distDir": "dist"
       }
+    },
+    {
+      "src": "api/*.js",
+      "use": "@vercel/node"
     }
   ],
   "routes": [
     {
       "src": "/(.*)",
-      "has": [{ "type": "host", "value": "laxmicredit.in" }],
-      "headers": { "X-Robots-Tag": "noindex, nofollow" },
+      "has": [
+        {
+          "type": "host",
+          "value": "laxmicredit.in"
+        }
+      ],
+      "headers": {
+        "X-Robots-Tag": "noindex, nofollow"
+      },
       "continue": true
     },
     {
       "src": "/(.*)",
-      "has": [{ "type": "host", "value": "www.laxmicredit.in" }],
-      "headers": { "X-Robots-Tag": "noindex, nofollow" },
+      "has": [
+        {
+          "type": "host",
+          "value": "www.laxmicredit.in"
+        }
+      ],
+      "headers": {
+        "X-Robots-Tag": "noindex, nofollow"
+      },
       "continue": true
     },
     {
       "src": "/(.*)",
-      "has": [{ "type": "host", "value": "admin.laxmicredit.in" }],
-      "headers": { "X-Robots-Tag": "noindex, nofollow" },
+      "has": [
+        {
+          "type": "host",
+          "value": "admin.laxmicredit.in"
+        }
+      ],
+      "headers": {
+        "X-Robots-Tag": "noindex, nofollow"
+      },
       "continue": true
+    },
+    {
+      "src": "^/api/(lead-alert|telegram)/?$",
+      "dest": "/api/$1.js"
     },
     {
       "handle": "filesystem"

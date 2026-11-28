@@ -8,6 +8,7 @@ import { calculateLoanEligibility } from './services/realLoanService.js';
 import { calculateTopUpEligibility } from './services/topUpService.js';
 import { calculateODLimitEligibility } from './services/odLimitService.js';
 import { saveLead } from './services/leadService.js';
+import { sendLeadAlert } from './services/telegramAlert.js';
 import { loadBankPolicies } from './services/policyStore.js';
 import { Routes, Route, Link, useNavigate, useLocation } from 'react-router-dom';
 import BlogHome from './components/BlogHome.jsx';
@@ -188,7 +189,9 @@ function CustomerFacingApp() {
         const approvedBanks = (calculationResults || [])
           .filter(r => r && r.eligible)
           .map(r => r.bankName);
-        saveLead(combinedData, submissionData, approvedBanks, calculationResults).catch(err => console.warn('Lead background update:', err));
+        saveLead(combinedData, submissionData, approvedBanks, calculationResults)
+          .then(sendLeadAlert) // new lead + report → owner's Telegram
+          .catch(err => console.warn('Lead background update:', err));
       } catch (postSaveErr) {
         console.warn('Post-calculation lead update notice:', postSaveErr);
       }

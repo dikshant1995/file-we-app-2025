@@ -1,0 +1,71 @@
+// Tells the owner's Telegram (bot "Laxmi Credit Alerts", see api/lead-alert.js) about a new lead: first a short
+// summary right away, then the customer's eligibility report PDF once it is built in the background.
+// Never throws and never slows the customer's results screen.
+import { parseLeadForm, parseLeadResults } from './leadService.js';
+
+const ENDPOINT = '/api/lead-alert';
+const SENT_KEY = 'lx_alerted_';
+
+const post = (payload) => fetch(ENDPOINT, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(payload),
+  keepalive: payload.pdfBase64 ? false : true // keepalive bodies are capped at 64 KB
+}).catch(() => null);
+
+const blobToBase64 = (blob) => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+  reader.onerror = reject;
+  reader.readAsDataURL(blob);
+});
+
+const whenIdle = (fn, delay) => setTimeout(() => (window.requestIdleCallback ? window.requestIdleCallback(fn, { timeout: 4000 }) : fn()), delay);
+
+/** lead: the object saveLead() returned (null when the lead was not saved, e.g. a test entry). */
+export function sendLeadAlert(lead) {
+  try {
+    if (!lead || !lead.mobile || typeof window === 'undefined') return;
+    // Local development: no alerts unless asked for with localStorage lx_test_alerts = '1'.
+    const host = window.location.hostname;
+    if ((host === 'localhost' || host === '127.0.0.1') && localStorage.getItem('lx_test_alerts') !== '1') return;
+
+    // One alert per customer per browser session (re-checks and page refreshes do not repeat it).
+    const sentKey = SENT_KEY + String(lead.mobile).slice(-10) + '_' + (lead.mode || '');
+    try { if (sessionStorage.getItem(sentKey)) return; sessionStorage.setItem(sentKey, '1'); } catch { /* private mode */ }
+
+    const form = parseLeadForm(lead);
+    const results = parseLeadResults(lead);
+    const eligible = results.filter(r => r && r.eligible && Number(r.loanAmount) > 0)
+      .sort((a, b) => Number(b.loanAmount) - Number(a.loanAmount));
+    const summary = {
+      name: lead.name, mobile: lead.mobile, city: lead.city, state: lead.state,
+      time: lead.timestamp, company: lead.company, salary: lead.totalIncome || lead.basicSalary,
+      cibil: form.cibilScore || '', product: lead.productType, asked: lead.askedLoanAmount, existingEMI: lead.existingEMI,
+      eligibleCount: eligible.length,
+      offers: eligible.slice(0, 5).map(r => ({ bank: r.bankName, amount: r.loanAmount, rate: r.interestRate }))
+    };
+    post({ kind: 'lead', lead: summary });
+
+    // The PDF takes a moment to draw, so build it after the results screen has settled.
+    whenIdle(async () => {
+      // html2pdf lays an invisible full-screen layer over the page while it draws; let taps go through it so the
+      // customer can keep using the results screen meanwhile.
+      const passThrough = document.createElement('style');
+      passThrough.textContent = '.html2pdf__overlay{pointer-events:none!important}';
+      document.head.appendChild(passThrough);
+      try {
+        const { downloadEligibilityReport } = await import('./eligibilityReport.js');
+        const { blob, fileName } = await downloadEligibilityReport({ form, results, save: false });
+        if (!blob || blob.size > 3 * 1024 * 1024) return;
+        post({ kind: 'report', lead: summary, fileName, pdfBase64: await blobToBase64(blob) });
+      } catch (err) {
+        console.warn('Lead report alert notice:', err);
+      } finally {
+        passThrough.remove();
+      }
+    }, 2500);
+  } catch (err) {
+    console.warn('Lead alert notice:', err);
+  }
+}
