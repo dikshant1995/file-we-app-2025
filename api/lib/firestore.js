@@ -76,3 +76,47 @@ export async function leadsBetween(sinceIso, untilIso) {
   return rows.filter(r => r.document).map(r => ({ docId: r.document.name.split('/').pop(), ...fromFields(r.document.fields) }));
 }
 
+function toValue(v) {
+  if (v === null || v === undefined) return { nullValue: null };
+  if (typeof v === 'boolean') return { booleanValue: v };
+  if (typeof v === 'number') return Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
+  return { stringValue: String(v) };
+}
+
+/** Leads saved with this mobile number (exact match on the stored `mobile` text), newest first. */
+export async function leadsByMobile(mobile) {
+  const token = await accessToken();
+  const res = await fetch(`${base()}:runQuery`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ structuredQuery: {
+      from: [{ collectionId: 'leads' }],
+      where: { fieldFilter: { field: { fieldPath: 'mobile' }, op: 'EQUAL', value: { stringValue: String(mobile) } } },
+      limit: 20
+    } })
+  });
+  const rows = await res.json();
+  if (!Array.isArray(rows)) throw new Error('Firestore query failed: ' + JSON.stringify(rows).slice(0, 200));
+  return rows.filter(r => r.document).map(r => ({ docId: r.document.name.split('/').pop(), ...fromFields(r.document.fields) }))
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+}
+
+export async function getDoc(collection, id) {
+  const token = await accessToken();
+  const res = await fetch(`${base()}/${collection}/${encodeURIComponent(id)}`, { headers: { Authorization: `Bearer ${token}` } });
+  if (res.status === 404) return null;
+  const data = await res.json();
+  return data.fields ? fromFields(data.fields) : null;
+}
+
+/** Creates or replaces a document with flat fields (text, numbers, booleans). */
+export async function setDoc(collection, id, obj) {
+  const token = await accessToken();
+  const res = await fetch(`${base()}/${collection}/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fields: Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, toValue(v)])) })
+  });
+  return res.ok;
+}
+

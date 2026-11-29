@@ -45,6 +45,7 @@ export function sendLeadAlert(lead) {
       time: lead.timestamp, company: lead.company, salary: lead.totalIncome || lead.basicSalary,
       cibil: form.isNewToCredit || String(form.creditScore ?? form.cibilScore) === '-1' ? 'New to credit' : (form.creditScore ?? form.cibilScore ?? ''), product: lead.productType, asked: lead.askedLoanAmount, existingEMI: lead.existingEMI,
       eligibleCount: eligible.length,
+      whatsappOptIn: form.whatsappOptIn === true, // customer ticked "WhatsApp updates" on the form
       offers: eligible.slice(0, 5).map(r => ({ bank: r.bankName, amount: amountOf(r), rate: r.interestRate }))
     };
     post({ kind: 'lead', lead: summary });
@@ -58,11 +59,23 @@ export function sendLeadAlert(lead) {
       document.head.appendChild(passThrough);
       try {
         const { downloadEligibilityReport } = await import('./eligibilityReport.js');
-        const { blob, fileName } = await downloadEligibilityReport({ form, results, save: false });
-        if (!blob || blob.size > 3 * 1024 * 1024) return;
-        post({ kind: 'report', lead: summary, fileName, pdfBase64: await blobToBase64(blob) });
+        // The customer's WhatsApp message goes only with the PDF, so try building it up to 3 times.
+        let built = null;
+        for (let attempt = 1; attempt <= 3 && !built; attempt++) {
+          try {
+            const out = await downloadEligibilityReport({ form, results, save: false });
+            if (out?.blob && out.blob.size > 0 && out.blob.size <= 3 * 1024 * 1024) built = out;
+          } catch (err) {
+            console.warn(`Lead report attempt ${attempt} failed:`, err);
+          }
+          if (!built && attempt < 3) await new Promise(r => setTimeout(r, 1500));
+        }
+        // Still no PDF: tell the server anyway, so the owner's Telegram says the report needs sending by hand.
+        if (!built) { post({ kind: 'report', lead: summary }); return; }
+        post({ kind: 'report', lead: summary, fileName: built.fileName, pdfBase64: await blobToBase64(built.blob) });
       } catch (err) {
         console.warn('Lead report alert notice:', err);
+        post({ kind: 'report', lead: summary });
       } finally {
         passThrough.remove();
       }

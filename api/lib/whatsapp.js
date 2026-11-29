@@ -1,0 +1,93 @@
+// WhatsApp Cloud API (Meta, direct): sends the customer's eligibility summary from +91 95091 88340.
+//
+// Template (WhatsApp Manager → Message templates), Utility, English: Document header (the report PDF) and body
+// {{1}} first name, {{2}} number of banks with an offer. The message always goes WITH the PDF, never without it.
+//
+// Environment (Vercel): WHATSAPP_TOKEN (permanent System User token), WHATSAPP_PHONE_NUMBER_ID (1502759049584046),
+//   WHATSAPP_TEMPLATE_PDF (default eligibility_report_pdf), WHATSAPP_TEMPLATE_LANG (default en).
+//
+// Safety: a message goes only to a number that has a lead saved in the last 30 minutes, at most once per number
+// per 24 hours (record in Firestore whatsappSent/<mobile>), so the endpoint cannot be used to message strangers.
+import { firestoreReady, leadsByMobile, getDoc, setDoc } from './firestore.js';
+
+const GRAPH = 'https://graph.facebook.com/v23.0';
+const DAY_MS = 24 * 3600 * 1000;
+const LEAD_FRESH_MS = 30 * 60 * 1000;
+
+export const whatsappReady = () => Boolean(process.env.WHATSAPP_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID);
+
+const auth = () => ({ Authorization: `Bearer ${process.env.WHATSAPP_TOKEN}` });
+const phoneUrl = (path) => `${GRAPH}/${process.env.WHATSAPP_PHONE_NUMBER_ID}/${path}`;
+
+const firstName = (name) => {
+  const first = String(name || '').trim().split(/\s+/)[0] || 'there';
+  return first.charAt(0).toUpperCase() + first.slice(1).toLowerCase();
+};
+
+/** Uploads the PDF to WhatsApp (one retry); resolves with its media id. */
+async function uploadPdf(buffer, fileName) {
+  try { return await uploadOnce(buffer, fileName); } catch { return uploadOnce(buffer, fileName); }
+}
+async function uploadOnce(buffer, fileName) {
+  const form = new FormData();
+  form.append('messaging_product', 'whatsapp');
+  form.append('type', 'application/pdf');
+  form.append('file', new Blob([buffer], { type: 'application/pdf' }), fileName);
+  const res = await fetch(phoneUrl('media'), { method: 'POST', headers: auth(), body: form });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.id) throw new Error('PDF upload failed: ' + (data.error?.message || res.status));
+  return data.id;
+}
+
+/**
+ * Sends the eligibility summary with the report PDF.
+ * Resolves with 'sent' | 'off' | 'no-pdf' | 'no-offers' | 'repeat' | 'no-lead' | 'failed: <reason>'.
+ */
+export async function sendEligibilitySummary({ mobile, name, eligibleCount, pdf, fileName }) {
+  if (!whatsappReady()) return 'off';
+  if (!firestoreReady()) return 'failed: Firebase not connected';
+  const count = Number(eligibleCount) || 0;
+  if (count < 1) return 'no-offers'; // the template says "N partner banks have shown offers"
+  if (!pdf) return 'no-pdf';
+
+  try {
+    const leads = await leadsByMobile(mobile);
+    const fresh = leads.find(l => l.createdAt && Date.now() - new Date(l.createdAt).getTime() < LEAD_FRESH_MS);
+    if (!fresh) return 'no-lead';
+    const last = await getDoc('whatsappSent', mobile);
+    if (last?.at && Date.now() - new Date(last.at).getTime() < DAY_MS) return 'repeat';
+
+    const file = fileName || 'Laxmi_Credit_Eligibility_Report.pdf';
+    const mediaId = await uploadPdf(pdf, file);
+    const components = [
+      { type: 'header', parameters: [{ type: 'document', document: { id: mediaId, filename: file } }] },
+      { type: 'body', parameters: [{ type: 'text', text: firstName(name || fresh.name) }, { type: 'text', text: String(count) }] }
+    ];
+
+    const res = await fetch(phoneUrl('messages'), {
+      method: 'POST',
+      headers: { ...auth(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        to: '91' + mobile,
+        type: 'template',
+        template: {
+          name: process.env.WHATSAPP_TEMPLATE_PDF || 'eligibility_report_pdf',
+          language: { code: process.env.WHATSAPP_TEMPLATE_LANG || 'en' },
+          components
+        }
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      console.error('whatsapp send failed', res.status, JSON.stringify(data.error || data).slice(0, 300));
+      return 'failed: ' + (data.error?.error_user_msg || data.error?.message || res.status);
+    }
+    await setDoc('whatsappSent', mobile, { mobile, at: new Date().toISOString(), messageId: data.messages?.[0]?.id || '', leadId: fresh.docId || '' })
+      .catch(err => console.error('saving whatsappSent failed', err));
+    return 'sent';
+  } catch (err) {
+    console.error('whatsapp send error', err);
+    return 'failed: ' + (err?.message || 'error');
+  }
+}

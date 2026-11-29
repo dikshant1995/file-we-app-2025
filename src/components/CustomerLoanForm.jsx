@@ -60,8 +60,9 @@ const experienceToMonths = (code) => ({
 const STEP_COUNT = 4;
 
 /** Consent the customer gives before checking (stored word-for-word with the lead, with date and time). */
-export const CONSENT_VERSION = '2026-11-28.2';
-export const CONSENT_TEXT = 'I consent to Laxmi Credit using the information I have entered to check my soft eligibility with its eligibility engine.';
+export const CONSENT_VERSION = '2026-11-29.1';
+// The WhatsApp part is the customer's permission for the summary message (Meta requires it before a business message).
+export const CONSENT_TEXT = 'I consent to Laxmi Credit using the information I have entered to check my soft eligibility with its eligibility engine, and to send my eligibility summary to this mobile number on WhatsApp.';
 const FORM_TITLES = { pl: 'Personal loan eligibility', bt: 'Balance transfer check', topup: 'Loan top-up check', od: 'OD limit check' };
 const PRODUCT_NAMES = { pl: 'Personal Loan', bt: 'Balance Transfer', topup: 'Top-Up Loan', od: 'OD Limit' };
 const SIDE_NEXT = {
@@ -704,6 +705,7 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
     fd.consentAt = new Date().toISOString();
     fd.consentVersion = CONSENT_VERSION;
     fd.consentText = CONSENT_TEXT;
+    fd.whatsappOptIn = true; // part of the consent above
     // Top-up: one loan list. Personal loans with a partner bank are the loans to top up (same ids as in existingLoans,
     // so the top-up engine does not count them again as obligations); every other loan stays an obligation.
     if (mode === 'topup') fd.hasExistingLoans = true;
