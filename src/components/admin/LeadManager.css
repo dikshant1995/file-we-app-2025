@@ -1236,3 +1236,14 @@
 .btn-share-report.mail{background:rgba(96,165,250,.14);color:#60A5FA;border-color:rgba(96,165,250,.35)}
 .btn-share-report:hover:not(:disabled){filter:brightness(1.2)}
 .btn-share-report:disabled{opacity:.45;cursor:default}
+
+/* Lead list pages (10 per page, newest first) */
+.leads-pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 14px; padding: 12px 16px; background: #111c38; border: 1px solid #1e293b; border-radius: 12px; }
+.leads-pager .pager-info { color: #94a3b8; font-size: 0.85rem; font-weight: 600; }
+.leads-pager .pager-info b { color: #f8fafc; }
+.leads-pager .pager-btns { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.leads-pager .pager-btns button { min-width: 36px; height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #e2e8f0; font-weight: 700; font-size: 0.85rem; cursor: pointer; font-family: inherit; transition: background .15s, border-color .15s; }
+.leads-pager .pager-btns button:hover:not(:disabled) { border-color: #F58220; }
+.leads-pager .pager-btns button.on { background: #F58220; border-color: #F58220; color: #fff; }
+.leads-pager .pager-btns button:disabled { opacity: .4; cursor: default; }
+.leads-pager .pager-gap { color: #64748b; padding: 0 2px; }

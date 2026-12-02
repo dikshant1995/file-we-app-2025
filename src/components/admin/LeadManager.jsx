@@ -299,7 +299,7 @@ const LeadManager = ({ userRole }) => {
         const now = new Date();
         const todayZero = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 
-        return leads.filter(lead => {
+        const list = leads.filter(lead => {
             // Search term match
             const q = searchTerm.toLowerCase();
             const productText = getLeadProductText(lead).toLowerCase();
@@ -362,7 +362,32 @@ const LeadManager = ({ userRole }) => {
 
             return true;
         });
+        // Newest lead on top, oldest last (owner 2026-12-02). Leads without a date go to the end.
+        const t = (lead) => parseLeadDate(lead)?.getTime() || 0;
+        return list.map((lead, i) => [lead, t(lead), i]).sort((a, b) => b[1] - a[1] || a[2] - b[2]).map(x => x[0]);
     }, [leads, searchTerm, dateFilter, productFilter, amountFilter, selectedMonth, selectedYear]);
+
+    // Pages of 10 leads (owner 2026-12-02). Back to page 1 whenever the filters / search change.
+    const PAGE_SIZE = 10;
+    const [page, setPage] = useState(1);
+    const pageCount = Math.max(1, Math.ceil(filteredLeads.length / PAGE_SIZE));
+    useEffect(() => { setPage(1); }, [searchTerm, dateFilter, productFilter, amountFilter, selectedMonth, selectedYear]);
+    useEffect(() => { if (page > pageCount) setPage(pageCount); }, [page, pageCount]);
+    const pageLeads = useMemo(
+        () => filteredLeads.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
+        [filteredLeads, page]
+    );
+    const goToPage = (n) => {
+        setPage(Math.min(pageCount, Math.max(1, n)));
+        document.querySelector('.leads-table-wrapper')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    };
+    // Page buttons: first, last, current ±1, with "…" gaps
+    const pageButtons = (() => {
+        const want = new Set([1, pageCount, page - 1, page, page + 1].filter(n => n >= 1 && n <= pageCount));
+        const out = [];
+        [...want].sort((a, b) => a - b).forEach((n, i, arr) => { if (i && n - arr[i - 1] > 1) out.push('…' + n); out.push(n); });
+        return out;
+    })();
 
     // Selection Handlers
     const handleSelectLead = (id) => {
@@ -927,7 +952,7 @@ const LeadManager = ({ userRole }) => {
                         </tr>
                     </thead>
                     <tbody>
-                        {filteredLeads.map(lead => (
+                        {pageLeads.map(lead => (
                             <tr key={lead?.id} className={selectedLeadIds.has(lead?.id) ? 'selected-row' : ''}>
                                 <td className="checkbox-col">
                                     <input
@@ -1055,6 +1080,24 @@ const LeadManager = ({ userRole }) => {
                     </tbody>
                 </table>
             </div>
+
+            {filteredLeads.length > 0 && (
+                <div className="leads-pager">
+                    <span className="pager-info">
+                        Showing <b>{(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, filteredLeads.length)}</b> of <b>{filteredLeads.length}</b> leads · newest first
+                    </span>
+                    {pageCount > 1 && (
+                        <div className="pager-btns">
+                            <button type="button" disabled={page === 1} onClick={() => goToPage(page - 1)}>‹ Prev</button>
+                            {pageButtons.map(n => (typeof n === 'string'
+                                ? <span key={n} className="pager-gap">…</span>
+                                : <button type="button" key={n} className={n === page ? 'on' : undefined} aria-current={n === page ? 'page' : undefined} onClick={() => goToPage(n)}>{n}</button>
+                            ))}
+                            <button type="button" disabled={page === pageCount} onClick={() => goToPage(page + 1)}>Next ›</button>
+                        </div>
+                    )}
+                </div>
+            )}
 
             {/* PORTAL RENDERED LEAD DOSSIER MODAL - STRICTLY THE DOSSIER ONLY */}
             {activeShareLead && createPortal(
