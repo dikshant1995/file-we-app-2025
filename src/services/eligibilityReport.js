@@ -500,8 +500,11 @@ const detailsHtml = (m) => {
   const income = grid([
     ['Monthly in-hand salary', salary > 0 ? inr(salary) : DASH],
     ['Incentives, last 3 months', incText, '', 2],
-    ['Incentive counted / month', incAvg > 0 ? `${inr(incAvg)} <i>(${incSum > 0 && Math.round(incSum / 3) === Math.round(incAvg) ? `${inr(incSum)} ÷ 3` : 'average'})</i>` : DASH],
-    ['Total monthly income', salary + incAvg > 0 ? `${inr(salary + incAvg)} <i>(salary + incentive)</i>` : DASH, 'tot', 2],
+    ['Average incentive / month', incAvg > 0 ? `${inr(incAvg)} <i>(${incSum > 0 && Math.round(incSum / 3) === Math.round(incAvg) ? `${inr(incSum)} ÷ 3` : 'average'})</i>` : DASH],
+    // Owner 2026-12-02: no single "total income" — every bank counts incentive its own way.
+    ['Income each bank counts', incAvg > 0
+      ? 'Salary + incentive as each bank counts it <i>(50–100%, or the lowest month; shown under each bank below)</i>'
+      : 'Salary only (no incentive entered).', 'tot', 2],
     ...(m.k === 'pl' || m.k === 'bt' ? [['Loan amount asked', money(f.askedLoanAmount)]] : []),
     ['Product checked', esc(PRODUCTS[m.k].short)]
   ]);
@@ -590,6 +593,15 @@ const detailsHtml = (m) => {
 
 const tierOf = (b) => (b.category === 'Unlisted' ? 'Unlisted company' : (has(b.category) ? `Category ${esc(b.category)}` : ''));
 
+/** "Income counted ₹63,500 (₹3,500 incentive)": the income this bank used (its own incentive rule). */
+const incomeCountedText = (b) => {
+  const d = b?.details || {};
+  const income = num(d.incomeConsidered);
+  if (!(income > 0)) return '';
+  const inc = num(d.incentiveConsidered);
+  return `Income counted ${inr(income)}${inc > 0 ? ` (${inr(inc)} incentive${d.incentiveBasis === 'minimum' ? ', lowest month' : ''})` : ''}`;
+};
+
 const offersHtml = (m) => {
   const title = { pl: 'Banks where you are eligible', bt: 'Banks that can take over your loans', topup: 'Your top-up', od: 'Your OD limits' }[m.k];
   const order = { pl: 'highest amount first', bt: 'lowest new EMI first', topup: 'highest amount first', od: 'lowest rate first' }[m.k];
@@ -605,7 +617,7 @@ const offersHtml = (m) => {
     const rows = offers.map((o, i) => {
       const b = o.bank;
       const best = numbered && i === 0 && m.mainOffers.length > 1;
-      const sub = [o.sameBank ? 'Top-up on your running loan' : '', tierOf(b)].filter(Boolean).join(' · ');
+      const sub = [o.sameBank ? 'Top-up on your running loan' : '', tierOf(b), incomeCountedText(b)].filter(Boolean).join(' · ');
       return {
         cls: best ? 'best' : '',
         cells: [
