@@ -1101,6 +1101,8 @@ const UnifiedBankPolicyManager = () => {
         /* 3. ALL-IN-ONE TABULAR POLICY VIEWER & EDITOR             */
         /* ======================================================== */
         <div className="unified-config-view">
+          {/* Bank name + Save + tabs stay pinned at the top while the policy tables scroll (owner 2026-12-02) */}
+          <div className="config-sticky-top">
           {/* Top Return & Save Header */}
           <div className="config-view-header">
             <div className="config-header-left">
@@ -1193,6 +1195,7 @@ const UnifiedBankPolicyManager = () => {
               </button>
             </div>
           )}
+          </div>
 
           {/* TAB 1: INTEREST RATES TABULAR VIEW */}
           {activeConfigTab === 'rates' && (() => {
@@ -9144,8 +9147,8 @@ const UnifiedBankPolicyManager = () => {
                         <div className="table-input-cell">
                           <select value={policyData?.demographics?.incentiveBasis === 'minimum' ? 'minimum' : 'average'}
                             onChange={(e) => { const v = e.target.value; setPolicyData(prev => ({ ...prev, demographics: { ...(prev?.demographics || DEFAULT_DEMOGRAPHIC_RULES), incentiveBasis: v } })); }}>
-                            <option value="average">Average of 3 months</option>
-                            <option value="minimum">Minimum (lowest month)</option>
+                            <option value="average">Average (3 months)</option>
+                            <option value="minimum">Lowest month</option>
                           </select>
                         </div>
                       </td>
@@ -9159,8 +9162,8 @@ const UnifiedBankPolicyManager = () => {
                         <div className="table-input-cell">
                           <select value={policyData?.demographics?.pfDeductionRequired === true ? 'yes' : 'no'}
                             onChange={(e) => { const v = e.target.value === 'yes'; setPolicyData(prev => ({ ...prev, demographics: { ...(prev?.demographics || DEFAULT_DEMOGRAPHIC_RULES), pfDeductionRequired: v } })); }}>
-                            <option value="no">No — works without PF</option>
-                            <option value="yes">Yes — PF must be deducted</option>
+                            <option value="no">No — not required</option>
+                            <option value="yes">Yes — required</option>
                           </select>
                         </div>
                       </td>
@@ -9185,7 +9188,7 @@ const UnifiedBankPolicyManager = () => {
                     <tr>
                       <td><strong>Unlisted Company (not in this bank's list)</strong></td>
                       <td>
-                        <div className="table-input-cell" style={{ flexWrap: 'wrap', gap: '6px' }}>
+                        <div className="table-input-cell unlisted-cell">
                           <select value={policyData?.demographics?.unlistedAllowed === true ? 'yes' : policyData?.demographics?.unlistedAllowed === false ? 'no' : ''}
                             onChange={(e) => { const v = e.target.value; setPolicyData(prev => ({ ...prev, demographics: { ...(prev?.demographics || DEFAULT_DEMOGRAPHIC_RULES), unlistedAllowed: v === 'yes' ? true : v === 'no' ? false : null } })); }}>
                             <option value="">Not set</option>
@@ -9195,7 +9198,7 @@ const UnifiedBankPolicyManager = () => {
                           <span>Min ₹</span>
                           <input type="number" style={{ width: '80px' }} placeholder="normal" value={policyData?.demographics?.unlistedMinSalary ?? ''}
                             onChange={(e) => { const val = e.target.value === '' ? null : Number(e.target.value); setPolicyData(prev => ({ ...prev, demographics: { ...(prev?.demographics || DEFAULT_DEMOGRAPHIC_RULES), unlistedMinSalary: val } })); }} />
-                          <span style={{ background: 'rgba(245, 130, 32, 0.15)', border: '1px solid rgba(245, 130, 32, 0.45)', color: '#fdba74', borderRadius: '6px', padding: '4px 10px', fontWeight: 700, whiteSpace: 'nowrap' }}>{activeConfigBank?.id === 'idfc' ? 'ROI = IDFC Unlisted table (Table 3)' : 'ROI = Cat D rate + 2% (fixed)'}</span>
+                          <span style={{ background: 'rgba(245, 130, 32, 0.15)', border: '1px solid rgba(245, 130, 32, 0.45)', color: '#fdba74', borderRadius: '6px', padding: '4px 10px', fontWeight: 700, whiteSpace: 'normal' }}>{activeConfigBank?.id === 'idfc' ? 'ROI = IDFC Unlisted table (Table 3)' : 'ROI = Cat D rate + 2% (fixed)'}</span>
                           <span>Max ₹</span>
                           <input type="number" style={{ width: '90px' }} placeholder="normal" value={policyData?.demographics?.unlistedMaxLoan ?? ''}
                             onChange={(e) => { const val = e.target.value === '' ? null : Number(e.target.value); setPolicyData(prev => ({ ...prev, demographics: { ...(prev?.demographics || DEFAULT_DEMOGRAPHIC_RULES), unlistedMaxLoan: val } })); }} />

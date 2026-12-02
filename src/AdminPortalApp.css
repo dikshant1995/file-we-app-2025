@@ -197,3 +197,32 @@
 @keyframes adminSpin {
   to { transform: rotate(360deg); }
 }
+
+/* One scroll only (owner 2026-12-02): the top banner + dashboard header stay fixed and only the
+   content area below them scrolls. Before, the dashboard (100vh) sat under the 44px banner, so the
+   window scrolled 44px AND the content scrolled inside it — two scrolls fighting each other. */
+@media (min-width: 769px) {
+  .admin-portal-container {
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .admin-portal-container > .admin-portal-system-banner { flex-shrink: 0; }
+  .admin-portal-container > .admin-dashboard {
+    flex: 1 1 auto;
+    height: auto;
+    min-height: 0;
+  }
+  .admin-portal-container .dashboard-container { min-height: 0; }
+  .admin-portal-container .dashboard-main {
+    height: auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+/* Phones: the page scrolls as one; the menu header (Lead Management / Bank Policy) stays pinned at the top. */
+@media (max-width: 768px) {
+  .admin-portal-container .dashboard-header.executive-header { position: sticky; top: 0; z-index: 110; }
+}

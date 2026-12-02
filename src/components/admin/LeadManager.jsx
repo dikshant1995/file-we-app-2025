@@ -528,9 +528,9 @@ const LeadManager = ({ userRole }) => {
         downloadLeadsExcel(exportData, filterSuffix);
     };
 
-    // ── Customer reports, built ahead of time ─────────────────────────────
-    // Every lead on screen gets its report PDF made in the background (one at a time, so the page
-    // stays smooth). Clicking Download / WhatsApp / Mail then uses the ready file instantly.
+    // ── Customer reports ─────────────────────────────────────────────────
+    // Made on demand (starts when the mouse rests on the Download button) and kept, so a second
+    // Download / WhatsApp / Mail of the same lead is instant.
     const reportCache = useRef(new Map()); // cacheKey -> Promise<File>
     const reportChain = useRef(Promise.resolve());
     const [readyReports, setReadyReports] = useState(() => new Set()); // cacheKeys ready
@@ -552,22 +552,8 @@ const LeadManager = ({ userRole }) => {
         );
         return job;
     };
-    // Background queue: the leads on screen, top first. Restarts when the list / filter changes.
-    useEffect(() => {
-        let stopped = false;
-        const queue = filteredLeads.slice(0, 60);
-        const idle = (fn) => (window.requestIdleCallback ? window.requestIdleCallback(fn, { timeout: 1500 }) : setTimeout(fn, 250));
-        const next = async () => {
-            if (stopped) return;
-            const lead = queue.shift();
-            if (!lead) return;
-            try { await buildReport(lead); } catch (e) { console.warn('Report pre-build failed for', lead?.id, e); }
-            if (!stopped) idle(next);
-        };
-        const start = setTimeout(() => idle(next), 800);
-        return () => { stopped = true; clearTimeout(start); };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [filteredLeads]);
+    // (No background queue: owner 2026-12-02 — building PDFs for every lead froze the dashboard for
+    // ~1.2 s every few seconds. A report is made only when you point at / click its Download or share button.)
 
     const saveFile = (file) => {
         const url = URL.createObjectURL(file);

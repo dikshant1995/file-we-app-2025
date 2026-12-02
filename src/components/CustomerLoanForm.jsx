@@ -912,7 +912,6 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
   const incentiveTotal = (parseFloat(formData.incentiveMonth1) || 0) +
     (parseFloat(formData.incentiveMonth2) || 0) +
     (parseFloat(formData.incentiveMonth3) || 0);
-  const totalIncome = parsedSalary + incentiveTotal / 3;
   const totalLoanEMI = (formData.existingLoans || []).reduce((sum, loan) => sum + (parseFloat(loan.monthlyEMI) || 0), 0);
 
   // Running personal loans with a partner bank: that bank shows a top-up instead of a fresh loan
@@ -1113,7 +1112,18 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
                   )}
                 </div>
               </div>
-              <div className="total"><span>Total Monthly Income (Basic + Avg Incentive)</span><b>{inr(totalIncome)}</b></div>
+              {/* Salary and average incentive shown apart (owner 2026-12-02): each bank counts incentive its own way,
+                  so a single "total income" would be wrong for most banks. */}
+              <div className="total incsplit">
+                <div className="iv"><small>Monthly salary</small><b>{inr(parsedSalary)}</b></div>
+                <span className="op" aria-hidden="true">+</span>
+                <div className="iv"><small>Avg. incentive / month</small><b>{incentiveTotal > 0 ? inr(incentiveTotal / 3) : '—'}</b></div>
+                <p className="incnote">
+                  {incentiveTotal > 0
+                    ? 'Each bank counts incentive its own way (some 50%, some 100%, some only your lowest month). Every offer uses that bank’s own rule.'
+                    : 'No incentive added. Your offers will be worked out on your salary.'}
+                </p>
+              </div>
             </div>
 
             {/* ── Step 3: Employment & personal profile ── */}

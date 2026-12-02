@@ -2309,3 +2309,52 @@
   box-shadow: none;
   opacity: 0.7;
 }
+
+/* Pinned bank header + tabs inside the scrolling admin content (owner 2026-12-02) */
+.config-sticky-top {
+  position: sticky;
+  top: -24px; /* sticky is measured inside the scroll area's 24px top padding: -24px pins it flush to the top edge */
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0 -8px;
+  padding: 10px 8px 12px;
+  background: #111c38; /* same as the content panel, so scrolled rows hide behind it */
+}
+@media (max-width: 768px) {
+  .config-sticky-top { position: static; margin: 0; padding: 0; background: transparent; }
+}
+
+/* Dropdowns inside policy tables: fit the cell, dark like the inputs (owner 2026-12-02) */
+.table-input-cell:has(select) { max-width: 210px; width: 100%; }
+.table-input-cell select {
+  width: 100%;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  color: #ffffff;
+  font-size: 0.85rem;
+  font-weight: 700;
+  font-family: inherit;
+  outline: none;
+  cursor: pointer;
+  padding: 2px 0;
+}
+.table-input-cell select option { background: #0f172a; color: #ffffff; }
+/* Unlisted company cell: allowed / min salary / ROI note / max loan stacked in one tidy column */
+.table-input-cell.unlisted-cell {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 6px 8px;
+  max-width: 210px;
+  width: 100%;
+  padding: 8px;
+}
+.table-input-cell.unlisted-cell > select { grid-column: 1 / -1; border-bottom: 1px solid #334155; padding-bottom: 4px; }
+.table-input-cell.unlisted-cell > input { width: 100% !important; min-width: 0; border-bottom: 1px dashed #334155; }
+.table-input-cell.unlisted-cell > span:not([style]) { white-space: nowrap; }
+.table-input-cell.unlisted-cell > span[style] { grid-column: 1 / -1; white-space: normal; line-height: 1.35; font-size: 0.74rem; text-align: center; }
+/* Value column wide enough for its dropdowns / the unlisted-company box */
+.policy-table td:has(> .table-input-cell select) { min-width: 200px; width: 200px; }
