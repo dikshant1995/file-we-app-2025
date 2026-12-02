@@ -39,7 +39,9 @@ export const HDFC_BANK_EXCEL_POLICY = {
     { category: 'Govt', slab1Foir: 50, mult1: 19, slab35kFoir: 50, mult1_35k: 22, slab2Foir: 60, mult2: 25, maxFoir: 70, mult3: 27, multiplier: 27, ccObligation: 5 }
   ],
   demographics: {
-    incentivePercent: 50, // % of average monthly incentive counted as income (dashboard: Demographic Rules)
+    incentivePercent: 50, // % of incentive counted as income — owner's sheet 2026-12-02
+    incentiveBasis: 'average', // average of the last 3 months — owner's sheet 2026-12-02
+    pfDeductionRequired: true, // salary without PF deduction → rejected — owner's sheet 2026-12-02
     // Unlisted company (not in this bank's company list) — AKSHAY BOHRA sheet, owner 2026-11-26.
     unlistedAllowed: false,
     minAge: 21,

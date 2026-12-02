@@ -3,7 +3,7 @@
   "name": "Kotak Mahindra Bank",
   "codeFile": "src/banks/kotak/calculator.js",
   "policyFile": "src/config/kotakBankPolicy.js",
-  "overview": "Kotak gives the smaller of two amounts: FOIR capacity (70% of income, Cat D 60%, minus EMIs) and multiplier capacity ((income - EMIs) x category multiplier), capped by the category maximum loan. ROI depends on category and the loan amount (below 10L / 10L-15L / 15L and above). In practice the multiplier almost always decides the amount. Same-bank rule (owner 2026-11-26): if the customer already has a running personal loan with this lender, this lender's card shows a TOP-UP (capacity minus that loan's outstanding; needs 6-12 EMIs paid) instead of a fresh or BT offer - in fresh-loan and BT requests alike. OD limits are a separate product and are not affected. BT type not allowed (owner 2026-11-27): when the customer selects a BT type this lender does not take (count 0 on the dashboard, e.g. credit-card BT), the lender is still shown in the results, marked not allowed with the reason - it is no longer hidden. Card dues that are NOT transferred always count as an obligation (card obligation % of outstanding), whether or not the lender allows card BT.",
+  "overview": "Kotak gives the smaller of two amounts: FOIR capacity (70% of income, Cat D 60%, minus EMIs) and multiplier capacity ((income - EMIs) x category multiplier), capped by the category maximum loan. ROI depends on category and the loan amount (below 10L / 10L-15L / 15L and above). In practice the multiplier almost always decides the amount. Same-bank rule (owner 2026-11-26): if the customer already has a running personal loan with this lender, this lender's card shows a TOP-UP (capacity minus that loan's outstanding; needs 6-12 EMIs paid) instead of a fresh or BT offer - in fresh-loan and BT requests alike. OD limits are a separate product and are not affected. BT type not allowed (owner 2026-11-27): when the customer selects a BT type this lender does not take (count 0 on the dashboard, e.g. credit-card BT), the lender is still shown in the results, marked not allowed with the reason - it is no longer hidden. Card dues that are NOT transferred always count as an obligation (card obligation % of outstanding), whether or not the lender allows card BT. PF deduction required (owner 2026-12-02): a customer who answers No to PF deduction is rejected; a blank answer passes.",
   "flowchart": [
     {
       "type": "start",
@@ -17,6 +17,11 @@
       "type": "decision",
       "text": "Company not on caution list (CAT/CSC Caution)?",
       "no": "Reject: caution company"
+    },
+    {
+      "type": "decision",
+      "text": "Salary has PF deduction? (dashboard 'PF deduction required' = Yes; only an answer of No rejects, a blank answer passes)",
+      "no": "Reject: Kotak needs a salary with PF deduction"
     },
     {
       "type": "decision",
@@ -61,7 +66,7 @@
     },
     {
       "type": "process",
-      "text": "Income = salary + 100% of incentive (demographics.incentivePercent)"
+      "text": "Income = salary + 100% of the average incentive of the last 3 months; no cap (demographics.incentivePercent / incentiveBasis)"
     },
     {
       "type": "process",
@@ -242,6 +247,7 @@
       "no": 2,
       "title": "Basic eligibility checks",
       "dependsOn": [
+        "PF deduction (yes / no)",
         "Age",
         "Net salary",
         "CIBIL",
@@ -250,7 +256,7 @@
       ],
       "source": "policy.demographics (hint: Demographic & Age Rules) + calculator constant MIN_SALARY_BY_CATEGORY",
       "code": "realLoanService.js:273-289; policyHelpers.js:175 ageLimits (dashboardRules); kotak/calculator.js:20, 28-34; policyHelpers.js:214 experienceGate",
-      "how": "In this order: (a) Cash salary: Kotak has no cash-salary rule, so cash salary is accepted. (b) Age: rejected if age < 21 (demographics.minAge) or age > 60 (demographics.maxAge). Age 21 and 60 pass. The same max age is used for government and private (no separate govt max). (c) CIBIL: demographics.minCibilScore is 0, so the CIBIL check never runs. (d) Minimum salary: Cat C and Cat D need 35,000 (code constant); all other categories use demographics.minSalary 25,000. Rejected if salary < the minimum (salary equal to it passes). Incentive is not added here. (e) Experience: only months in the current company is checked: rejected if < 1 (demographics.minExperienceCurrent). Total experience is NOT checked. From the website form: 'below 3 months' = 2 months, '3-24 months' = 12, 'above 24 months' = 25, so all pass.",
+      "how": "PF (checked first, right after the caution check and before the BT checks; owner 2026-12-02): dashboard 'PF deduction required' = Yes, so a customer who answered No to PF deduction is rejected; a blank answer passes. Then: In this order: (a) Cash salary: Kotak has no cash-salary rule, so cash salary is accepted. (b) Age: rejected if age < 21 (demographics.minAge) or age > 60 (demographics.maxAge). Age 21 and 60 pass. The same max age is used for government and private (no separate govt max). (c) CIBIL: demographics.minCibilScore is 0, so the CIBIL check never runs. (d) Minimum salary: Cat C and Cat D need 35,000 (code constant); all other categories use demographics.minSalary 25,000. Rejected if salary < the minimum (salary equal to it passes). Incentive is not added here. (e) Experience: only months in the current company is checked: rejected if < 1 (demographics.minExperienceCurrent). Total experience is NOT checked. From the website form: 'below 3 months' = 2 months, '3-24 months' = 12, 'above 24 months' = 25, so all pass.",
       "table": {
         "headers": [
           "Check",
@@ -258,6 +264,11 @@
           "Comes from"
         ],
         "rows": [
+          [
+            "PF deduction",
+            "required: answer 'No' rejected (blank passes)",
+            "policy.demographics.pfDeductionRequired"
+          ],
           [
             "Minimum age",
             "21 (age < 21 rejected)",
@@ -350,11 +361,11 @@
       "title": "Income counted",
       "dependsOn": [
         "Net salary",
-        "Average monthly incentive"
+        "Incentive of the last 3 months (average counted)"
       ],
-      "source": "policy.demographics.incentivePercent = 100",
-      "code": "realLoanService.js:291-295; policyHelpers.js:179 incentivePercent",
-      "how": "Income = net salary + round(average incentive x 100%). So the full incentive is counted. This income is used for FOIR slab, FOIR amount and multiplier.",
+      "source": "policy.demographics.incentivePercent = 100; incentiveBasis = average; incentiveMaxPercentOfSalary not set (no cap)",
+      "code": "realLoanService.js:365-374 (evaluateLender income); realLoanService.js:183-188 (averageIncentive / minIncentive); policyHelpers.js:179 incentivePercent",
+      "how": "Income = net salary + round(average incentive of the last 3 months × 100%) (dashboard incentiveBasis = average, owner 2026-12-02). No cap on the counted incentive (incentiveMaxPercentOfSalary not set). This income is used for FOIR slab, FOIR amount and multiplier.",
       "table": {
         "headers": [
           "Item",
@@ -364,6 +375,14 @@
           [
             "Incentive counted",
             "100%"
+          ],
+          [
+            "Incentive basis",
+            "Average of last 3 months"
+          ],
+          [
+            "Incentive cap",
+            "none"
           ]
         ]
       },

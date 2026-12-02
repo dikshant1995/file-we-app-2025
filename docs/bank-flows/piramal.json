@@ -3,7 +3,7 @@
   "name": "Piramal Finance",
   "codeFile": "src/banks/piramal/calculator.js",
   "policyFile": "src/config/piramalBankPolicy.js",
-  "overview": "Piramal decides FOIR and multiplier from a CIBIL band table (5 bands). Inside a band, FOIR depends on income (below ₹35K, ₹35K to below ₹40K, ₹40K or more) and the multiplier depends on the category group (Super A/A, B/C, Govt, others). ROI is one fixed rate per category for any amount. PF deduction is required, a running Piramal loan is rejected, and a credit-card BT must include a PL BT. Same-bank rule (owner 2026-11-26): if the customer already has a running personal loan with this lender, this lender's card shows a TOP-UP (capacity minus that loan's outstanding; needs 6-12 EMIs paid) instead of a fresh or BT offer - in fresh-loan and BT requests alike. OD limits are a separate product and are not affected. BT type not allowed (owner 2026-11-27): when the customer selects a BT type this lender does not take (count 0 on the dashboard, e.g. credit-card BT), the lender is still shown in the results, marked not allowed with the reason - it is no longer hidden. Card dues that are NOT transferred always count as an obligation (card obligation % of outstanding), whether or not the lender allows card BT.",
+  "overview": "Piramal decides FOIR and multiplier from a CIBIL band table (5 bands). Inside a band, FOIR depends on income (below ₹35K, ₹35K to below ₹40K, ₹40K or more) and the multiplier depends on the category group (Super A/A, B/C, Govt, others). ROI is one fixed rate per category for any amount. PF deduction is required (dashboard Yes; owner 2026-12-02: answer No rejected, blank passes), a running Piramal loan is rejected, and a credit-card BT must include a PL BT. Same-bank rule (owner 2026-11-26): if the customer already has a running personal loan with this lender, this lender's card shows a TOP-UP (capacity minus that loan's outstanding; needs 6-12 EMIs paid) instead of a fresh or BT offer - in fresh-loan and BT requests alike. OD limits are a separate product and are not affected. BT type not allowed (owner 2026-11-27): when the customer selects a BT type this lender does not take (count 0 on the dashboard, e.g. credit-card BT), the lender is still shown in the results, marked not allowed with the reason - it is no longer hidden. Card dues that are NOT transferred always count as an obligation (card obligation % of outstanding), whether or not the lender allows card BT.",
   "flowchart": [
     {
       "type": "start",
@@ -19,6 +19,11 @@
       "type": "decision",
       "text": "Category is not Caution?",
       "no": "Reject: company on caution / negative list"
+    },
+    {
+      "type": "decision",
+      "text": "Salary has PF deduction? (dashboard 'PF deduction required' = Yes; only an answer of No rejects, a blank answer passes)",
+      "no": "Reject: Piramal Finance needs a salary with PF deduction"
     },
     {
       "type": "decision",
@@ -58,17 +63,12 @@
     },
     {
       "type": "decision",
-      "text": "PF deduction not answered No? (code)",
-      "no": "Reject: PF deduction needed"
-    },
-    {
-      "type": "decision",
       "text": "Experience: total ≥ 12 months and current ≥ 12 months (code)?",
       "no": "Reject: not enough experience"
     },
     {
       "type": "process",
-      "text": "Income = basic salary + incentive × 100%"
+      "text": "Income = basic salary + 100% of the average incentive of the last 3 months; no cap"
     },
     {
       "type": "process",
@@ -181,17 +181,17 @@
       "no": 2,
       "title": "Basic eligibility checks (age, minimum salary, CIBIL, work experience, lender-specific rejections)",
       "dependsOn": [
+        "PF deduction (yes / no)",
         "Age",
         "Basic salary",
         "CIBIL",
-        "PF deduction (yes / no)",
         "Existing loan lenders",
         "Work experience",
         "BT mode"
       ],
       "source": "policy.demographics minAge, maxAge, minSalary, minCibilScore, minExperienceTotal + calculator constants. Hint: Demographic & Age Rules tab.",
       "code": "evaluateLender realLoanService.js:238-289; rules.checkEligibility piramal/calculator.js:66-72",
-      "how": "The checks run in this order. The first failure rejects. (a) Cash salary: no rule, so it is accepted. (b) Age < 21 or > 63 → reject. dashboardRules uses maxAge 63 for EVERYONE, private and government. (c) CIBIL: minimum 0, so there is NO CIBIL gate. Low CIBIL only lowers FOIR and multiplier (steps 5-6). (d) Basic salary < ₹22,000 → reject (demographics.minSalary). (e) PF: reject only if the customer explicitly answered 'no PF deduction' (hasPfDeduction = false). A blank answer passes. (f) NOT in BT mode: if a running loan's lender text contains 'piramal' → reject. In BT mode this check is skipped completely. (g) Total experience < 12 months or current-company experience < 12 months (constant) → reject. From the form option: below_3m = 2 (fails), 3m_to_24m = 12 (passes both), above_24m = 25.",
+      "how": "PF (checked first, right after the caution check and before the BT checks; owner 2026-12-02): dashboard 'PF deduction required' = Yes, so a customer who answered No to PF deduction is rejected; a blank answer passes. Then: The checks run in this order. The first failure rejects. (a) Cash salary: no rule, so it is accepted. (b) Age < 21 or > 63 → reject. dashboardRules uses maxAge 63 for EVERYONE, private and government. (c) CIBIL: minimum 0, so there is NO CIBIL gate. Low CIBIL only lowers FOIR and multiplier (steps 5-6). (d) Basic salary < ₹22,000 → reject (demographics.minSalary). (e) PF: checked earlier by the shared engine (see above); the old code constant PF_MANDATORY is removed. (f) NOT in BT mode: if a running loan's lender text contains 'piramal' → reject. In BT mode this check is skipped completely. (g) Total experience < 12 months or current-company experience < 12 months (constant) → reject. From the form option: below_3m = 2 (fails), 3m_to_24m = 12 (passes both), above_24m = 25.",
       "table": {
         "headers": [
           "Check",
@@ -200,6 +200,12 @@
           "Read from"
         ],
         "rows": [
+          [
+            "PF deduction",
+            "required",
+            "customer answered No (blank passes)",
+            "demographics.pfDeductionRequired"
+          ],
           [
             "Minimum age",
             "21",
@@ -223,12 +229,6 @@
             "₹22,000",
             "basic < 22,000",
             "demographics.minSalary"
-          ],
-          [
-            "PF deduction",
-            "required",
-            "customer answered No",
-            "constant PF_MANDATORY (demographics.pfMandatory not read)"
           ],
           [
             "Running Piramal loan (non-BT only)",
@@ -313,11 +313,11 @@
       "title": "Income counted (salary + incentive %)",
       "dependsOn": [
         "Basic salary",
-        "Average incentive"
+        "Incentive of the last 3 months (average counted)"
       ],
-      "source": "policy.demographics.incentivePercent = 0.",
-      "code": "realLoanService.js:292-295",
-      "how": "Income = basic salary + 0% of incentive, so income = basic salary.",
+      "source": "policy.demographics.incentivePercent = 100; incentiveBasis = average; incentiveMaxPercentOfSalary not set (no cap)",
+      "code": "realLoanService.js:365-374 (evaluateLender income); realLoanService.js:183-188 (averageIncentive / minIncentive); policyHelpers.js:179 incentivePercent",
+      "how": "Income = basic salary + round(average incentive of the last 3 months × 100%) (dashboard incentiveBasis = average, owner 2026-12-02). No cap on the counted incentive (incentiveMaxPercentOfSalary not set). This income picks the FOIR income band (below ₹35K, ₹35K to below ₹40K, ₹40K or more) and the FOIR / multiplier amounts.",
       "table": {
         "headers": [
           "Item",
@@ -326,7 +326,15 @@
         "rows": [
           [
             "Incentive counted",
-            "0%"
+            "100%"
+          ],
+          [
+            "Incentive basis",
+            "Average of last 3 months"
+          ],
+          [
+            "Incentive cap",
+            "none"
           ]
         ]
       },
@@ -663,7 +671,7 @@
     "profile": "Company in list as 'CAT C'. Basic salary ₹50,000, age 30, CIBIL 780, experience above 24 months, PF not answered. Form EMI ₹8,000, card outstanding ₹60,000. Term loan, no BT.",
     "walkthrough": [
       "Step 1: CAT C → C.",
-      "Step 2: age 30 within 21-63, 50,000 ≥ 22,000, PF not 'No', no Piramal loan, experience 25 ≥ 12 / 12. Passes.",
+      "Step 2: age 30 within 21-63, 50,000 ≥ 22,000, PF not answered (blank passes), no Piramal loan, experience 25 ≥ 12 / 12. Passes.",
       "Step 4: income ₹50,000.",
       "Step 5: CIBIL 780 → band '775 – 800+'. Income ≥ 40,000 → highFoir 70%. FOIR limit ₹35,000.",
       "Step 6: C → catBCMult = 22.",
@@ -719,12 +727,6 @@
       "dashboardStatus": "not on dashboard (minExperienceCurrent = 12 not read)"
     },
     {
-      "rule": "PF deduction mandatory",
-      "value": "on",
-      "where": "calculator.js constant PF_MANDATORY",
-      "dashboardStatus": "not read from demographics.pfMandatory"
-    },
-    {
       "rule": "Card BT only with at least 1 PL BT",
       "value": "on",
       "where": "calculator.js constant REQUIRE_PL_BT_WITH_CC_BT",
@@ -756,7 +758,7 @@
     "The per-category foirMultiplier table (slab1Foir / maxFoir / multiplier) and salaryFoirSlabs are not used at all. Only the CIBIL ventile table counts.",
     "Max age is 63 for private employees too, but private retirement is 60. Private customers aged 60-63 pass the age check, then are rejected by retirement (oldest workable private age is 59).",
     "In BT mode the 'existing Piramal loan' check is skipped, even for a Piramal loan that is not being transferred.",
-    "PF is rejected only when the customer explicitly says No. A blank answer passes.",
+    "PF deduction is required for Piramal (dashboard Yes): only an explicit No is rejected, a blank answer passes. Correct?",
     "Blank CIBIL is treated like NTC (lowest band, 7.5× for A). Is that intended?",
     "No CIBIL minimum: even CIBIL 300 is accepted, at the lowest band.",
     "The 35K / 40K FOIR income limits are code constants. Please confirm them against the Excel."

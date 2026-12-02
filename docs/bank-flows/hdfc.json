@@ -3,7 +3,7 @@
   "name": "HDFC Bank",
   "codeFile": "src/banks/hdfc/calculator.js",
   "policyFile": "src/config/hdfcBankPolicy.js",
-  "overview": "HDFC uses BOTH a FOIR limit and a salary multiplier. The code picks the FOIR % and the multiplier from the customer's category row and income (4 income slabs: below ₹35K, ₹35K–₹50K, ₹50K–₹75K, ₹75K and above). The loan is the lowest of: FOIR capacity, multiplier capacity and the ₹75 lakh cap. The interest rate depends only on category and loan amount (not on CIBIL or salary). Same-bank rule (owner 2026-11-26): if the customer already has a running personal loan with this lender, this lender's card shows a TOP-UP (capacity minus that loan's outstanding; needs 6-12 EMIs paid) instead of a fresh or BT offer - in fresh-loan and BT requests alike. OD limits are a separate product and are not affected. BT type not allowed (owner 2026-11-27): when the customer selects a BT type this lender does not take (count 0 on the dashboard, e.g. credit-card BT), the lender is still shown in the results, marked not allowed with the reason - it is no longer hidden. Card dues that are NOT transferred always count as an obligation (card obligation % of outstanding), whether or not the lender allows card BT.",
+  "overview": "HDFC uses BOTH a FOIR limit and a salary multiplier. The code picks the FOIR % and the multiplier from the customer's category row and income (4 income slabs: below ₹35K, ₹35K–₹50K, ₹50K–₹75K, ₹75K and above). The loan is the lowest of: FOIR capacity, multiplier capacity and the ₹75 lakh cap. The interest rate depends only on category and loan amount (not on CIBIL or salary). Same-bank rule (owner 2026-11-26): if the customer already has a running personal loan with this lender, this lender's card shows a TOP-UP (capacity minus that loan's outstanding; needs 6-12 EMIs paid) instead of a fresh or BT offer - in fresh-loan and BT requests alike. OD limits are a separate product and are not affected. BT type not allowed (owner 2026-11-27): when the customer selects a BT type this lender does not take (count 0 on the dashboard, e.g. credit-card BT), the lender is still shown in the results, marked not allowed with the reason - it is no longer hidden. Card dues that are NOT transferred always count as an obligation (card obligation % of outstanding), whether or not the lender allows card BT. PF deduction required (owner 2026-12-02): a customer who answers No to PF deduction is rejected; a blank answer passes.",
   "steps": [
     {
       "no": 1,
@@ -66,6 +66,7 @@
       "no": 2,
       "title": "Basic eligibility checks (age, minimum salary, CIBIL, work experience, any lender-specific rejections)",
       "dependsOn": [
+        "PF deduction (yes / no)",
         "Age",
         "Basic (net) salary",
         "CIBIL score",
@@ -74,7 +75,7 @@
       ],
       "source": "policy.demographics (minAge, maxAge, minCibilScore, minSalary, minExperienceTotal) + calculator constant REJECT_IF_EXISTING_HDFC_LOAN. Hint: dashboard → Demographic & Age Rules.",
       "code": "realLoanService.js:273-289; policyHelpers.js:172 dashboardRules.minSalary, :175 ageLimits; hdfc/calculator.js:28 checkEligibility; policyHelpers.js:214 experienceGate, :225 hasLoanWith",
-      "how": "Checks run in this order and stop at the first failure. (a) Cash salary: HDFC has no cash-salary rule, so cash salary is NOT rejected. (b) Age: reject if age < 21 (demographics.minAge) or age > 60 (demographics.maxAge). Same max age for government (maxAgeGovt is not read). (c) CIBIL: demographics.minCibilScore = 0, so the code does NO CIBIL check at all for HDFC (any score, NTC or blank passes). (d) Minimum salary: reject if BASIC salary (incentive not added) < ₹25,000 (demographics.minSalary). Same for every category; the minSalary column in Loan Capping is not read. (e) Existing HDFC loan: if any existing loan bank name or existing loan lender name contains 'hdfc', reject. (f) Experience: reject if total experience < 12 months (demographics.minExperienceTotal). Months in current company are NOT checked. The form gives experience as a choice: 'below 3 months' = 2 months, '3–24 months' = 12, 'above 24 months' = 25, so only 'below 3 months' fails. (g) Retirement (applied later in step 8): at age 60 the customer is rejected, so the real maximum age is 59.",
+      "how": "PF (checked first, right after the caution check and before the BT checks; owner 2026-12-02): dashboard 'PF deduction required' = Yes, so a customer who answered No to PF deduction is rejected; a blank answer passes. Then: Checks run in this order and stop at the first failure. (a) Cash salary: HDFC has no cash-salary rule, so cash salary is NOT rejected. (b) Age: reject if age < 21 (demographics.minAge) or age > 60 (demographics.maxAge). Same max age for government (maxAgeGovt is not read). (c) CIBIL: demographics.minCibilScore = 0, so the code does NO CIBIL check at all for HDFC (any score, NTC or blank passes). (d) Minimum salary: reject if BASIC salary (incentive not added) < ₹25,000 (demographics.minSalary). Same for every category; the minSalary column in Loan Capping is not read. (e) Existing HDFC loan: if any existing loan bank name or existing loan lender name contains 'hdfc', reject. (f) Experience: reject if total experience < 12 months (demographics.minExperienceTotal). Months in current company are NOT checked. The form gives experience as a choice: 'below 3 months' = 2 months, '3–24 months' = 12, 'above 24 months' = 25, so only 'below 3 months' fails. (g) Retirement (applied later in step 8): at age 60 the customer is rejected, so the real maximum age is 59.",
       "table": {
         "headers": [
           "Check",
@@ -82,6 +83,11 @@
           "Value used"
         ],
         "rows": [
+          [
+            "PF deduction",
+            "answered No → reject (blank passes)",
+            "required (demographics.pfDeductionRequired = Yes)"
+          ],
           [
             "Minimum age",
             "age < value → reject",
@@ -170,11 +176,11 @@
       "title": "Income counted (salary + incentive %)",
       "dependsOn": [
         "Basic salary",
-        "Average monthly incentive"
+        "Incentive of the last 3 months (average counted)"
       ],
-      "source": "policy.demographics.incentivePercent = 50",
-      "code": "realLoanService.js:291-295; policyHelpers.js:179 dashboardRules.incentivePercent",
-      "how": "Income = basic salary + round(average incentive × 50 / 100). This income is used for FOIR, multiplier and the income slabs. The minimum-salary check in step 2 uses basic salary only.",
+      "source": "policy.demographics.incentivePercent = 50; incentiveBasis = average; incentiveMaxPercentOfSalary not set (no cap)",
+      "code": "realLoanService.js:365-374 (evaluateLender income); realLoanService.js:183-188 (averageIncentive / minIncentive); policyHelpers.js:179 incentivePercent",
+      "how": "Income = basic salary + round(average incentive of the last 3 months × 50%) (dashboard incentiveBasis = average, owner 2026-12-02). No cap on the counted incentive (incentiveMaxPercentOfSalary not set). This income is used for FOIR, multiplier and the income slabs. The minimum-salary check in step 2 uses basic salary only.",
       "table": {
         "headers": [
           "Item",
@@ -184,6 +190,14 @@
           [
             "Incentive counted",
             "50%"
+          ],
+          [
+            "Incentive basis",
+            "Average of last 3 months"
+          ],
+          [
+            "Incentive cap",
+            "none"
           ]
         ]
       },
@@ -579,6 +593,11 @@
     },
     {
       "type": "decision",
+      "text": "Salary has PF deduction? (dashboard 'PF deduction required' = Yes; only an answer of No rejects, a blank answer passes)",
+      "no": "Reject: HDFC needs a salary with PF deduction"
+    },
+    {
+      "type": "decision",
       "text": "If BT list has a HDFC loan: this card becomes a Top-up from HDFC (EMIs paid 6–12+?)",
       "no": "Yes but EMIs < 6–12 → Top-up card: not eligible. Top-up cards are shown last",
       "yes": "No HDFC loan in BT → continue"
@@ -615,7 +634,7 @@
     },
     {
       "type": "process",
-      "text": "Income = basic salary + 50% of average incentive"
+      "text": "Income = basic salary + 50% of the average incentive of the last 3 months; no cap"
     },
     {
       "type": "process",

@@ -33,7 +33,9 @@ export const IDFC_BANK_EXCEL_POLICY = {
     { category: 'Govt', slab1Foir: 60, slab2Foir: 60, slab3Foir: 65, maxFoir: 70, multiplier: 27, multiplierAbove75k: 27, multiplier50kTo75k: 25, multiplierBelow50k: 23, ccObligation: 5 }
   ],
   demographics: {
-    incentivePercent: 100, // % of average monthly incentive counted as income (dashboard: Demographic Rules)
+    incentivePercent: 50, // % of incentive counted as income — owner's sheet 2026-12-02
+    incentiveBasis: 'average', // average of the last 3 months — owner's sheet 2026-12-02
+    pfDeductionRequired: false, // works without PF deduction — owner's sheet 2026-12-02
     // Unlisted company (owner 2026-11-26): allowed — IDFC Excel has an Unlisted ROI table (rough assumption).
     // ROI = IDFC's own Unlisted base table, no +2% (owner 2026-11-27: +2% only where the bank has no unlisted detail).
     // FOIR / multiplier from the D row, max ₹15L (Cat D cap).

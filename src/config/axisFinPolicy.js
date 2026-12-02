@@ -50,7 +50,9 @@ export const AXIS_FINANCE_EXCEL_POLICY = {
 
   // Section 1: DEMOGRAPHIC AND AGE ELIGIBILITY CRITERIA
   demographics: {
-    incentivePercent: 100, // % of average incentive (6-month average) counted as income — AKSHAY BOHRA sheet (owner 2026-11-26)
+    incentivePercent: 100, // % of incentive counted as income — owner's sheet 2026-12-02
+    incentiveBasis: 'average', // average of the last 3 months — owner's sheet 2026-12-02
+    pfDeductionRequired: false, // works without PF deduction — owner's sheet 2026-12-02
     // Unlisted company (not in this bank's company list) — AKSHAY BOHRA sheet, owner 2026-11-26.
     unlistedAllowed: false,
     minAge: 21,

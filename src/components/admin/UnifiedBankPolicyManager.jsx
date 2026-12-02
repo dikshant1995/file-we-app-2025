@@ -9135,7 +9135,37 @@ const UnifiedBankPolicyManager = () => {
                         </div>
                       </td>
                       <td>{Number(policyData?.demographics?.incentivePercent) > 0 ? `${policyData.demographics.incentivePercent}%` : 'No — not counted'}</td>
-                      <td>Share of the customer's average monthly incentive added to salary for eligibility (0% = salary only, 100% = full incentive). Source: AKSHAY BOHRA sheet</td>
+                      <td>Share of the customer's monthly incentive (average or lowest month, see Incentive Basis) added to salary for eligibility (0% = salary only, 100% = full incentive). Source: owner's sheet 2026-12-02</td>
+                    </tr>
+                    {Number(policyData?.demographics?.incentivePercent) > 0 && (
+                    <tr>
+                      <td><strong>Incentive Basis</strong></td>
+                      <td>
+                        <div className="table-input-cell">
+                          <select value={policyData?.demographics?.incentiveBasis === 'minimum' ? 'minimum' : 'average'}
+                            onChange={(e) => { const v = e.target.value; setPolicyData(prev => ({ ...prev, demographics: { ...(prev?.demographics || DEFAULT_DEMOGRAPHIC_RULES), incentiveBasis: v } })); }}>
+                            <option value="average">Average of 3 months</option>
+                            <option value="minimum">Minimum (lowest month)</option>
+                          </select>
+                        </div>
+                      </td>
+                      <td>{policyData?.demographics?.incentiveBasis === 'minimum' ? 'Lowest of last 3 months' : 'Average of last 3 months'}</td>
+                      <td>Which incentive figure the % above is applied to: the average of the last 3 months, or the lowest of the 3 months. Source: owner's sheet 2026-12-02</td>
+                    </tr>
+                    )}
+                    <tr>
+                      <td><strong>PF Deduction Required</strong></td>
+                      <td>
+                        <div className="table-input-cell">
+                          <select value={policyData?.demographics?.pfDeductionRequired === true ? 'yes' : 'no'}
+                            onChange={(e) => { const v = e.target.value === 'yes'; setPolicyData(prev => ({ ...prev, demographics: { ...(prev?.demographics || DEFAULT_DEMOGRAPHIC_RULES), pfDeductionRequired: v } })); }}>
+                            <option value="no">No — works without PF</option>
+                            <option value="yes">Yes — PF must be deducted</option>
+                          </select>
+                        </div>
+                      </td>
+                      <td>{policyData?.demographics?.pfDeductionRequired === true ? 'Yes — no PF → rejected' : 'No — works without PF'}</td>
+                      <td>Yes = customer whose salary has no PF deduction is rejected by this bank. No = bank works without PF deduction. Source: owner's sheet 2026-12-02</td>
                     </tr>
                     {/* The cap only makes sense when the bank counts incentive at all (0% = not counted → row hidden) */}
                     {Number(policyData?.demographics?.incentivePercent) > 0 && (
@@ -9149,7 +9179,7 @@ const UnifiedBankPolicyManager = () => {
                         </div>
                       </td>
                       <td>{policyData?.demographics?.incentiveMaxPercentOfSalary ? `${policyData.demographics.incentiveMaxPercentOfSalary}% of salary` : 'No cap — full counted incentive'}</td>
-                      <td>Counted incentive never more than this share of salary (Poonawalla: 25% of salary). Empty = no cap. This row applies only when incentive is counted</td>
+                      <td>Counted incentive never more than this share of salary. Empty = no cap. This row applies only when incentive is counted</td>
                     </tr>
                     )}
                     <tr>

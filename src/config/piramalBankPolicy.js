@@ -44,7 +44,9 @@ export const PIRAMAL_BANK_EXCEL_POLICY = {
     { cibilRange: '775 – 800+', ventileBand: 'V13-V20', roi: 11.99, minCibil: 775, maxCibil: 900, lowFoir: 50, medFoir: 65, highFoir: 70, eliteMult: 30, catBCMult: 22, govtHighNmiMult: 20, govtLowNmiMult: 15, btGovtHighNmiMult: 24, othersMult: 18 }
   ],
   demographics: {
-    incentivePercent: 100, // % of average incentive counted as income — AKSHAY BOHRA sheet (owner 2026-11-26)
+    incentivePercent: 100, // % of incentive counted as income — owner's sheet 2026-12-02
+    incentiveBasis: 'average', // average of the last 3 months — owner's sheet 2026-12-02
+    pfDeductionRequired: true, // salary without PF deduction → rejected — owner 2026-12-02
     // Unlisted company (not in this bank's company list) — AKSHAY BOHRA sheet, owner 2026-11-26.
     unlistedAllowed: true, unlistedRoiPremium: 2, // ROI = Cat D rate + 2%
     unlistedMaxLoan: 1500000,

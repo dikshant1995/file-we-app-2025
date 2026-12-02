@@ -66,7 +66,7 @@
     },
     {
       "type": "process",
-      "text": "Income = salary + incentive × 100% (demographics.incentivePercent = 0)"
+      "text": "Income = salary + 100% of the average incentive of the last 3 months; no cap (demographics.incentivePercent = 100)"
     },
     {
       "type": "process",
@@ -307,11 +307,11 @@
       "title": "Income counted",
       "dependsOn": [
         "Net salary",
-        "Incentive"
+        "Incentive of the last 3 months (average counted)"
       ],
-      "source": "policy.demographics.incentivePercent = 0",
-      "code": "realLoanService.js:291-295",
-      "how": "Income = salary + 0% of incentive, so incentive is ignored.",
+      "source": "policy.demographics.incentivePercent = 100; incentiveBasis = average; incentiveMaxPercentOfSalary not set (no cap)",
+      "code": "realLoanService.js:365-374 (evaluateLender income); realLoanService.js:183-188 (averageIncentive / minIncentive); policyHelpers.js:179 incentivePercent",
+      "how": "Income = salary + round(average incentive of the last 3 months × 100%) (dashboard incentiveBasis = average, owner 2026-12-02). No cap on the counted incentive (incentiveMaxPercentOfSalary not set). This income is used for the FOIR slab, FOIR amount and multiplier, and for the job-stability waiver test (income > 50,000; that test always uses the 3-month average).",
       "table": {
         "headers": [
           "Item",
@@ -320,7 +320,15 @@
         "rows": [
           [
             "Incentive counted",
-            "0%"
+            "100%"
+          ],
+          [
+            "Incentive basis",
+            "Average of last 3 months"
+          ],
+          [
+            "Incentive cap",
+            "none"
           ]
         ]
       },
@@ -738,6 +746,6 @@
     "A loan of exactly 20L gets 14% but 20L + 1 rupee gets 12%. Should exactly 20L get 12%?",
     "Any existing loan whose bank name contains 'tata' blocks the customer (not only Tata Capital personal loans). Intended?",
     "Companies labelled 'Government Sector' get Govt rates/multipliers but still the private max age 58 and retirement 58. Intended?",
-    "Incentive counted is 0%. Correct?"
+    "Incentive counted is 100% of the 3-month average (owner 2026-12-02). Correct?"
   ]
 }

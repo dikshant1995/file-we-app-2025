@@ -72,7 +72,9 @@ export const LNT_BANK_EXCEL_POLICY = {
     }
   ],
   demographics: {
-    incentivePercent: 0, // incentive not counted (not given in AKSHAY BOHRA sheet → No, owner 2026-11-26)
+    incentivePercent: 100, // % of incentive counted as income — owner's sheet 2026-12-02
+    incentiveBasis: 'average', // average of the last 3 months — owner's sheet 2026-12-02
+    pfDeductionRequired: false, // works without PF deduction — owner's sheet 2026-12-02
     // Unlisted company (not in this bank's company list) — AKSHAY BOHRA sheet, owner 2026-11-26.
     unlistedAllowed: true, unlistedRoiPremium: 2, // ROI = Cat D rate + 2%
     unlistedMinSalary: 25000, unlistedMinSalaryUnder30: 30000, // age below 30 → 30K

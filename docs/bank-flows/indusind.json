@@ -63,7 +63,7 @@
     },
     {
       "type": "process",
-      "text": "Income = basic salary + 100% of incentive"
+      "text": "Income = basic salary + 100% of the LOWEST month's incentive of the last 3 months (average if months not given); no cap"
     },
     {
       "type": "process",
@@ -288,11 +288,11 @@
       "title": "Income counted (salary + incentive %)",
       "dependsOn": [
         "Basic salary",
-        "Average incentive"
+        "Incentive of the last 3 months (lowest month counted)"
       ],
-      "source": "policy.demographics.incentivePercent = 100.",
-      "code": "realLoanService.js:292-295",
-      "how": "Income = basic salary + 100% of average incentive. This income decides the FOIR slab, the multiplier slab, the FOIR limit and the multiplier amount. The minimum-salary check uses basic salary only.",
+      "source": "policy.demographics.incentivePercent = 100; incentiveBasis = minimum (lowest month); incentiveMaxPercentOfSalary not set (no cap)",
+      "code": "realLoanService.js:365-374 (evaluateLender income); realLoanService.js:183-188 (averageIncentive / minIncentive); policyHelpers.js:179 incentivePercent",
+      "how": "Income = basic salary + round(LOWEST of the last 3 months' incentive × 100%) (dashboard incentiveBasis = lowest month, owner 2026-12-02). If the 3 months are not given, the average incentive is used. No cap on the counted incentive (incentiveMaxPercentOfSalary not set). This income decides the FOIR slab, the multiplier slab, the FOIR limit and the multiplier amount. The minimum-salary check uses basic salary only. Example: incentives 8,000 / 12,000 / 10,000 -> 8,000 is counted.",
       "table": {
         "headers": [
           "Item",
@@ -302,6 +302,14 @@
           [
             "Incentive counted",
             "100%"
+          ],
+          [
+            "Incentive basis",
+            "Lowest of last 3 months (average if months not given)"
+          ],
+          [
+            "Incentive cap",
+            "none"
           ]
         ]
       },

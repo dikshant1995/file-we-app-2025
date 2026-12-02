@@ -181,6 +181,11 @@ export const buildProfile = (userData) => {
     isGovt: userData.employmentType === 'government',
     basicSalary,
     averageIncentive: toNum(userData.averageIncentive),
+    // Lowest of the last 3 months' incentive (banks that count the minimum month). Null when the months are unknown.
+    minIncentive: (() => {
+      const m = [userData.incentiveMonth1, userData.incentiveMonth2, userData.incentiveMonth3].map(num);
+      return m.every(v => v === null) ? null : Math.min(...m.map(v => v ?? 0));
+    })(),
     age: num(userData.age),
     cibil,
     isNtc: cibil === -1 || cibil === 0,
@@ -252,6 +257,11 @@ export const evaluateLender = (rules, ctx) => {
   }
 
   // (Owner 2026-11-27: the form no longer asks how salary is received, so there is no cash-salary check.)
+
+  // PF: owner 2026-12-02 — banks marked "PF deduction required" on the dashboard reject a salary without PF deduction.
+  if (d.pfDeductionRequired === true && ctx.hasPfDeduction === false) {
+    return reject(ctx, `${ctx.lenderName} needs a salary with PF deduction.`);
+  }
 
   // 2. Balance-transfer gates
   if (ctx.isBTMode) {
@@ -354,9 +364,12 @@ export const evaluateLender = (rules, ctx) => {
 
   // 4. Income the lender counts
   const incentivePct = rules.incentivePercent(ctx) ?? 0;
+  // Incentive basis (dashboard): 'average' of the last 3 months (default) or the 'minimum' (lowest) month.
+  const incentiveBasis = d.incentiveBasis === 'minimum' ? 'minimum' : 'average';
+  const incentiveBase = incentiveBasis === 'minimum' && ctx.minIncentive !== null ? ctx.minIncentive : ctx.averageIncentive;
   // Some banks count incentive only up to a share of salary (demographics.incentiveMaxPercentOfSalary, e.g. Poonawalla 25%).
   const incentiveCap = num(d.incentiveMaxPercentOfSalary);
-  const incentiveCounted = Math.round(Math.min(ctx.averageIncentive * incentivePct / 100, incentiveCap !== null ? ctx.basicSalary * incentiveCap / 100 : Infinity));
+  const incentiveCounted = Math.round(Math.min(incentiveBase * incentivePct / 100, incentiveCap !== null ? ctx.basicSalary * incentiveCap / 100 : Infinity));
   const income = ctx.basicSalary + incentiveCounted;
   const fctx = { ...ctx, income, incentiveCounted };
 
@@ -529,6 +542,7 @@ export const evaluateLender = (rules, ctx) => {
       incomeConsidered: income,
       incentiveConsidered: incentiveCounted,
       incentivePercent: incentivePct,
+      incentiveBasis,
       foirPercentage: `${foir}%`,
       multiplier: multiplier ? `${multiplier}x` : 'FOIR only',
       foirCap: Math.round(foirCap),

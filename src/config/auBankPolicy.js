@@ -92,7 +92,9 @@ export const AU_BANK_EXCEL_POLICY = {
 
   // Section 1: DEMOGRAPHIC AND AGE ELIGIBILITY CRITERIA
   demographics: {
-    incentivePercent: 0, // incentive not counted (not given in AKSHAY BOHRA sheet → No, owner 2026-11-26)
+    incentivePercent: 100, // % of incentive counted as income — owner's sheet 2026-12-02
+    incentiveBasis: 'average', // average of the last 3 months — owner's sheet 2026-12-02
+    pfDeductionRequired: false, // works without PF deduction — owner's sheet 2026-12-02
     // Owner 2026-11-26: AU Excel 'UNLISTED 25K' — unlisted allowed, min salary 25K, Others treatment (Others ROI column + fixed 2%, owner 2026-11-27).
     unlistedAllowed: true, unlistedMinSalary: 25000, unlistedRoiPremium: 2,
     minAge: 21,                // 21 YEARS (Salaried) / 23 for Self Employed

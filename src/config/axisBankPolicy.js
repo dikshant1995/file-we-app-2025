@@ -37,7 +37,9 @@ export const AXIS_BANK_EXCEL_POLICY = {
     { category: 'Govt', slab1Foir: 52.5, mult1: 24, slab2Foir: 60, mult2: 30, maxFoir: 75, mult3: 36, multiplier: 36, ccObligation: 4 }
   ],
   demographics: {
-    incentivePercent: 100, // % of average monthly incentive counted as income (dashboard: Demographic Rules)
+    incentivePercent: 100, // % of incentive counted as income — owner's sheet 2026-12-02
+    incentiveBasis: 'minimum', // lowest of the last 3 months — owner's sheet 2026-12-02
+    pfDeductionRequired: true, // salary without PF deduction → rejected — owner's sheet 2026-12-02
     // Unlisted company (not in this bank's company list) — AKSHAY BOHRA sheet, owner 2026-11-26.
     unlistedAllowed: true, unlistedRoiPremium: 2, // ROI = Cat D rate + 2%
     unlistedMinSalary: 40000, unlistedMaxLoan: 1500000,

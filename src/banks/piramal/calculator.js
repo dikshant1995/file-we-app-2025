@@ -31,8 +31,7 @@ const OD_HIGH_INCOME_ABOVE = 100000;
 const OD_HIGH_INCOME_MAX_TENURE_BY_CATEGORY = { 'Super A': 96, A: 96, default: 84 };
 // not on dashboard: months in the current job.
 const MIN_EXPERIENCE_CURRENT_MONTHS = 12;
-// not on dashboard: salary must have PF deduction.
-const PF_MANDATORY = true;
+// PF deduction rule is now a dashboard setting (demographics.pfDeductionRequired) checked by the shared engine.
 // not on dashboard: credit-card BT only together with at least one personal-loan BT.
 const REQUIRE_PL_BT_WITH_CC_BT = true;
 // not on dashboard: a running Piramal personal loan → not eligible (unless it is being transferred).
@@ -68,7 +67,6 @@ export const rules = {
   unlistedUsesLowestCategory: true,
 
   checkEligibility(ctx) {
-    if (PF_MANDATORY && ctx.hasPfDeduction === false) return 'Piramal Finance needs a salary with PF deduction.';
     if (REJECT_IF_EXISTING_PIRAMAL_LOAN && !ctx.isBTMode && hasLoanWith(ctx, b => b.includes('piramal'))) {
       return 'Existing Piramal Finance personal-loan customers are not eligible for a new Piramal loan.';
     }

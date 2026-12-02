@@ -383,7 +383,7 @@ const getCloudSuggestNames = (pfx) => memo(cloudSuggestCache, pfx, async () => {
  * added names under that prefix). Matches names where every typed word starts a word of the name.
  */
 export const fetchCompanySuggestions = async (searchTerm, limit = 50) => {
-  if (!searchTerm || searchTerm.trim().length < 3) return [];
+  if (!searchTerm || !searchTerm.trim()) return [];
   const sm = await getSuggestManifest();
   const pick = pickSuggestToken(searchTerm, sm.splitSet);
   if (!pick) return [];
@@ -410,6 +410,17 @@ export const getCompanySuggestions = (searchTerm) => {
   const pool = [];
   for (const names of suggestNodeValues.values()) pool.push(...names);
   return rankSuggestions(pool, searchTerm, 50);
+};
+
+/**
+ * Instant suggestions from the word-prefix nodes already loaded in this tab (no network). Used to
+ * show a list at once on every keystroke while the exact node for the new text is still loading.
+ */
+export const peekCompanySuggestions = (searchTerm, limit = 50) => {
+  if (!searchTerm || !searchTerm.trim()) return [];
+  const pool = [];
+  for (const names of suggestNodeValues.values()) pool.push(...names);
+  return rankSuggestions(pool, searchTerm, limit);
 };
 
 /** Warm the autocomplete index (two small files + the cloud check) so the first suggestions appear at once. */

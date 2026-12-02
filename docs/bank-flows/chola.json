@@ -174,11 +174,11 @@
       "title": "Income counted (salary + incentive %)",
       "dependsOn": [
         "Basic salary",
-        "Average incentive"
+        "Incentive of the last 3 months (average counted)"
       ],
-      "source": "policy.demographics.incentivePercent = 0",
-      "code": "realLoanService.js:291-295",
-      "how": "Incentive counted 0% → income = basic salary.",
+      "source": "policy.demographics.incentivePercent = 60; incentiveBasis = average; incentiveMaxPercentOfSalary not set (no cap)",
+      "code": "realLoanService.js:365-374 (evaluateLender income); realLoanService.js:183-188 (averageIncentive / minIncentive); policyHelpers.js:179 incentivePercent",
+      "how": "Income = basic salary + round(average incentive of the last 3 months × 60%) (dashboard incentiveBasis = average, owner 2026-12-02). No cap on the counted incentive (incentiveMaxPercentOfSalary not set). This income is used for FOIR, multiplier and the income slabs. The minimum-salary check uses basic salary only.",
       "table": {
         "headers": [
           "Item",
@@ -187,7 +187,15 @@
         "rows": [
           [
             "Incentive counted",
-            "0%"
+            "60%"
+          ],
+          [
+            "Incentive basis",
+            "Average of last 3 months"
+          ],
+          [
+            "Incentive cap",
+            "none"
           ]
         ]
       },
@@ -631,7 +639,7 @@
     },
     {
       "type": "process",
-      "text": "Income = basic salary + incentive × 60% (no CIBIL check: min CIBIL 0)"
+      "text": "Income = basic salary + 60% of the average incentive of the last 3 months; no cap (no CIBIL check: min CIBIL 0)"
     },
     {
       "type": "process",

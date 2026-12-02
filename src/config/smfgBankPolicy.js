@@ -47,7 +47,9 @@ export const SMFG_BANK_EXCEL_POLICY = {
     propPartLlpFirmMaxFoir: 55 // PROP/PART/LLP FIRM: 55% FOIR
   },
   demographics: {
-    incentivePercent: 0, // incentive not counted (not given in AKSHAY BOHRA sheet → No, owner 2026-11-26)
+    incentivePercent: 100, // % of incentive counted as income — owner's sheet 2026-12-02
+    incentiveBasis: 'average', // average of the last 3 months — owner's sheet 2026-12-02
+    pfDeductionRequired: false, // works without PF deduction — owner's sheet 2026-12-02
     // Unlisted company: not in AKSHAY BOHRA sheet → not allowed (owner 2026-11-26: no value = No).
     unlistedAllowed: false,
     minAge: 21, // MINIMUM APPLICANT AGE: 21

@@ -3,7 +3,7 @@
   "name": "ICICI Bank",
   "codeFile": "src/banks/icici/calculator.js",
   "policyFile": "src/config/iciciBankPolicy.js",
-  "overview": "ICICI is a FOIR-only lender (no multiplier). Label from ICICI list → FOIR by income slab (or HL FOIR) → loan = min(FOIR capacity, label cap). ROI (Excel): note rule first (non-Open-Market, salary ≥ ₹75K, loan ≥ ₹20L: CIBIL 775+ 9.99%, 750–774 10.30%), else base grid by CIBIL band × loan amount (separate Open Market grid). Open Market needs CIBIL 750+. Same-bank rule (owner 2026-11-26): if the customer already has a running personal loan with this lender, this lender's card shows a TOP-UP (capacity minus that loan's outstanding; needs 6-12 EMIs paid) instead of a fresh or BT offer - in fresh-loan and BT requests alike. OD limits are a separate product and are not affected. BT type not allowed (owner 2026-11-27): when the customer selects a BT type this lender does not take (count 0 on the dashboard, e.g. credit-card BT), the lender is still shown in the results, marked not allowed with the reason - it is no longer hidden. Card dues that are NOT transferred always count as an obligation (card obligation % of outstanding), whether or not the lender allows card BT.",
+  "overview": "ICICI is a FOIR-only lender (no multiplier). Label from ICICI list → FOIR by income slab (or HL FOIR) → loan = min(FOIR capacity, label cap). ROI (Excel): note rule first (non-Open-Market, salary ≥ ₹75K, loan ≥ ₹20L: CIBIL 775+ 9.99%, 750–774 10.30%), else base grid by CIBIL band × loan amount (separate Open Market grid). Open Market needs CIBIL 750+. Same-bank rule (owner 2026-11-26): if the customer already has a running personal loan with this lender, this lender's card shows a TOP-UP (capacity minus that loan's outstanding; needs 6-12 EMIs paid) instead of a fresh or BT offer - in fresh-loan and BT requests alike. OD limits are a separate product and are not affected. BT type not allowed (owner 2026-11-27): when the customer selects a BT type this lender does not take (count 0 on the dashboard, e.g. credit-card BT), the lender is still shown in the results, marked not allowed with the reason - it is no longer hidden. Card dues that are NOT transferred always count as an obligation (card obligation % of outstanding), whether or not the lender allows card BT. PF deduction required (owner 2026-12-02): a customer who answers No to PF deduction is rejected; a blank answer passes.",
   "steps": [
     {
       "no": 1,
@@ -80,6 +80,7 @@
       "no": 2,
       "title": "Basic eligibility checks (age, minimum salary, CIBIL, work experience, any lender-specific rejections)",
       "dependsOn": [
+        "PF deduction (yes / no)",
         "Age",
         "Basic salary",
         "CIBIL score",
@@ -91,7 +92,7 @@
       ],
       "source": "policy.demographics (minAge, maxAge, minCibilScore, minSalary, minExperienceTotal) + calculator constants MIN_SALARY_BY_LABEL, ALLOW_NTC, MIN_EXPERIENCE_CURRENT_MONTHS, REJECT_IF_EXISTING_ICICI_LOAN",
       "code": "realLoanService.js:273-289; icici/calculator.js:77 minSalary, :82 checkEligibility; policyHelpers.js:214 experienceGate",
-      "how": "In this order, stopping at the first failure. (a) Cash salary: no rule, not rejected. (b) Age: reject if < 21 or > 60 (demographics.minAge / maxAge; same for govt). (c) CIBIL: reject if CIBIL is above 0 and below 725 (demographics.minCibilScore). New-to-credit (−1 or 0) and blank CIBIL are NOT checked and pass. (d) Minimum basic salary by ICICI label from code constant: Super Prime, Preferred, Elite ₹30,000; Open Market ₹75,000. Govt and Army Profile are not in the constant, so they use demographics.minSalary ₹25,000. (e) NTC allowed (constant ALLOW_NTC = true). (f) Existing ICICI loan: any existing loan bank/lender containing 'icici' → reject. (g) If the ICICI label has no FOIR row → reject. (h) Total experience < 12 months (demographics.minExperienceTotal) → reject; current-company experience < 12 months (code constant, NOT the policy field) → reject. With the form's choices this means only 'below 3 months' fails ('3–24 months' counts as exactly 12). (i) Rajasthan only: if a requested amount is entered and it is below ₹6,10,000 → reject. (j) Age 60 is later rejected by the retirement check, so real max age is 59.",
+      "how": "PF (checked first, right after the caution check and before the BT checks; owner 2026-12-02): dashboard 'PF deduction required' = Yes, so a customer who answered No to PF deduction is rejected; a blank answer passes. Then: In this order, stopping at the first failure. (a) Cash salary: no rule, not rejected. (b) Age: reject if < 21 or > 60 (demographics.minAge / maxAge; same for govt). (c) CIBIL: reject if CIBIL is above 0 and below 725 (demographics.minCibilScore). New-to-credit (−1 or 0) and blank CIBIL are NOT checked and pass. (d) Minimum basic salary by ICICI label from code constant: Super Prime, Preferred, Elite ₹30,000; Open Market ₹75,000. Govt and Army Profile are not in the constant, so they use demographics.minSalary ₹25,000. (e) NTC allowed (constant ALLOW_NTC = true). (f) Existing ICICI loan: any existing loan bank/lender containing 'icici' → reject. (g) If the ICICI label has no FOIR row → reject. (h) Total experience < 12 months (demographics.minExperienceTotal) → reject; current-company experience < 12 months (code constant, NOT the policy field) → reject. With the form's choices this means only 'below 3 months' fails ('3–24 months' counts as exactly 12). (i) Rajasthan only: if a requested amount is entered and it is below ₹6,10,000 → reject. (j) Age 60 is later rejected by the retirement check, so real max age is 59.",
       "table": {
         "headers": [
           "Check",
@@ -99,6 +100,11 @@
           "Value used"
         ],
         "rows": [
+          [
+            "PF deduction",
+            "answered No → reject (blank passes)",
+            "required (demographics.pfDeductionRequired = Yes)"
+          ],
           [
             "Minimum age",
             "age < value → reject",
@@ -204,11 +210,11 @@
       "title": "Income counted (salary + incentive %)",
       "dependsOn": [
         "Basic salary",
-        "Average incentive"
+        "Incentive of the last 3 months (average counted)"
       ],
-      "source": "policy.demographics.incentivePercent = 0",
-      "code": "realLoanService.js:291-295",
-      "how": "Incentive counted = 0%, so income = basic salary only.",
+      "source": "policy.demographics.incentivePercent = 50; incentiveBasis = average; incentiveMaxPercentOfSalary not set (no cap)",
+      "code": "realLoanService.js:365-374 (evaluateLender income); realLoanService.js:183-188 (averageIncentive / minIncentive); policyHelpers.js:179 incentivePercent",
+      "how": "Income = basic salary + round(average incentive of the last 3 months × 50%) (dashboard incentiveBasis = average, owner 2026-12-02). No cap on the counted incentive (incentiveMaxPercentOfSalary not set). This income is used for FOIR, multiplier and the income slabs. The minimum-salary check uses basic salary only.",
       "table": {
         "headers": [
           "Item",
@@ -217,7 +223,15 @@
         "rows": [
           [
             "Incentive counted",
-            "0%"
+            "50%"
+          ],
+          [
+            "Incentive basis",
+            "Average of last 3 months"
+          ],
+          [
+            "Incentive cap",
+            "none"
           ]
         ]
       },
@@ -449,7 +463,7 @@
     "walkthrough": [
       "Step 1: 'Preferred' → ICICI row Preferred.",
       "Step 2: age OK; CIBIL 760 ≥ 725; salary ₹1,00,000 ≥ ₹30,000; experience 25 months ≥ 12 → pass.",
-      "Step 4: income ₹1,00,000 (incentive 0%).",
+      "Step 4: income ₹1,00,000 (no incentive given; 50% of the 3-month average would be counted).",
       "Step 5: no home loan; income ≥ ₹50,000 → maxFoir 65% → ₹65,000.",
       "Step 7: obligations ₹15,000 → EMI room ₹50,000.",
       "Step 8: 72 months.",
@@ -552,6 +566,11 @@
     },
     {
       "type": "decision",
+      "text": "Salary has PF deduction? (dashboard 'PF deduction required' = Yes; only an answer of No rejects, a blank answer passes)",
+      "no": "Reject: ICICI needs a salary with PF deduction"
+    },
+    {
+      "type": "decision",
       "text": "If BT list has a ICICI loan: this card becomes a Top-up from ICICI (EMIs paid 6–12+?)",
       "no": "Yes but EMIs < 6–12 → Top-up card: not eligible. Top-up cards are shown last",
       "yes": "No ICICI loan in BT → continue"
@@ -603,7 +622,7 @@
     },
     {
       "type": "process",
-      "text": "Income = basic salary + 0% of incentive"
+      "text": "Income = basic salary + 50% of the average incentive of the last 3 months; no cap"
     },
     {
       "type": "process",

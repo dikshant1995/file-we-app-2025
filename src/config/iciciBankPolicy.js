@@ -144,7 +144,9 @@ export const ICICI_BANK_EXCEL_POLICY = {
 
   demographics: {
     minCibilOpenMarket: 750, // Excel: Open Market needs CIBIL 750+
-    incentivePercent: 0, // incentive not counted (not given in AKSHAY BOHRA sheet → No, owner 2026-11-26)
+    incentivePercent: 50, // % of incentive counted as income — owner's sheet 2026-12-02
+    incentiveBasis: 'average', // average of the last 3 months — owner's sheet 2026-12-02
+    pfDeductionRequired: true, // salary without PF deduction → rejected — owner's sheet 2026-12-02
     // Unlisted company (not in this bank's company list) — AKSHAY BOHRA sheet, owner 2026-11-26.
     unlistedAllowed: true, unlistedRoiPremium: 2, // ROI = Cat D rate + 2%
     unlistedMinSalary: 50000, unlistedMaxLoan: 1000000,

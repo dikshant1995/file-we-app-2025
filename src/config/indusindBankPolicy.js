@@ -32,7 +32,9 @@ export const INDUSIND_BANK_EXCEL_POLICY = {
     { category: 'Govt', slab1Foir: 50, slab2Foir: 60, maxFoir: 70, rentedFoir: 65, multiplierBelow75k: 20, multiplier75kTo125k: 25, multiplierAbove125k: 30, multiplier: 30, hlLapFoir: 75, ccObligation: 5 }
   ],
   demographics: {
-    incentivePercent: 100, // % of average monthly incentive counted as income (dashboard: Demographic Rules)
+    incentivePercent: 100, // % of incentive counted as income — owner's sheet 2026-12-02
+    incentiveBasis: 'minimum', // lowest of the last 3 months — owner's sheet 2026-12-02
+    pfDeductionRequired: false, // works without PF deduction — owner's sheet 2026-12-02
     // Unlisted company (not in this bank's company list) — AKSHAY BOHRA sheet, owner 2026-11-26.
     unlistedAllowed: true, unlistedRoiPremium: 2, // ROI = Cat D rate + 2%
     unlistedMinSalary: 30000, unlistedMaxLoan: 1000000,

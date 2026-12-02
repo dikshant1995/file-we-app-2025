@@ -63,7 +63,7 @@
     },
     {
       "type": "process",
-      "text": "Income = basic salary + incentive × 100%"
+      "text": "Income = basic salary + 100% of the average incentive of the last 3 months; no cap"
     },
     {
       "type": "process",
@@ -300,11 +300,11 @@
       "title": "Income counted (salary + incentive %)",
       "dependsOn": [
         "Basic salary",
-        "Average monthly incentive"
+        "Incentive of the last 3 months (average counted)"
       ],
-      "source": "policy.demographics.incentivePercent = 0. Hint: Demographic & Age Rules tab.",
-      "code": "evaluateLender realLoanService.js:292-295; dashboardRules.incentivePercent policyHelpers.js:179",
-      "how": "Income = basic salary + round(average incentive × 0 / 100). Incentive is set to 0%, so income = basic salary. This income is used for the FOIR/multiplier slab, the FOIR limit and the multiplier amount.",
+      "source": "policy.demographics.incentivePercent = 100; incentiveBasis = average; incentiveMaxPercentOfSalary not set (no cap)",
+      "code": "realLoanService.js:365-374 (evaluateLender income); realLoanService.js:183-188 (averageIncentive / minIncentive); policyHelpers.js:179 incentivePercent",
+      "how": "Income = basic salary + round(average incentive of the last 3 months × 100%) (dashboard incentiveBasis = average, owner 2026-12-02). No cap on the counted incentive (incentiveMaxPercentOfSalary not set). This income is used for the FOIR/multiplier slab, the FOIR limit and the multiplier amount.",
       "table": {
         "headers": [
           "Item",
@@ -313,7 +313,15 @@
         "rows": [
           [
             "Incentive counted",
-            "0%"
+            "100%"
+          ],
+          [
+            "Incentive basis",
+            "Average of last 3 months"
+          ],
+          [
+            "Incentive cap",
+            "none"
           ]
         ]
       },
@@ -627,7 +635,7 @@
       "Step 1: raw label UPC-A ends with '-A', so category = A.",
       "Step 2: age 30 is within 21-60. Salary 60,000 ≥ 30,000. CIBIL not checked. No Axis Finance loan. Experience 25/25 months ≥ 6/6. Passes.",
       "Step 3: not BT, skipped.",
-      "Step 4: income = 60,000 + 0% of incentive = ₹60,000.",
+      "Step 4: income = 60,000 + 100% of incentive (none given) = ₹60,000.",
       "Step 5: 60,000 falls in slab '50K TO 75K', so FOIR = 70%. FOIR limit = ₹42,000.",
       "Step 6: same slab, multiplier = 26.",
       "Step 7: loans ₹10,000 + card 5% × 50,000 = ₹2,500. Total = ₹12,500. EMI room = 42,000 − 12,500 = ₹29,500.",

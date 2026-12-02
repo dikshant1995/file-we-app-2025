@@ -55,7 +55,7 @@
     },
     {
       "type": "process",
-      "text": "Income = salary + 100% of incentive (demographics.incentivePercent)"
+      "text": "Income = salary + 50% of the average incentive of the last 3 months; no cap (demographics.incentivePercent = 50)"
     },
     {
       "type": "process",
@@ -281,11 +281,11 @@
       "title": "Income counted",
       "dependsOn": [
         "Net salary",
-        "Incentive"
+        "Incentive of the last 3 months (average counted)"
       ],
-      "source": "policy.demographics.incentivePercent = 100",
-      "code": "realLoanService.js:291-295",
-      "how": "Income = salary + 100% of incentive. Used for FOIR band, multiplier band and amounts (tested: 60,000 + 10,000 incentive -> income 70,000).",
+      "source": "policy.demographics.incentivePercent = 50; incentiveBasis = average; incentiveMaxPercentOfSalary not set (no cap)",
+      "code": "realLoanService.js:365-374 (evaluateLender income); realLoanService.js:183-188 (averageIncentive / minIncentive); policyHelpers.js:179 incentivePercent",
+      "how": "Income = salary + round(average incentive of the last 3 months × 50%) (dashboard incentiveBasis = average, owner 2026-12-02). No cap on the counted incentive (incentiveMaxPercentOfSalary not set). Used for FOIR band, multiplier band and amounts (example: 60,000 + 10,000 average incentive -> income 65,000).",
       "table": {
         "headers": [
           "Item",
@@ -294,7 +294,15 @@
         "rows": [
           [
             "Incentive counted",
-            "100%"
+            "50%"
+          ],
+          [
+            "Incentive basis",
+            "Average of last 3 months"
+          ],
+          [
+            "Incentive cap",
+            "none"
           ]
         ]
       },

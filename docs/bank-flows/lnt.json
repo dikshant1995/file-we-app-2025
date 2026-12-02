@@ -61,7 +61,7 @@
     },
     {
       "type": "process",
-      "text": "Income = net salary + incentive × 0%"
+      "text": "Income = net salary + 100% of the average incentive of the last 3 months; no cap"
     },
     {
       "type": "process",
@@ -276,10 +276,10 @@
       "title": "Income counted",
       "dependsOn": [
         "Net salary",
-        "Average incentive"
+        "Incentive of the last 3 months (average counted)"
       ],
-      "source": "policy.demographics.incentivePercent",
-      "how": "Income = net salary + (average incentive × incentivePercent ÷ 100, rounded). incentivePercent is 0, so income = net salary only. This income is used for the FOIR slab, multiplier and special-rate check.",
+      "source": "policy.demographics.incentivePercent = 100; incentiveBasis = average; incentiveMaxPercentOfSalary not set (no cap)",
+      "how": "Income = net salary + round(average incentive of the last 3 months × 100%) (dashboard incentiveBasis = average, owner 2026-12-02). No cap on the counted incentive (incentiveMaxPercentOfSalary not set). This income is used for the FOIR slab, multiplier and special-rate check.",
       "table": {
         "headers": [
           "Field",
@@ -288,12 +288,20 @@
         "rows": [
           [
             "Incentive counted",
-            "0%"
+            "100%"
+          ],
+          [
+            "Incentive basis",
+            "Average of last 3 months"
+          ],
+          [
+            "Incentive cap",
+            "none"
           ]
         ]
       },
       "notOnDashboard": false,
-      "code": "evaluateLender realLoanService.js:292-295; dashboardRules.incentivePercent policyHelpers.js:179"
+      "code": "realLoanService.js:365-374 (evaluateLender income); realLoanService.js:183-188 (averageIncentive / minIncentive); policyHelpers.js:179 incentivePercent"
     },
     {
       "no": 5,
@@ -647,7 +655,7 @@
       "Step 1: Category A (the test sets it directly; live, it comes from the L&T list).",
       "Step 2: Age 30 is within 21–60. CIBIL 760 ≥ 720. Salary ₹60,000 ≥ ₹25,000. Not new to credit. No L&T loan. Experience 25 months ≥ 6 total and ≥ 6 current. Pass.",
       "Step 3: No BT.",
-      "Step 4: Income = ₹60,000 (incentive 0%).",
+      "Step 4: Income = ₹60,000 (no incentive given; 100% of the 3-month average would be counted).",
       "Step 5: ₹60,000 is ≥ ₹50K and < ₹1L → slab2Foir 70%. FOIR limit = ₹42,000. EMI room = ₹42,000.",
       "Step 6: mult2 = 20×. Multiplier capacity = ₹60,000 × 20 = ₹12,00,000.",
       "Step 7: Obligations ₹0.",

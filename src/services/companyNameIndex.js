@@ -163,7 +163,7 @@ export const cloudSuggestPrefix = (word) => word.slice(0, 3);
  * Returns { key, complete } — complete=false means the node is a capped "top N" of a larger subtree.
  */
 export const resolveSuggestNode = (token, splitSet) => {
-  let key = token.slice(0, 2);
+  let key = token.slice(0, Math.min(2, token.length));
   while (splitSet.has(key) && key.length < token.length) key = token.slice(0, key.length + 1);
   return { key, complete: !splitSet.has(key) };
 };
@@ -208,7 +208,7 @@ export const suggestFileIndexFor = (nodeKey, fileStarts) => {
 
 /** Pick the query token whose node is most selective. */
 export const pickSuggestToken = (query, splitSet) => {
-  const tokens = normalizeCompanyName(query).split(' ').filter(t => t.length >= 2);
+  const tokens = normalizeCompanyName(query).split(' ').filter(Boolean);
   if (!tokens.length) return null;
   const candidates = tokens.filter(t => !SUGGEST_STOPWORDS.has(t));
   const pool = candidates.length ? candidates : tokens;

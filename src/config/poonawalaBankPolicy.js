@@ -90,8 +90,9 @@ export const POONAWALA_BANK_EXCEL_POLICY = {
 
   // Rows 89-98 & Section 1: DEMOGRAPHIC AND ELIGIBILITY CRITERIA
   demographics: {
-    incentivePercent: 100, // incentive counted as income, at most 25% of salary — AKSHAY BOHRA sheet (owner 2026-11-26)
-    incentiveMaxPercentOfSalary: 25,
+    incentivePercent: 100, // % of incentive counted as income — owner's sheet 2026-12-02
+    incentiveBasis: 'average', // average of the last 3 months — owner's sheet 2026-12-02
+    pfDeductionRequired: false, // works without PF deduction — owner's sheet 2026-12-02
     // Unlisted company (not in this bank's company list) — AKSHAY BOHRA sheet, owner 2026-11-26.
     unlistedAllowed: true, unlistedRoiPremium: 2, // ROI = Cat D rate + 2%
     unlistedMaxLoan: 500000,

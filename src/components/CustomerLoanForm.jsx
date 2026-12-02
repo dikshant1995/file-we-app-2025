@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import './CustomerLoanForm.css';
-import { fetchCompanySuggestions, preloadCompanySuggestions } from '../services/companyDatabaseService.js';
+import { fetchCompanySuggestions, peekCompanySuggestions, preloadCompanySuggestions } from '../services/companyDatabaseService.js';
 import { indianStates, stateCityData } from '../data/locationData.js';
 
 export const LENDER_OPTIONS = [
@@ -265,17 +265,18 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
     preloadCompanySuggestions();
   }, []);
 
-  // Debounced company autocomplete: loads one small word-prefix shard per query.
+  // Company autocomplete from the first letter, with no typing delay (owner 2026-12-02):
+  // show matches from what is already loaded at once, then the exact list when its small file arrives.
   useEffect(() => {
     if (companyQuery === null) return undefined;
-    if (companyQuery.trim().length < 3) { setCompanySuggestions([]); return undefined; }
+    if (!companyQuery.trim()) { setCompanySuggestions([]); return undefined; }
     let cancelled = false;
-    const timer = setTimeout(() => {
-      fetchCompanySuggestions(companyQuery)
-        .then(list => { if (!cancelled) setCompanySuggestions(list); })
-        .catch(() => { if (!cancelled) setCompanySuggestions([]); });
-    }, 120);
-    return () => { cancelled = true; clearTimeout(timer); };
+    const quick = peekCompanySuggestions(companyQuery);
+    if (quick.length) setCompanySuggestions(quick);
+    fetchCompanySuggestions(companyQuery)
+      .then(list => { if (!cancelled && (list.length || !quick.length)) setCompanySuggestions(list); })
+      .catch(() => { if (!cancelled && !quick.length) setCompanySuggestions([]); });
+    return () => { cancelled = true; };
   }, [companyQuery]);
 
   const handleInputChange = (e) => {
@@ -798,6 +799,9 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
       basicSalary: basicSalary,
       askedLoanAmount: askedLoanAmount,
       averageIncentive: averageIncentive,
+      incentiveMonth1: incentiveMonth1,
+      incentiveMonth2: incentiveMonth2,
+      incentiveMonth3: incentiveMonth3,
       monthlyIncome: totalMonthlyIncome,
       age: parseInt(fd.age),
       category: categoryValue,

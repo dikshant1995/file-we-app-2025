@@ -76,7 +76,7 @@
     },
     {
       "type": "process",
-      "text": "Income = salary + incentive × 100 (max 25% of salary)% (demographics.incentivePercent = 0)"
+      "text": "Income = salary + 100% of the average incentive of the last 3 months; no cap (demographics.incentivePercent = 100; 25% cap removed)"
     },
     {
       "type": "process",
@@ -313,11 +313,11 @@
       "title": "Income counted",
       "dependsOn": [
         "Net salary",
-        "Incentive"
+        "Incentive of the last 3 months (average counted)"
       ],
-      "source": "policy.demographics.incentivePercent = 0",
-      "code": "realLoanService.js:291-295",
-      "how": "Income = salary + 0% of incentive. Incentive ignored.",
+      "source": "policy.demographics.incentivePercent = 100; incentiveBasis = average; incentiveMaxPercentOfSalary not set (no cap)",
+      "code": "realLoanService.js:365-374 (evaluateLender income); realLoanService.js:183-188 (averageIncentive / minIncentive); policyHelpers.js:179 incentivePercent",
+      "how": "Income = salary + round(average incentive of the last 3 months × 100%) (dashboard incentiveBasis = average, owner 2026-12-02). No cap on the counted incentive (incentiveMaxPercentOfSalary not set). There is no longer a cap of 25% of salary on the counted incentive (owner 2026-12-02). This income picks the FOIR slab and the FOIR amount.",
       "table": {
         "headers": [
           "Item",
@@ -326,7 +326,15 @@
         "rows": [
           [
             "Incentive counted",
-            "0%"
+            "100%"
+          ],
+          [
+            "Incentive basis",
+            "Average of last 3 months"
+          ],
+          [
+            "Incentive cap",
+            "none"
           ]
         ]
       },

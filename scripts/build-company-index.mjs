@@ -106,6 +106,13 @@ const writeNode = (prefix, list) => {
     for (const [k, sub] of groupBy(list, prefix.length)) writeNode(k, sub);
   }
 };
+// One-letter nodes (owner 2026-12-02: suggestions start from the first letter typed): the top names
+// whose word starts with that letter. Always marked split, so longer words go on to the 2-letter nodes.
+for (const [k, list] of groupBy(items, 0)) {
+  const ids = Array.from(new Set(list.map(it => it[1]))).sort((a, b) => rankOf[a] - rankOf[b]);
+  nodes.push([k, ids.slice(0, SUGGEST_TOP_PER_SPLIT_NODE).map(id => names[id])]);
+  split.push(k);
+}
 for (const [k, list] of groupBy(items, 1)) writeNode(k, list);
 
 // Pack nodes (sorted by key, same comparison the browser uses) into ~TARGET_FILE_BYTES files.

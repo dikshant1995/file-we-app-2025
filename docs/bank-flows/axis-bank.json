@@ -3,7 +3,7 @@
   "name": "Axis Bank",
   "codeFile": "src/banks/axis-bank/calculator.js",
   "policyFile": "src/config/axisBankPolicy.js",
-  "overview": "Axis Bank uses the engine's standard order. FOIR and multiplier are picked per category in three income slabs: below ₹35,000, ₹35,000 to below ₹40,000, and ₹40,000 or more. ROI is picked by loan amount (below ₹10L, ₹10L to below ₹15L, ₹15L or more). A category with no row in the FOIR table (for example D) is rejected. 100% of incentive is added to income. Same-bank rule (owner 2026-11-26): if the customer already has a running personal loan with this lender, this lender's card shows a TOP-UP (capacity minus that loan's outstanding; needs 6-12 EMIs paid) instead of a fresh or BT offer - in fresh-loan and BT requests alike. OD limits are a separate product and are not affected. BT type not allowed (owner 2026-11-27): when the customer selects a BT type this lender does not take (count 0 on the dashboard, e.g. credit-card BT), the lender is still shown in the results, marked not allowed with the reason - it is no longer hidden. Card dues that are NOT transferred always count as an obligation (card obligation % of outstanding), whether or not the lender allows card BT.",
+  "overview": "Axis Bank uses the engine's standard order. FOIR and multiplier are picked per category in three income slabs: below ₹35,000, ₹35,000 to below ₹40,000, and ₹40,000 or more. ROI is picked by loan amount (below ₹10L, ₹10L to below ₹15L, ₹15L or more). A category with no row in the FOIR table (for example D) is rejected. 100% of the lowest month's incentive (last 3 months) is added to income. Same-bank rule (owner 2026-11-26): if the customer already has a running personal loan with this lender, this lender's card shows a TOP-UP (capacity minus that loan's outstanding; needs 6-12 EMIs paid) instead of a fresh or BT offer - in fresh-loan and BT requests alike. OD limits are a separate product and are not affected. BT type not allowed (owner 2026-11-27): when the customer selects a BT type this lender does not take (count 0 on the dashboard, e.g. credit-card BT), the lender is still shown in the results, marked not allowed with the reason - it is no longer hidden. Card dues that are NOT transferred always count as an obligation (card obligation % of outstanding), whether or not the lender allows card BT. PF deduction required (owner 2026-12-02): a customer who answers No to PF deduction is rejected; a blank answer passes.",
   "flowchart": [
     {
       "type": "start",
@@ -19,6 +19,11 @@
       "type": "decision",
       "text": "Category is not Caution? · list labels CATGEDU / CATGMED / CATGX = C",
       "no": "Reject: company on caution / negative list"
+    },
+    {
+      "type": "decision",
+      "text": "Salary has PF deduction? (dashboard 'PF deduction required' = Yes; only an answer of No rejects, a blank answer passes)",
+      "no": "Reject: Axis Bank needs a salary with PF deduction"
     },
     {
       "type": "decision",
@@ -63,7 +68,7 @@
     },
     {
       "type": "process",
-      "text": "Income = basic salary + 100% of incentive"
+      "text": "Income = basic salary + 100% of the LOWEST month's incentive of the last 3 months (average if months not given); no cap"
     },
     {
       "type": "process",
@@ -168,6 +173,7 @@
       "no": 2,
       "title": "Basic eligibility checks (age, minimum salary, CIBIL, work experience, lender-specific rejections)",
       "dependsOn": [
+        "PF deduction (yes / no)",
         "Age",
         "Basic salary",
         "CIBIL",
@@ -176,7 +182,7 @@
       ],
       "source": "policy.demographics minAge, maxAge, minSalary, minCibilScore, minExperienceTotal; foirMultiplier rows; calculator constant. Hint: Demographic & Age Rules tab.",
       "code": "evaluateLender realLoanService.js:238-289; dashboardRules policyHelpers.js:172-178; rules.checkEligibility axis-bank/calculator.js:24-29",
-      "how": "The checks run in this order. The first failure rejects. (a) Cash salary: no rule, so it is NOT rejected. (b) Age: reject if < 21 or > 60 (same for government and private). (c) CIBIL: minCibilScore = 0, so there is NO CIBIL gate. (d) Minimum salary: reject if basic salary < ₹25,000 (demographics.minSalary). Exactly 25,000 passes. Incentive does not help here. NOTE: the Capital Capping rows carry minSalary = 1,75,000; the code does NOT read that. (e) No FOIR row: if the category has no row in the foirMultiplier table, reject with 'does not fund category X'. Rows exist for Super A, A, B, C and Govt, so category D (CATDU, CATGD: 14,268 companies) is always rejected. (f) Experience: reject if total months < 12 (demographics.minExperienceTotal) or current months < 6 (constant). From the form option: below_3m = 2 (fails), 3m_to_24m = 12 (passes), above_24m = 25. There is no 'existing Axis Bank loan' rejection.",
+      "how": "PF (checked first, right after the caution check and before the BT checks; owner 2026-12-02): dashboard 'PF deduction required' = Yes, so a customer who answered No to PF deduction is rejected; a blank answer passes. Then: The checks run in this order. The first failure rejects. (a) Cash salary: no rule, so it is NOT rejected. (b) Age: reject if < 21 or > 60 (same for government and private). (c) CIBIL: minCibilScore = 0, so there is NO CIBIL gate. (d) Minimum salary: reject if basic salary < ₹25,000 (demographics.minSalary). Exactly 25,000 passes. Incentive does not help here. NOTE: the Capital Capping rows carry minSalary = 1,75,000; the code does NOT read that. (e) No FOIR row: if the category has no row in the foirMultiplier table, reject with 'does not fund category X'. Rows exist for Super A, A, B, C and Govt, so category D (CATDU, CATGD: 14,268 companies) is always rejected. (f) Experience: reject if total months < 12 (demographics.minExperienceTotal) or current months < 6 (constant). From the form option: below_3m = 2 (fails), 3m_to_24m = 12 (passes), above_24m = 25. There is no 'existing Axis Bank loan' rejection.",
       "table": {
         "headers": [
           "Check",
@@ -185,6 +191,12 @@
           "Read from"
         ],
         "rows": [
+          [
+            "PF deduction",
+            "required",
+            "customer answered No (blank passes)",
+            "demographics.pfDeductionRequired"
+          ],
           [
             "Minimum age",
             "21",
@@ -287,11 +299,11 @@
       "title": "Income counted (salary + incentive %)",
       "dependsOn": [
         "Basic salary",
-        "Average monthly incentive"
+        "Incentive of the last 3 months (lowest month counted)"
       ],
-      "source": "policy.demographics.incentivePercent = 100. Hint: Demographic & Age Rules tab.",
-      "code": "realLoanService.js:292-295",
-      "how": "Income = basic salary + round(average incentive × 100 / 100), which means the FULL incentive is added. This income decides the FOIR slab (step 5), the FOIR limit and the multiplier amount. The minimum-salary check (step 2) uses basic salary only. Example run: basic ₹32,000 + incentive ₹10,000 = ₹42,000 income, so the customer moves to the ≥ ₹40,000 slab (75% FOIR, 36×).",
+      "source": "policy.demographics.incentivePercent = 100; incentiveBasis = minimum (lowest month); incentiveMaxPercentOfSalary not set (no cap)",
+      "code": "realLoanService.js:365-374 (evaluateLender income); realLoanService.js:183-188 (averageIncentive / minIncentive); policyHelpers.js:179 incentivePercent",
+      "how": "Income = basic salary + round(LOWEST of the last 3 months' incentive × 100%) (dashboard incentiveBasis = lowest month, owner 2026-12-02). If the 3 months are not given, the average incentive is used. No cap on the counted incentive (incentiveMaxPercentOfSalary not set). This income decides the FOIR slab (step 5), the FOIR limit and the multiplier amount. The minimum-salary check (step 2) uses basic salary only. Example run: basic ₹32,000 + incentives ₹10,000 / ₹14,000 / ₹12,000 -> lowest ₹10,000 counted -> ₹42,000 income, so the customer moves to the ≥ ₹40,000 slab (75% FOIR, 36×).",
       "table": {
         "headers": [
           "Item",
@@ -301,6 +313,14 @@
           [
             "Incentive counted",
             "100%"
+          ],
+          [
+            "Incentive basis",
+            "Lowest of last 3 months (average if months not given)"
+          ],
+          [
+            "Incentive cap",
+            "none"
           ]
         ]
       },
@@ -672,7 +692,7 @@
     "CATGEDU (5,919), CATGMED (1,034) and CATGX (230) have no mapping and fall back to B. What do they mean for Axis Bank (education / medical / other)?",
     "Category D (CATDU 8,976 + CATGD 5,292 companies) is always rejected because there is no D row. Is Axis Bank really not funding D?",
     "Company labels GOVT / POL / DEF / STF / PMF give the Govt row even to private-sector employment types. Is that intended?",
-    "Full incentive (100%) is added to income and can move a customer into a higher FOIR/multiplier slab. Confirm the bank counts 100%.",
+    "100% of the LOWEST of the last 3 months' incentive is added to income and can move a customer into a higher FOIR/multiplier slab. Confirm the bank counts the lowest month at 100%.",
     "A requested amount below ₹50,000 is still offered (min loan is checked only on the eligible amount).",
     "Max age 60 with retirement 60 means age 60 is rejected; the oldest workable age is 59 with a 12-month tenure.",
     "No CIBIL minimum and no 'existing Axis Bank loan' rule in code.",
