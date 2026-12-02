@@ -374,8 +374,6 @@ export const OVERLAYS_HTML = `<nav class="tabbar" id="tabbar" aria-label="Main">
     <div class="seg" id="fbTopic"><button type="button" class="on">Loan Process</button><button type="button">EMI Calculator</button><button type="button">Customer Support</button><button type="button">Feature Request</button></div>
     <label class="fbl" for="fbText">Your comments or suggestions <u>*</u></label>
     <textarea id="fbText" rows="3" placeholder="What did you like? What can we do better?"></textarea>
-    <label class="fbl" for="fbEmail">Email <small>(optional, if you would like a response)</small></label>
-    <input id="fbEmail" type="email" placeholder="yourname@domain.com">
     <div class="ferr" id="fbErr" hidden>Please write a comment before sending.</div>
     <button class="btn btn-o" type="submit" style="width:100%;margin-top:18px">Send feedback</button>
   </form>

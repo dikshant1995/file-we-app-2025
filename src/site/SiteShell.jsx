@@ -13,7 +13,6 @@ const keyFor = (group, path) => Object.keys(SITE_ROUTES[group]).find(k => SITE_R
 /** Which product a path belongs to (product page or its form), or null. */
 export const productKeyForPath = (path) => keyFor('product', path) || keyFor('form', path);
 
-const SUPPORT_EMAIL = 'support@laxmicredit.com';
 const REVEAL = '.head,.xwhy>div,.xneeds,.prod,.pcard,.xphase,.xb,.xc,.xdocs,.rv,.ecalc,.xfaqL,.final,.feat,.hstep,.excard,.panel,.cb,.best';
 
 /**
@@ -156,19 +155,38 @@ export default function SiteShell({ page, children }) {
     if (dead) e.preventDefault();
   };
 
-  // There is no feedback backend: like the previous site, open the visitor's email app with the message filled in.
-  const onSubmit = (e) => {
+  // Feedback goes to the owner's Telegram through /api/feedback (owner 2026-12-02: no email field, no mail app).
+  // If it cannot be sent, the visitor is told to try again — never a "thank you" for feedback that did not arrive.
+  const fbSending = useRef(false);
+  const onSubmit = async (e) => {
     if (e.target.id !== 'fbForm') return;
     e.preventDefault();
+    if (fbSending.current) return;
     const text = q('#fbText').value.trim();
-    if (!text) { q('#fbErr').hidden = false; q('#fbText').focus(); return; }
+    const err = q('#fbErr');
+    if (!text) { err.textContent = 'Please write a comment before sending.'; err.hidden = false; q('#fbText').focus(); return; }
+    err.hidden = true;
     const topic = q('#fbTopic button.on')?.textContent || 'General';
-    const email = q('#fbEmail').value.trim();
-    const subject = `Feedback (${topic}) - ${fbRating.current}/5`;
-    const body = `Rating: ${fbRating.current}/5\nCategory: ${topic}\n${email ? `Reply-to: ${email}\n` : ''}\n${text}`;
-    window.location.href = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    const btn = q('#fbForm button[type="submit"]');
+    fbSending.current = true;
+    if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
+    let ok = false;
+    try {
+      const res = await fetch('/api/feedback', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, topic, rating: fbRating.current, page: window.location.pathname })
+      });
+      ok = res.ok && (await res.json().catch(() => ({}))).ok === true;
+    } catch { ok = false; }
+    fbSending.current = false;
+    if (btn) { btn.disabled = false; btn.textContent = 'Send feedback'; }
+    if (!ok) {
+      err.textContent = 'Could not send right now. Please check your internet and try again.';
+      err.hidden = false;
+      return;
+    }
     q('#fbForm').hidden = true; q('#fbDone').hidden = false;
-    q('#fbText').value = ''; q('#fbEmail').value = ''; fbRating.current = 5;
+    q('#fbText').value = ''; fbRating.current = 5;
   };
 
   return (
