@@ -169,8 +169,9 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
       category: saved?.category || 'B',
       employmentType: saved?.employmentType || '',
       salaryMode: 'bank',
-      hasPpfDeduction: saved?.hasPpfDeduction !== undefined ? saved.hasPpfDeduction : (saved?.hasPfDeduction !== undefined ? saved.hasPfDeduction : false),
-      hasPfDeduction: saved?.hasPfDeduction !== undefined ? saved.hasPfDeduction : (saved?.hasPpfDeduction !== undefined ? saved.hasPpfDeduction : false),
+      // null = not answered yet: the customer must pick Yes or No (owner 2026-12-02, PF decides some banks)
+      hasPpfDeduction: typeof saved?.hasPpfDeduction === 'boolean' ? saved.hasPpfDeduction : (typeof saved?.hasPfDeduction === 'boolean' ? saved.hasPfDeduction : null),
+      hasPfDeduction: typeof saved?.hasPfDeduction === 'boolean' ? saved.hasPfDeduction : (typeof saved?.hasPpfDeduction === 'boolean' ? saved.hasPpfDeduction : null),
       companyName: saved?.companyName || '',
       hasExistingLoans: saved?.hasExistingLoans !== undefined ? saved.hasExistingLoans : (initialLoans.length > 0),
       existingLoans: initialLoans,
@@ -337,12 +338,11 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
     }));
   };
 
-  const handleTogglePpfDeduction = (e) => {
-    const checked = e.target.checked;
+  const setPfDeduction = (value) => {
     setFormData(prev => ({
       ...prev,
-      hasPpfDeduction: checked,
-      hasPfDeduction: checked
+      hasPpfDeduction: value,
+      hasPfDeduction: value
     }));
   };
 
@@ -563,6 +563,9 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
       }
       if (engineMode === 'pl' && (parsedAskedAmount < 50000 || parsedAskedAmount > 10000000)) {
         return { msg: 'Loan amount required must be between ₹50,000 and ₹1 crore.', focus: 'askedLoanAmount' };
+      }
+      if (typeof formData.hasPpfDeduction !== 'boolean') {
+        return { msg: 'Please tell us whether PF is deducted from your salary (Yes or No). Some banks lend only when PF is deducted.', focus: 'pfYes' };
       }
       // Security Hook: Prevent any negative numbers from breaking FOIR math
       const financialFields = [
@@ -1058,15 +1061,6 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
                 <div className={`field${engineMode === 'pl' ? '' : ' full'}`}>
                   <label htmlFor="basicSalary">Monthly Basic / In-Hand Salary <small>(Min: ₹25,000)</small> <u>*</u></label>
                   <MoneyInput id="basicSalary" name="basicSalary" value={formData.basicSalary} onChange={handleInputChange} placeholder="e.g. 60,000" />
-                  <label className="chk2">
-                    <input
-                      type="checkbox"
-                      id="hasPpfDeductionToggle"
-                      checked={Boolean(formData.hasPpfDeduction)}
-                      onChange={handleTogglePpfDeduction}
-                    />
-                    <span>PF / PPF deducted in salary</span>
-                  </label>
                 </div>
                 {engineMode === 'pl' && (
                   <div className="field">
@@ -1074,6 +1068,25 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
                     <MoneyInput id="askedLoanAmount" name="askedLoanAmount" value={formData.askedLoanAmount} onChange={handleInputChange} placeholder="e.g. 5,00,000" />
                   </div>
                 )}
+                <div className="field full">
+                  <div className={`pfask${typeof formData.hasPpfDeduction === 'boolean' ? ' done' : ''}`} role="group" aria-labelledby="pfAskQ">
+                    <div className="pfq">
+                      <span className="pfic" aria-hidden="true">PF</span>
+                      <div>
+                        <b id="pfAskQ">Is PF deducted from your salary? <u>*</u></b>
+                        <small>Check your salary slip. Some banks lend only when PF is deducted, so this changes your offers.</small>
+                      </div>
+                    </div>
+                    <div className="pfbtns">
+                      {[[true, 'Yes, PF is deducted', 'pfYes'], [false, 'No PF deduction', 'pfNo']].map(([v, label, id]) => (
+                        <button key={id} id={id} type="button" aria-pressed={formData.hasPpfDeduction === v}
+                          className={formData.hasPpfDeduction === v ? 'on' : undefined} onClick={() => setPfDeduction(v)}>
+                          <i aria-hidden="true">{formData.hasPpfDeduction === v ? '✓' : ''}</i>{label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
                 <div className="field full">
                   <label>Monthly Incentive Details <small>(optional)</small></label>
                   <small className="helpt">Enter your incentive / variable pay for the last 3 months. Different banks consider different percentages (25%, 50% or 100%).</small>
