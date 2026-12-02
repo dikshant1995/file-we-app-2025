@@ -411,7 +411,7 @@
 .lx .stepper{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-bottom:1px solid var(--line)}
 .lx .stepper div{padding:16px 12px;font-size:.8rem;font-weight:700;color:#A3A8BC;display:flex;gap:10px;align-items:center;border-bottom:3px solid transparent;margin-bottom:-1px}
 .lx .stepper div i{font-style:normal;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:var(--bg2);border:1px solid var(--line);font-size:.75rem;flex:none}
-.lx .stepper div span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lx .stepper div span{white-space:normal;line-height:1.25;overflow-wrap:anywhere} /* wrap to 2 lines, never "…" (owner 2026-12-02) */
 .lx .stepper div.on{color:var(--navy);border-bottom-color:var(--orange)}
 .lx .stepper div.on i{background:var(--orange);border-color:var(--orange);color:#fff}
 .lx .stepper div.done{color:var(--green)}.lx .stepper div.done i{background:var(--green-soft);border-color:#CDEBD9;color:var(--green)}
@@ -1366,7 +1366,7 @@
 
   
   .lx .mseg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px;background:#E9ECF6;border-radius:14px;padding:4px;margin-bottom:12px}
-  .lx .mseg button{height:38px;border-radius:11px;font-size:.78rem;font-weight:800;color:var(--muted);padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .lx .mseg button{min-height:38px;border-radius:11px;font-size:.78rem;font-weight:800;color:var(--muted);padding:4px 6px;white-space:normal;line-height:1.15}
   .lx .mseg button.on{background:#fff;color:var(--navy);box-shadow:0 4px 12px -6px rgba(11,18,56,.35)}
   .lx .xdark .mseg{background:rgba(255,255,255,.1)}
   .lx .xdark .mseg button{color:rgba(255,255,255,.7)}
@@ -1382,7 +1382,7 @@
   
   .lx .hero{padding:20px 0 22px}
   .lx .hero h1{font-size:1.9rem;line-height:1.12;margin:14px 0 8px}
-  .lx .hero .sub{font-size:.9rem;line-height:1.5;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+  .lx .hero .sub{font-size:.9rem;line-height:1.5}
   .lx .hero .quick{display:block;background:none;border:0;box-shadow:none;padding:0;margin-top:14px}
   .lx .hero .quick .qf,.lx .hero .quick .qex{display:none}
   .lx .hero .quick .btn{width:100%;height:54px;font-size:1rem}
@@ -1403,7 +1403,7 @@
   .lx .prod{padding:14px;border-radius:18px;display:flex;flex-direction:column;gap:6px}
   .lx .prod .ic{width:40px;height:40px;border-radius:12px}
   .lx .prod h4{font-size:.92rem;margin:4px 0 0}
-  .lx .prod p{font-size:.74rem;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin:0}
+  .lx .prod p{font-size:.74rem;line-height:1.4;margin:0}
   .lx .prod .go{display:none}
 
   
@@ -1448,7 +1448,7 @@
   .lx .xtier,.lx .xring,.lx .xpill,.lx .xflow,.lx .xtrack,.lx .xfree{display:none!important}
   .lx .xb .ic{width:36px;height:36px;border-radius:11px;margin-bottom:8px}
   .lx .xb h4{font-size:.86rem;line-height:1.25;margin:0 0 4px}
-  .lx .xb p{font-size:.72rem;line-height:1.4;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;margin:0}
+  .lx .xb p{font-size:.72rem;line-height:1.4;margin:0}
   .lx .xb-score:before{content:"760";display:grid;place-items:center;width:36px;height:36px;border-radius:11px;background:#E7F6EE;color:#12905A;font-weight:800;font-size:.7rem;margin-bottom:8px}
   .lx .xb-free:before{content:"₹0";display:grid;place-items:center;width:36px;height:36px;border-radius:11px;background:#FFF1E3;color:#EA580C;font-weight:800;font-size:.8rem;margin-bottom:8px}
 
@@ -1500,7 +1500,7 @@
   .lx .fgrid2{gap:0}
   .lx .fgrid2>div{border-bottom:1px solid rgba(255,255,255,.1);padding:0}
   .lx .fgrid2>div:first-child{padding-bottom:14px}
-  .lx .fgrid2>div:first-child .fp{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:.8rem}
+  .lx .fgrid2>div:first-child .fp{font-size:.8rem}
   .lx .fgrid2 h5{display:flex;justify-content:space-between;align-items:center;margin:0;padding:14px 0;font-size:.9rem;cursor:pointer}
   .lx .fgrid2 h5:after{content:"+";font-size:1.2rem;font-weight:400;opacity:.7}
   .lx .fgrid2>div.fopen h5:after{content:"–"}
@@ -1519,7 +1519,7 @@
   .lx .phero{padding:16px 0 22px}
   .lx .phero .crumbs{display:none}
   .lx .phero h1{font-size:1.75rem;line-height:1.14;margin:12px 0 8px}
-  .lx .phero .sub{font-size:.9rem;line-height:1.5;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+  .lx .phero .sub{font-size:.9rem;line-height:1.5}
   .lx .phero .ctas{display:block;margin-top:14px}
   .lx .phero .ctas .btn-o{width:100%;height:52px}
   .lx .phero .ctas .btn-line{display:none}
