@@ -54,7 +54,7 @@
       "continue": true
     },
     {
-      "src": "^/api/(lead-alert|telegram)/?$",
+      "src": "^/api/(lead-alert|telegram|whatsapp-webhook)/?$",
       "dest": "/api/$1.js"
     },
     {

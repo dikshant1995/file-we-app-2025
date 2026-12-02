@@ -11,7 +11,8 @@
 // so nobody else can post fake updates here), FIREBASE_SERVICE_ACCOUNT (to read leads for Excel / summary).
 import * as XLSX from 'xlsx';
 import { sendText, editText, answerCallback, sendFile, chatIds, esc, keyboard, MENU_BUTTON } from './lib/telegram.js';
-import { firestoreReady, leadsBetween } from './lib/firestore.js';
+import { firestoreReady, leadsBetween, docsSince, getDoc } from './lib/firestore.js';
+import { sendWhatsAppText, SERVICE_WINDOW_MS } from './lib/whatsapp.js';
 import { buildLeadsWorkbook, leadAskedAmount, leadResults } from '../src/components/admin/leadExport.js';
 
 const SITE = 'https://www.laxmicredit.com';
@@ -89,7 +90,22 @@ async function sendExcel(chatId, period, product, amount) {
   const filters = `${range.label} · ${labelOf(PRODUCTS, product)} · ${labelOf(AMOUNTS, amount)}`;
   if (!leads.length) return sendText(chatId, `📊 <b>No leads</b> for ${esc(filters)}.`, MENU_BUTTON);
 
-  const buffer = XLSX.write(buildLeadsWorkbook(leads), { type: 'buffer', bookType: 'xlsx' });
+  const wb = buildLeadsWorkbook(leads);
+  // Extra sheet: what happened to each customer's WhatsApp report (from whatsappSent, filled by the Meta webhook).
+  const sentByMobile = new Map((await docsSince('whatsappSent', 'at', range.since).catch(() => [])).map(d => [String(d.mobile || d.docId), d]));
+  const fmt = (iso) => (iso ? new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : '');
+  const waRows = leads.map(l => {
+    const w = sentByMobile.get(String(l.mobile || '').replace(/\D/g, '').slice(-10));
+    return {
+      'Customer name': l.name || '', 'Mobile': l.mobile || '',
+      'WhatsApp report': w ? (w.status || 'sent') : 'not sent',
+      'Sent at': fmt(w?.at), 'Delivered at': fmt(w?.deliveredAt), 'Read at': fmt(w?.readAt), 'Error': w?.error || ''
+    };
+  });
+  const ws = XLSX.utils.json_to_sheet(waRows);
+  ws['!cols'] = [{ wch: 24 }, { wch: 14 }, { wch: 16 }, { wch: 22 }, { wch: 22 }, { wch: 22 }, { wch: 40 }];
+  XLSX.utils.book_append_sheet(wb, ws, 'WhatsApp status');
+  const buffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
   const day = new Date(Date.now() + IST_MS).toISOString().slice(0, 10);
   const fileName = `LaxmiCredit_Leads_${range.label.replace(/\s+/g, '')}_${product}_${amount}_${day}.xlsx`;
   const total = leads.reduce((s, l) => s + leadAskedAmount(l), 0);
@@ -107,11 +123,14 @@ async function todaySummary(chatId) {
   leads.forEach(l => { const p = productOf(l); byProduct[p] = (byProduct[p] || 0) + 1; });
   const withOffer = leads.filter(l => bestOffer(l) > 0).length;
   const total = leads.reduce((s, l) => s + leadAskedAmount(l), 0);
+  const wa = await docsSince('whatsappSent', 'at', range.since).catch(() => []);
+  const waCount = (st) => wa.filter(w => st.includes(w.status || 'sent')).length;
   const lines = [
     `📈 <b>Today so far</b> · ${esc(time)}`,
     '',
     `Leads: <b>${leads.length}</b> · with at least one bank offer: <b>${withOffer}</b>`,
     `Total loan asked: <b>${inr(total)}</b>`,
+    `💬 WhatsApp reports: <b>${wa.length}</b> sent · ${waCount(['delivered', 'read'])} delivered · ${waCount(['read'])} read${waCount(['failed']) ? ' · ❌ ' + waCount(['failed']) + ' failed' : ''}`,
     Object.entries(byProduct).map(([p, n]) => `${NAMES[p]}: ${n}`).join(' · '),
     '',
     ...leads.slice(0, 15).map((l, i) => {
@@ -148,6 +167,21 @@ async function health(chatId) {
     allOk ? (slow ? 'Site is up but slow right now.' : 'All good. Site is up and fast.') : '⚠️ Something is down. Check Vercel → Deployments.'
   ];
   return sendText(chatId, lines.join('\n'), MENU_BUTTON);
+}
+
+/* ---------------- WhatsApp replies from Telegram ---------------- */
+
+async function replyOnWhatsApp(chatId, replyToId, mobile, text, from) {
+  const reply = (html) => sendText(chatId, html, undefined, replyToId);
+  if (!firestoreReady()) return reply(NEEDS_FIREBASE);
+  const chat = await getDoc('whatsappChat', mobile);
+  const lastIn = chat?.lastInboundAt ? new Date(chat.lastInboundAt).getTime() : 0;
+  if (!lastIn || Date.now() - lastIn > SERVICE_WINDOW_MS) {
+    return reply(`⏰ Not sent: ${esc(chat?.name || mobile)} last messaged more than 24 hours ago, so WhatsApp allows only an approved template now. Please call ${mobile}.`);
+  }
+  const out = await sendWhatsAppText(mobile, text);
+  const by = esc([from?.first_name, from?.last_name].filter(Boolean).join(' ') || 'team');
+  return reply(out.ok ? `✅ Sent to ${esc(chat?.name || mobile)} on WhatsApp (by ${by}).` : `❌ Not sent: ${esc(out.error)}`);
 }
 
 /* ---------------- Excel picker (edits one message step by step) ---------------- */
@@ -206,6 +240,15 @@ export default async function handler(req, res) {
     const msg = update.message || update.channel_post;
     const chatId = msg?.chat?.id;
     const text = String(msg?.text || '').trim();
+
+    // A reply to the bot's "replied on WhatsApp" message is sent to that customer on WhatsApp.
+    const waTarget = String(msg?.reply_to_message?.text || '').match(/WA:(\d{10})\s*$/);
+    if (chatId && waTarget && text && !text.startsWith('/') && chatIds().includes(String(chatId))) {
+      await replyOnWhatsApp(chatId, msg.message_id, waTarget[1], text, msg.from);
+      res.status(200).json({ ok: true });
+      return;
+    }
+
     if (!chatId || !text.startsWith('/')) { res.status(200).json({ ok: true }); return; }
     const command = text.split(/[\s@]/)[0].toLowerCase();
     const allowed = chatIds().includes(String(chatId));

@@ -22,8 +22,10 @@ async function call(method, init) {
 }
 const json = (method, body) => call(method, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
-export const sendText = (chatId, html, replyMarkup) => json('sendMessage', {
-  chat_id: chatId, text: html, parse_mode: 'HTML', disable_web_page_preview: true, ...(replyMarkup ? { reply_markup: replyMarkup } : {})
+export const sendText = (chatId, html, replyMarkup, replyToMessageId) => json('sendMessage', {
+  chat_id: chatId, text: html, parse_mode: 'HTML', disable_web_page_preview: true,
+  ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+  ...(replyToMessageId ? { reply_parameters: { message_id: replyToMessageId, allow_sending_without_reply: true } } : {})
 });
 
 export const editText = (chatId, messageId, html, replyMarkup) => json('editMessageText', {

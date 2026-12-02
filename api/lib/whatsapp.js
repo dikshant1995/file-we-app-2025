@@ -91,3 +91,22 @@ export async function sendEligibilitySummary({ mobile, name, eligibleCount, pdf,
     return 'failed: ' + (err?.message || 'error');
   }
 }
+
+/** 24-hour customer service window: free-form messages are allowed only this long after the customer's last message. */
+export const SERVICE_WINDOW_MS = DAY_MS;
+
+/**
+ * Sends a plain text reply (only works inside the 24-hour window that opens when the customer messages us).
+ * Resolves with { ok, id, error }.
+ */
+export async function sendWhatsAppText(mobile, text) {
+  if (!whatsappReady()) return { ok: false, error: 'WhatsApp not configured' };
+  const res = await fetch(phoneUrl('messages'), {
+    method: 'POST',
+    headers: { ...auth(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messaging_product: 'whatsapp', to: '91' + String(mobile).slice(-10), type: 'text', text: { body: String(text).slice(0, 4000), preview_url: false } })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) return { ok: false, error: data.error?.error_user_msg || data.error?.message || String(res.status) };
+  return { ok: true, id: data.messages?.[0]?.id || '' };
+}

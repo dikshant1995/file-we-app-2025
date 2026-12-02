@@ -109,6 +109,35 @@ export async function getDoc(collection, id) {
   return data.fields ? fromFields(data.fields) : null;
 }
 
+/** Sets only the given flat fields of a document (creates it if missing); other fields stay as they are. */
+export async function updateDoc(collection, id, obj) {
+  const token = await accessToken();
+  const mask = Object.keys(obj).map(k => 'updateMask.fieldPaths=' + encodeURIComponent(k)).join('&');
+  const res = await fetch(`${base()}/${collection}/${encodeURIComponent(id)}?${mask}`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fields: Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, toValue(v)])) })
+  });
+  return res.ok;
+}
+
+/** Documents of a collection whose text field `field` (ISO time) is >= sinceIso. */
+export async function docsSince(collection, field, sinceIso) {
+  const token = await accessToken();
+  const res = await fetch(`${base()}:runQuery`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ structuredQuery: {
+      from: [{ collectionId: collection }],
+      where: { fieldFilter: { field: { fieldPath: field }, op: 'GREATER_THAN_OR_EQUAL', value: { stringValue: sinceIso } } },
+      limit: 5000
+    } })
+  });
+  const rows = await res.json();
+  if (!Array.isArray(rows)) throw new Error('Firestore query failed: ' + JSON.stringify(rows).slice(0, 200));
+  return rows.filter(r => r.document).map(r => ({ docId: r.document.name.split('/').pop(), ...fromFields(r.document.fields) }));
+}
+
 /** Creates or replaces a document with flat fields (text, numbers, booleans). */
 export async function setDoc(collection, id, obj) {
   const token = await accessToken();
