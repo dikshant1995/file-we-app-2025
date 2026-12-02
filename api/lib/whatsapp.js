@@ -6,8 +6,9 @@
 // Environment (Vercel): WHATSAPP_TOKEN (permanent System User token), WHATSAPP_PHONE_NUMBER_ID (1502759049584046),
 //   WHATSAPP_TEMPLATE_PDF (default eligibility_report_pdf), WHATSAPP_TEMPLATE_LANG (default en).
 //
-// Safety: a message goes only to a number that has a lead saved in the last 30 minutes, at most once per number
-// per 24 hours (record in Firestore whatsappSent/<mobile>), so the endpoint cannot be used to message strangers.
+// Safety: a message goes only to a number that has a lead saved in the last 30 minutes, at most once per number and
+// product per 24 hours (record in Firestore whatsappSent/<mobile>_<product>), so the endpoint cannot be used to
+// message strangers. A customer who checks two products (e.g. personal loan, then OD limit) gets both reports.
 import { firestoreReady, leadsByMobile, getDoc, setDoc } from './firestore.js';
 
 const GRAPH = 'https://graph.facebook.com/v23.0';
@@ -43,7 +44,7 @@ async function uploadOnce(buffer, fileName) {
  * Sends the eligibility summary with the report PDF.
  * Resolves with 'sent' | 'off' | 'no-pdf' | 'no-offers' | 'repeat' | 'no-lead' | 'failed: <reason>'.
  */
-export async function sendEligibilitySummary({ mobile, name, eligibleCount, pdf, fileName }) {
+export async function sendEligibilitySummary({ mobile, product = 'pl', name, eligibleCount, pdf, fileName }) {
   if (!whatsappReady()) return 'off';
   if (!firestoreReady()) return 'failed: Firebase not connected';
   const count = Number(eligibleCount) || 0;
@@ -54,7 +55,8 @@ export async function sendEligibilitySummary({ mobile, name, eligibleCount, pdf,
     const leads = await leadsByMobile(mobile);
     const fresh = leads.find(l => l.createdAt && Date.now() - new Date(l.createdAt).getTime() < LEAD_FRESH_MS);
     if (!fresh) return 'no-lead';
-    const last = await getDoc('whatsappSent', mobile);
+    const sentId = `${mobile}_${product}`;
+    const last = await getDoc('whatsappSent', sentId);
     if (last?.at && Date.now() - new Date(last.at).getTime() < DAY_MS) return 'repeat';
 
     const file = fileName || 'Laxmi_Credit_Eligibility_Report.pdf';
@@ -83,7 +85,7 @@ export async function sendEligibilitySummary({ mobile, name, eligibleCount, pdf,
       console.error('whatsapp send failed', res.status, JSON.stringify(data.error || data).slice(0, 300));
       return 'failed: ' + (data.error?.error_user_msg || data.error?.message || res.status);
     }
-    await setDoc('whatsappSent', mobile, { mobile, at: new Date().toISOString(), messageId: data.messages?.[0]?.id || '', leadId: fresh.docId || '' })
+    await setDoc('whatsappSent', sentId, { mobile, product, at: new Date().toISOString(), messageId: data.messages?.[0]?.id || '', leadId: fresh.docId || '' })
       .catch(err => console.error('saving whatsappSent failed', err));
     return 'sent';
   } catch (err) {

@@ -121,6 +121,23 @@ export async function updateDoc(collection, id, obj) {
   return res.ok;
 }
 
+/** Documents of a collection whose text field `field` equals `value` (at most `limit`). */
+export async function docsWhere(collection, field, value, limit = 20) {
+  const token = await accessToken();
+  const res = await fetch(`${base()}:runQuery`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ structuredQuery: {
+      from: [{ collectionId: collection }],
+      where: { fieldFilter: { field: { fieldPath: field }, op: 'EQUAL', value: { stringValue: String(value) } } },
+      limit
+    } })
+  });
+  const rows = await res.json();
+  if (!Array.isArray(rows)) throw new Error('Firestore query failed: ' + JSON.stringify(rows).slice(0, 200));
+  return rows.filter(r => r.document).map(r => ({ docId: r.document.name.split('/').pop(), ...fromFields(r.document.fields) }));
+}
+
 /** Documents of a collection whose text field `field` (ISO time) is >= sinceIso. */
 export async function docsSince(collection, field, sinceIso) {
   const token = await accessToken();

@@ -92,10 +92,11 @@ async function sendExcel(chatId, period, product, amount) {
 
   const wb = buildLeadsWorkbook(leads);
   // Extra sheet: what happened to each customer's WhatsApp report (from whatsappSent, filled by the Meta webhook).
-  const sentByMobile = new Map((await docsSince('whatsappSent', 'at', range.since).catch(() => [])).map(d => [String(d.mobile || d.docId), d]));
+  const sentByKey = new Map((await docsSince('whatsappSent', 'at', range.since).catch(() => [])).map(d => [`${d.mobile}_${d.product || 'pl'}`, d]));
+  const productKey = (l) => { const m = String(l.uiMode || l.mode || '').toLowerCase(); return ['pl', 'bt', 'topup', 'od'].includes(m) ? m : 'pl'; };
   const fmt = (iso) => (iso ? new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : '');
   const waRows = leads.map(l => {
-    const w = sentByMobile.get(String(l.mobile || '').replace(/\D/g, '').slice(-10));
+    const w = sentByKey.get(`${String(l.mobile || '').replace(/\D/g, '').slice(-10)}_${productKey(l)}`);
     return {
       'Customer name': l.name || '', 'Mobile': l.mobile || '',
       'WhatsApp report': w ? (w.status || 'sent') : 'not sent',

@@ -1,5 +1,5 @@
 // Vercel serverless function: /api/whatsapp-webhook — Meta (WhatsApp Cloud API) calls it with
-//   - message statuses (sent / delivered / read / failed) of the reports we send → saved on whatsappSent/<mobile>;
+//   - message statuses (sent / delivered / read / failed) of the reports we send → saved on whatsappSent/<mobile>_<product>;
 //     a failed report is reported in the Telegram group
 //   - customer messages → posted in the Telegram group ("Reply to this message to answer on WhatsApp"); the time is
 //     saved on whatsappChat/<mobile> because free-form replies are allowed only within 24 hours of it
@@ -10,7 +10,7 @@
 //   + TELEGRAM_*, FIREBASE_SERVICE_ACCOUNT as for the other functions
 import crypto from 'node:crypto';
 import { sendText, chatIds, esc, MENU_BUTTON } from './lib/telegram.js';
-import { firestoreReady, getDoc, updateDoc, leadsByMobile } from './lib/firestore.js';
+import { firestoreReady, updateDoc, leadsByMobile, docsWhere } from './lib/firestore.js';
 
 const last10 = (n) => String(n || '').replace(/\D/g, '').slice(-10);
 const isoFrom = (ts) => new Date(Number(ts) * 1000 || Date.now()).toISOString();
@@ -53,8 +53,8 @@ function messageText(m) {
 async function onStatus(s) {
   const mobile = last10(s.recipient_id);
   if (!mobile || !firestoreReady()) return;
-  const sent = await getDoc('whatsappSent', mobile);
-  if (!sent || sent.messageId !== s.id) return; // only the report message is tracked
+  const sent = (await docsWhere('whatsappSent', 'messageId', s.id, 1))[0];
+  if (!sent) return; // only report messages are tracked (team replies are not)
   const at = isoFrom(s.timestamp);
   const fields = { status: s.status, statusAt: at };
   if (s.status === 'delivered') fields.deliveredAt = at;
@@ -67,7 +67,7 @@ async function onStatus(s) {
   // Statuses can arrive out of order: never move back from read to delivered/sent.
   const rank = { sent: 1, delivered: 2, read: 3, failed: 4 };
   if ((rank[sent.status] || 0) > (rank[s.status] || 0) && s.status !== 'failed') return;
-  await updateDoc('whatsappSent', mobile, fields);
+  await updateDoc('whatsappSent', sent.docId, fields);
 
   if (s.status === 'failed') {
     const lead = (await leadsByMobile(mobile).catch(() => []))[0];

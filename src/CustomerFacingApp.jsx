@@ -9,6 +9,7 @@ import { calculateTopUpEligibility } from './services/topUpService.js';
 import { calculateODLimitEligibility } from './services/odLimitService.js';
 import { saveLead } from './services/leadService.js';
 import { sendLeadAlert } from './services/telegramAlert.js';
+import { checkEligibilityLimit } from './services/checkLimit.js';
 import { loadBankPolicies } from './services/policyStore.js';
 import { Routes, Route, Link, useNavigate, useLocation } from 'react-router-dom';
 import BlogHome from './components/BlogHome.jsx';
@@ -35,6 +36,8 @@ function CustomerFacingApp() {
   const [loading, setLoading] = useState(false);
   const [metadata, setMetadata] = useState(null);
   const [error, setError] = useState(null);
+  // Set when this mobile number has used up its checks for this product (api/check-limit.js)
+  const [limitInfo, setLimitInfo] = useState(null);
 
   const [showForm, setShowForm] = useState(false);
   const location = useLocation();
@@ -60,6 +63,7 @@ function CustomerFacingApp() {
   const handleFormSubmit = async (submissionData, rawFormData) => {
     setLoading(true);
     setError(null);
+    setLimitInfo(null);
     setResults(null);
 
     const currentMode = 
@@ -119,6 +123,15 @@ function CustomerFacingApp() {
     try {
       sessionStorage.setItem('laxmi_last_form_data', JSON.stringify(combinedData));
     } catch (e) {}
+
+    // One mobile number may check each product only a few times (owner's rule); the server keeps the count.
+    const limit = await checkEligibilityLimit({ mobile: combinedData.mobileNumber, product: combinedData.uiMode, name: combinedData.customerName });
+    if (!limit.allowed) {
+      setLimitInfo(limit);
+      setLoading(false);
+      setTimeout(() => document.getElementById('limit-reached')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
+      return;
+    }
 
     try {
       console.log('='.repeat(80));
@@ -298,6 +311,16 @@ function CustomerFacingApp() {
             initialData={savedFormData}
             onBackToHome={() => { setShowForm(false); setResults(null); navigate('/'); window.scrollTo({ top: 0 }); }} 
           />
+
+          {/* This number has used all its checks for this product */}
+          {limitInfo && (
+            <div className="error-container" id="limit-reached" role="alert">
+              <div className="error-message">
+                You have already checked your {limitInfo.product || 'loan'} eligibility {limitInfo.limit || 3} times with this mobile number in the last 30 days.
+                Our loan expert will contact you shortly, or call us now: <a href="tel:+917014439276">+91 70144 39276</a>.
+              </div>
+            </div>
+          )}
 
           {/* Error */}
           {error && (
