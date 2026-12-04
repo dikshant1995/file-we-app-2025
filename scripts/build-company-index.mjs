@@ -37,10 +37,17 @@ const manifest = { format: INDEX_FORMAT, version: '', builtAt: new Date().toISOS
 
 // Autocomplete name pool: display name by normalized key (first spelling wins).
 const suggestNames = new Map();
+// How many lenders list each company: a big, well-known employer (TCS, Air India, ...) is on most lists, so this is
+// the best "popularity" signal we have for ordering suggestions (owner 2026-12-04).
+const listCount = new Map();
+let currentList = null;
+const seenInList = new Set();
 const addSuggestName = (raw) => {
   const name = String(raw || '').trim();
   const key = normalizeCompanyName(name);
-  if (key && !suggestNames.has(key)) suggestNames.set(key, name);
+  if (!key) return;
+  if (!suggestNames.has(key)) suggestNames.set(key, name);
+  if (currentList && !seenInList.has(key)) { seenInList.add(key); listCount.set(key, (listCount.get(key) || 0) + 1); }
 };
 
 let fileCount = 0;
@@ -64,7 +71,9 @@ for (const key of LENDER_LIST_KEYS) {
     fileCount++;
   });
   manifest.banks[key] = { count, shards: shardCount };
+  currentList = key; seenInList.clear();
   for (const r of rows) addSuggestName(r.companyName ?? r.name);
+  currentList = null;
   console.log(`  ${key.padEnd(10)} ${String(count).padStart(7)} rows -> ${shardCount} shards`);
 }
 
@@ -73,9 +82,11 @@ if (fs.existsSync(universalSrc)) for (const r of readJson(universalSrc)) addSugg
 
 // ---- autocomplete word-prefix tree ------------------------------------------------
 const names = Array.from(suggestNames.values());
-// Global rank used when a node must be capped: shorter names first, then alphabetical.
+// Global rank used when a node must be capped: companies on more lenders' lists first (well-known employers),
+// then shorter names, then alphabetical.
+const popularity = names.map(n => listCount.get(normalizeCompanyName(n)) || 0);
 const order = names.map((n, i) => i).sort((a, b) =>
-  names[a].length - names[b].length || (names[a] < names[b] ? -1 : names[a] > names[b] ? 1 : 0));
+  popularity[b] - popularity[a] || names[a].length - names[b].length || (names[a] < names[b] ? -1 : names[a] > names[b] ? 1 : 0));
 const rankOf = new Int32Array(names.length);
 order.forEach((id, r) => { rankOf[id] = r; });
 
@@ -115,6 +126,17 @@ for (const [k, list] of groupBy(items, 0)) {
 }
 for (const [k, list] of groupBy(items, 1)) writeNode(k, list);
 
+// "Top" bundle: the best names for every 1- and 2-letter word prefix in ONE small file. The site downloads it as soon
+// as any page opens, so the first letters typed show suggestions at once while the exact prefix file loads.
+const TOP_PER_PREFIX = { 1: 12, 2: 8 };
+const topBundle = {};
+for (const depth of [0, 1]) {
+  for (const [k, list] of groupBy(items, depth)) {
+    const ids = Array.from(new Set(list.map(it => it[1]))).sort((a, b) => rankOf[a] - rankOf[b]);
+    topBundle[k] = ids.slice(0, TOP_PER_PREFIX[depth + 1]).map(id => names[id]);
+  }
+}
+
 // Pack nodes (sorted by key, same comparison the browser uses) into ~TARGET_FILE_BYTES files.
 nodes.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
 const fileStarts = [];
@@ -137,6 +159,12 @@ for (const [key, list] of nodes) {
   curBytes += bytes;
 }
 flush();
+
+const topBody = JSON.stringify(topBundle);
+hash.update(topBody);
+fs.writeFileSync(path.join(suggestDir, 'top.json'), topBody);
+fileCount++;
+console.log(`  autocomplete top bundle: ${Object.keys(topBundle).length} prefixes, ${(topBody.length / 1024).toFixed(1)} KB`);
 
 manifest.version = hash.digest('hex').slice(0, 12);
 fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(manifest));

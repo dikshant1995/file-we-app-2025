@@ -350,6 +350,27 @@ const getSuggestManifest = () => {
   return suggestManifestPromise;
 };
 
+// One small file with the top names for every 1- and 2-letter prefix (built by scripts/build-company-index.mjs).
+// Downloaded as soon as the site opens, so the first letters typed get suggestions instantly.
+let topBundle = null;
+let topBundlePromise = null;
+const getTopBundle = () => {
+  if (!topBundlePromise) {
+    topBundlePromise = getStaticManifest()
+      .then(m => fetchJson(`/company-index/suggest/top.json?v=${m.version}`))
+      .then(t => { topBundle = t || {}; return topBundle; })
+      .catch(err => { topBundlePromise = null; throw err; });
+  }
+  return topBundlePromise;
+};
+const topNamesFor = (searchTerm) => {
+  if (!topBundle) return [];
+  const words = normalizeCompanyName(searchTerm).split(' ').filter(Boolean);
+  const out = [];
+  for (const w of words) for (const k of [w.slice(0, 2), w.slice(0, 1)]) if (topBundle[k]) out.push(...topBundle[k]);
+  return out;
+};
+
 const suggestFileCache = new Map(); // file index -> Promise<{ nodeKey: [names] }>
 const suggestNodeValues = new Map(); // resolved nodes for the sync API
 const getSuggestNode = async (nodeKey, sm) => {
@@ -418,7 +439,7 @@ export const getCompanySuggestions = (searchTerm) => {
  */
 export const peekCompanySuggestions = (searchTerm, limit = 50) => {
   if (!searchTerm || !searchTerm.trim()) return [];
-  const pool = [];
+  const pool = topNamesFor(searchTerm);
   for (const names of suggestNodeValues.values()) pool.push(...names);
   return rankSuggestions(pool, searchTerm, limit);
 };
@@ -426,6 +447,7 @@ export const peekCompanySuggestions = (searchTerm, limit = 50) => {
 /** Warm the autocomplete index (two small files + the cloud check) so the first suggestions appear at once. */
 export const preloadCompanySuggestions = () => {
   getSuggestManifest().catch(() => {});
+  getTopBundle().catch(() => {});
   getCloudSuggestMeta();
 };
 

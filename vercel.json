@@ -54,6 +54,13 @@
       "continue": true
     },
     {
+      "src": "^/company-index/suggest/[^/]+[.]json$",
+      "headers": {
+        "Cache-Control": "public, max-age=31536000, immutable"
+      },
+      "continue": true
+    },
+    {
       "src": "^/api/(lead-alert|telegram|whatsapp-webhook|check-limit|feedback)/?$",
       "dest": "/api/$1.js"
     },

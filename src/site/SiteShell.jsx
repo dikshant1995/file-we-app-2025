@@ -71,7 +71,14 @@ export default function SiteShell({ page, children }) {
     if (year) year.innerHTML = year.innerHTML.replace(/© \d{4}/, '© ' + new Date().getFullYear());
     const onKey = (e) => { if (e.key === 'Escape') { closeOverlays(); q('#fbModal')?.classList.remove('show'); } };
     document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('keydown', onKey); lockScroll(false); };
+    // Warm the company-name suggestions as soon as any page opens (owner 2026-12-04): by the time the customer
+    // reaches the company field, the first letters already have suggestions.
+    const idle = window.requestIdleCallback ? (fn) => window.requestIdleCallback(fn, { timeout: 1500 }) : (fn) => setTimeout(fn, 800);
+    const idleId = idle(() => { import('../services/companyDatabaseService.js').then(m => m.preloadCompanySuggestions()).catch(() => {}); });
+    return () => {
+      document.removeEventListener('keydown', onKey); lockScroll(false);
+      if (window.cancelIdleCallback && window.requestIdleCallback) window.cancelIdleCallback(idleId);
+    };
   }, [closeOverlays]);
 
   // After every navigation: close overlays, mark the current menu item / tab, paint icons and logos, arm scroll reveal.
