@@ -8,6 +8,7 @@
  */
 import * as XLSX from 'xlsx';
 import { parseLeadForm, parseLeadResults } from '../../services/leadParse.js';
+import { lenderDisplayName, otherLoanLabel } from '../../config/lenderLists.js';
 
 const num = (v) => { const n = Number(String(v ?? '').replace(/[^0-9.-]/g, '')); return Number.isFinite(n) ? n : 0; };
 const yesNo = (v) => (v === true || v === 'Yes' || v === 'yes' ? 'Yes' : v === false || v === 'No' || v === 'no' ? 'No' : '');
@@ -94,11 +95,13 @@ const leadRow = (lead, i) => {
     'Marital status': f.maritalStatus === 'single' ? 'Unmarried' : f.maritalStatus === 'married' ? 'Married' : f.maritalStatus,
     'House': f.livingStatus ? f.livingStatus.charAt(0).toUpperCase() + f.livingStatus.slice(1) : '',
     'Existing loans': loans.length
-      ? loans.map((l, k) => `${k + 1}) ${LOAN_TYPE[l.loanType] || l.type || 'Loan'} – ${l.lender || '?'} – outstanding ₹${num(l.outstandingAmount).toLocaleString('en-IN')} – EMI ₹${num(l.monthlyEMI).toLocaleString('en-IN')}${l.hlLoanAmount ? ` – HL taken ₹${num(l.hlLoanAmount).toLocaleString('en-IN')}` : ''}${typeof l.emisPaidOk === 'boolean' ? ` – EMIs paid ${l.emisPaidOk ? '6–12+' : '<6–12'}` : ''}`).join('\n')
+      ? loans.map((l, k) => l.loanType === 'other'
+        ? `${k + 1}) ${otherLoanLabel(l.otherPurpose)} – EMI ₹${num(l.monthlyEMI).toLocaleString('en-IN')}`
+        : `${k + 1}) ${LOAN_TYPE[l.loanType] || l.type || 'Loan'} – ${lenderDisplayName(l.lender) || '?'}${num(l.outstandingAmount) ? ` – outstanding ₹${num(l.outstandingAmount).toLocaleString('en-IN')}` : ''} – EMI ₹${num(l.monthlyEMI).toLocaleString('en-IN')}${l.hlLoanAmount ? ` – HL taken ₹${num(l.hlLoanAmount).toLocaleString('en-IN')}` : ''}${typeof l.emisPaidOk === 'boolean' ? ` – EMIs paid ${l.emisPaidOk ? '6–12+' : '<6–12'}` : ''}`).join('\n')
       : (lead.personalLoans && lead.personalLoans !== 'None' ? lead.personalLoans : 'None'),
     'Total existing EMI (₹)': num(f.existingEMI) || loans.reduce((s, l) => s + num(l.monthlyEMI), 0) || '',
     'Credit cards': cards.length
-      ? cards.map((c, k) => `${k + 1}) ${c.lender || '?'} – limit ₹${num(c.creditLimit).toLocaleString('en-IN')} – used ₹${num(c.creditLimitUsed).toLocaleString('en-IN')}`).join('\n')
+      ? cards.map((c, k) => `${k + 1}) ${lenderDisplayName(c.lender) || '?'}${num(c.creditLimit) ? ` – limit ₹${num(c.creditLimit).toLocaleString('en-IN')}` : ''} – used ₹${num(c.creditLimitUsed).toLocaleString('en-IN')}`).join('\n')
       : (lead.creditCards && lead.creditCards !== 'None' ? lead.creditCards : 'None'),
     'Loans / cards chosen to transfer': (f.loansForBT || []).map(l => `${l.lender || l.cardName || '?'} ₹${num(l.outstandingAmount || l.creditLimitUsed).toLocaleString('en-IN')}`).join(', '),
     'Banks checked': results.length || '',

@@ -65,8 +65,11 @@ export const rules = {
     if (loans.length === 0) return ctx.existingEMI;
     return loans.reduce((sum, l) => {
       const t = loanType(l);
-      if (t.includes('gold')) return sum + loanPos(l) * GOLD_LOAN_OBLIGATION_PERCENT / 100;
-      if ((t.includes('kcc') || t.includes('kisan')) && loanPos(l) <= KCC_EXEMPTION_LIMIT) return sum;
+      // The form no longer asks the outstanding of "other" loans (owner 2026-12-04: only their EMI). Without an
+      // outstanding, the gold / KCC rules cannot apply, so the loan's EMI counts like any other loan.
+      const pos = loanPos(l);
+      if (t.includes('gold') && pos > 0) return sum + pos * GOLD_LOAN_OBLIGATION_PERCENT / 100;
+      if ((t.includes('kcc') || t.includes('kisan')) && pos > 0 && pos <= KCC_EXEMPTION_LIMIT) return sum;
       return sum + loanEmi(l);
     }, 0);
   },

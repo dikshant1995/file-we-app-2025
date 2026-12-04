@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import './CustomerLoanForm.css';
 import { fetchCompanySuggestions, peekCompanySuggestions, preloadCompanySuggestions } from '../services/companyDatabaseService.js';
+import { LOAN_LENDER_GROUPS, CARD_ISSUER_GROUPS, OTHER_LOAN_PURPOSES, PARTNER_LENDER_VALUES, lenderDisplayName, otherLoanLabel } from '../config/lenderLists.js';
 import { indianStates, stateCityData } from '../data/locationData.js';
 
 export const LENDER_OPTIONS = [
@@ -79,17 +80,19 @@ const fmtNum = (v) => {
   return /^\d+$/.test(s) ? Number(s).toLocaleString('en-IN') : s;
 };
 const inr = (n) => '₹' + (Number(n) || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
-const lenderLabel = (value) => {
-  if (!value) return '';
-  const hit = LENDER_OPTIONS.find(opt => opt.value === String(value).toLowerCase());
-  return hit ? hit.label : String(value);
-};
-/** Lenders in the list that are not our partner banks (no top-up / balance transfer from us). */
-const NON_PARTNER_LENDERS = ['other', 'sbi cards / sbi bank', 'rbl bank', 'standard chartered bank', 'hsbc bank'];
+const lenderLabel = (value) => lenderDisplayName(value);
 /** Personal loan running with one of our partner banks. Only personal loans are topped up or transferred (owner 2026-11-27). */
-const isPartnerPL = (loan) => (loan.loanType || 'pl') === 'pl' && Boolean(loan.lender) && !NON_PARTNER_LENDERS.includes(String(loan.lender).toLowerCase());
+const isPartnerPL = (loan) => (loan.loanType || 'pl') === 'pl' && Boolean(loan.lender) && PARTNER_LENDER_VALUES.has(String(loan.lender).toLowerCase());
 /** A loan row the customer left completely empty. */
-const isBlankLoanRow = (l) => !l.lender && !(parseFloat(l.monthlyEMI) > 0) && !(parseFloat(l.outstandingAmount) > 0) && !l.hlLoanAmount;
+const isBlankLoanRow = (l) => !l.lender && !l.otherPurpose && !(parseFloat(l.monthlyEMI) > 0) && !(parseFloat(l.outstandingAmount) > 0) && !l.hlLoanAmount;
+/** Engine / report name of a loan: Personal Loan, Home Loan, or the other loan's purpose ("Car Loan", "Loan Against Property"...). */
+const loanTypeName = (l) => (l.loanType === 'hl' ? 'Home Loan' : (l.loanType === 'other' ? otherLoanLabel(l.otherPurpose) : 'Personal Loan'));
+/** <option>s in groups, for the lender / card issuer dropdowns. */
+const groupedOptions = (groups) => groups.map(g => (
+  <optgroup key={g.label} label={g.label}>
+    {g.options.map(opt => <option key={g.label + opt.value} value={opt.value}>{opt.label}</option>)}
+  </optgroup>
+));
 /** House answer is two choices only; older saved answers ("owned - with family" etc.) map onto them. */
 const normalizeLiving = (v) => (v ? (/own/.test(String(v).toLowerCase()) ? 'owned' : 'rented') : '');
 
@@ -137,6 +140,7 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
         hlLoanAmount: l.hlLoanAmount || '',
         monthlyEMI: l.monthlyEMI || '',
         lender: l.lender || '',
+        otherPurpose: l.otherPurpose || '',
         ...(typeof l.emisPaidOk === 'boolean' ? { emisPaidOk: l.emisPaidOk } : {})
       }));
 
@@ -214,6 +218,7 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
           hlLoanAmount: l.hlLoanAmount || '',
           monthlyEMI: l.monthlyEMI || '',
           lender: l.lender || '',
+          otherPurpose: l.otherPurpose || '',
           ...(typeof l.emisPaidOk === 'boolean' ? { emisPaidOk: l.emisPaidOk } : {})
         }));
 
@@ -381,11 +386,19 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
     setFormData(prev => ({
       ...prev,
       existingLoans: prev.existingLoans.map(loan => {
-        if (loan.id === id) {
-          return { ...loan, [field]: finalValue };
+        if (loan.id !== id) return loan;
+        const next = { ...loan, [field]: finalValue };
+        // Each loan type asks only its own fields (owner 2026-12-04): PL lender + POS + EMI, HL lender + amount taken + EMI,
+        // other loan = what it is for + EMI. Switching type drops the answers the new type does not ask.
+        if (field === 'loanType') {
+          if (finalValue !== 'pl') { next.outstandingAmount = ''; delete next.emisPaidOk; }
+          if (finalValue !== 'hl') next.hlLoanAmount = '';
+          if (finalValue === 'other') next.lender = ''; else next.otherPurpose = '';
         }
-        return loan;
-      })
+        return next;
+      }),
+      // Only personal loans can be transferred
+      ...(field === 'loanType' && finalValue !== 'pl' ? { selectedLoansForBT: (prev.selectedLoansForBT || []).filter(x => x !== id) } : {})
     }));
   };
 
@@ -398,7 +411,6 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
         {
           id: Date.now() + Math.random(),
           lender: '',
-          creditLimit: '',
           creditLimitUsed: ''
         }
       ]
@@ -461,7 +473,7 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
     } : null)).filter(Boolean) : []),
     ...(formData.hasCreditCards ? (formData.creditCards || []).map((c, i) => ({
       id: c.id, title: `Credit Card ${i + 1}`, bank: lenderLabel(c.lender),
-      line: `Outstanding used: ₹${fmtNum(c.creditLimitUsed) || '0'} · Limit: ₹${fmtNum(c.creditLimit) || '0'}`
+      line: `Limit used (outstanding): ₹${fmtNum(c.creditLimitUsed) || '0'}`
     })) : [])
   ];
   const btSelectedCount = btItems.filter(it => selectedForBT.includes(it.id)).length;
@@ -620,16 +632,25 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
 
     // A row left completely blank is ignored (it is dropped on submit) instead of blocking the customer —
     // except in balance transfer, where the listed loans are the whole point.
-    const isBlankCard = (c) => !c.lender && !(parseFloat(c.creditLimit) > 0) && !(parseFloat(c.creditLimitUsed) > 0);
+    const isBlankCard = (c) => !c.lender && !(parseFloat(c.creditLimitUsed) > 0);
     if (formData.hasExistingLoans || mode === 'topup') {
       for (let n = 0; n < formData.existingLoans.length; n++) {
         const loan = formData.existingLoans[n];
         if (!isBT && isBlankLoanRow(loan)) continue;
-        if (!loan.lender) {
-          return { msg: `Please select the current lender for Loan ${n + 1}.` };
+        const type = loan.loanType || 'pl';
+        if (type === 'other') {
+          if (!loan.otherPurpose) return { msg: `Please choose what Loan ${n + 1} is for (car, gold, education...).` };
+        } else if (!loan.lender) {
+          return { msg: `Please select the ${type === 'hl' ? 'home loan' : 'personal loan'} lender for Loan ${n + 1}.` };
         }
-        if (loan.loanType === 'hl' && !loan.hlLoanAmount) {
+        if (type === 'pl' && !(parseFloat(loan.outstandingAmount) > 0)) {
+          return { msg: `Please enter the outstanding amount (POS) for Loan ${n + 1}.` };
+        }
+        if (type === 'hl' && !loan.hlLoanAmount) {
           return { msg: `Please enter the home loan amount taken for Loan ${n + 1}.` };
+        }
+        if (!(parseFloat(loan.monthlyEMI) > 0)) {
+          return { msg: `Please enter the monthly EMI for Loan ${n + 1}.` };
         }
         if ((parseFloat(loan.monthlyEMI) < 0) || (parseFloat(loan.outstandingAmount) < 0)) {
           return { msg: `Security Error: Loan parameters cannot be negative numbers (Review Loan ${n + 1}).` };
@@ -641,9 +662,12 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
         const card = formData.creditCards[n];
         if (!isBT && isBlankCard(card)) continue;
         if (!card.lender) {
-          return { msg: `Please select the card issuer for Credit Card ${n + 1}.` };
+          return { msg: `Please select which bank's card Credit Card ${n + 1} is.` };
         }
-        if ((parseFloat(card.creditLimit) < 0) || (parseFloat(card.creditLimitUsed) < 0)) {
+        if (card.creditLimitUsed === '' || card.creditLimitUsed === undefined) {
+          return { msg: `Please enter how much of Credit Card ${n + 1}'s limit is used (₹0 if nothing).` };
+        }
+        if (parseFloat(card.creditLimitUsed) < 0) {
           return { msg: `Security Error: Credit card parameters cannot be negative numbers (Review Credit Card ${n + 1}).` };
         }
       }
@@ -762,21 +786,14 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
       )
       .map(loan => loan.lender.trim().toLowerCase());
 
-    const existingLoanTypes = activeLoans.map(loan => {
-      if (loan.loanType === 'hl' || loan.type === 'Home Loan') return 'Home Loan';
-      if (loan.loanType === 'other' || loan.type === 'Other Loan') return 'Other Loan';
-      return 'Personal Loan';
-    });
+    const existingLoanTypes = activeLoans.map(loanTypeName);
 
-    const hasHlOrLap = activeLoans.some(loan => loan.loanType === 'hl' || loan.type === 'Home Loan');
+    const hasHlOrLap = activeLoans.some(loan => loan.loanType === 'hl' || (loan.loanType === 'other' && loan.otherPurpose === 'lap'));
 
     // Prepare loans and credit cards selected for Balance Transfer
     const selectedLoans = activeLoans
       .filter(loan => fd.selectedLoansForBT.includes(loan.id))
-      .map(loan => ({
-        ...loan,
-        type: loan.loanType === 'hl' ? 'Home Loan' : (loan.loanType === 'other' ? 'Other Loan' : 'Personal Loan')
-      }));
+      .map(loan => ({ ...loan, type: loanTypeName(loan) }));
 
     const selectedCards = activeCreditCards
       .filter(card => fd.selectedLoansForBT.includes(card.id))
@@ -819,7 +836,6 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
         cardName: card.lender || 'Credit Card',
         lender: card.lender || 'Credit Card',
         outstandingAmount: parseFloat(card.creditLimitUsed || 0),
-        creditLimit: parseFloat(card.creditLimit || 0),
         creditLimitUsed: parseFloat(card.creditLimitUsed || 0),
         isBT: fd.wantsBT && fd.selectedLoansForBT.includes(card.id)
       })),
@@ -829,7 +845,7 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
       existingLoans: activeLoans.map(loan => ({
         ...loan,
         loanType: loan.loanType || 'pl',
-        type: loan.loanType === 'hl' ? 'Home Loan' : (loan.loanType === 'other' ? 'Other Loan' : 'Personal Loan')
+        type: loanTypeName(loan)
       })),
       wantsBT: fd.wantsBT,
       selectedLoansForBT: fd.wantsBT ? fd.selectedLoansForBT : [],
@@ -916,13 +932,7 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
 
   // Running personal loans with a partner bank: that bank shows a top-up instead of a fresh loan
   const partnerLoans = engineMode === 'pl' && formData.hasExistingLoans
-    ? formData.existingLoans.filter(loan =>
-        loan.lender &&
-        loan.lender.trim() !== '' &&
-        loan.lender !== 'other' &&
-        loan.loanType === 'pl' &&
-        LENDER_OPTIONS.some(opt => opt.value === loan.lender.toLowerCase() && opt.value !== 'other' && !opt.value.includes('sbi') && !opt.value.includes('standard') && !opt.value.includes('hsbc') && !opt.value.includes('rbl'))
-      )
+    ? formData.existingLoans.filter(loan => loan.loanType === 'pl' && isPartnerPL(loan))
     : [];
 
   const btEmiToTransfer = (formData.hasExistingLoans ? formData.existingLoans : [])
@@ -1287,7 +1297,7 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
                   <input type="checkbox" name="hasExistingLoans" checked={Boolean(formData.hasExistingLoans)} onChange={handleInputChange} />
                   <span>
                     <b>I have existing loans</b>
-                    <small>Add any active loans you are currently paying EMI for (personal loans, car loans, home loans, etc.)</small>
+                    <small>Every loan you pay EMI for. Personal loan: bank + outstanding + EMI. Home loan: bank + amount taken + EMI. Car, bike, gold or any other loan: only its EMI.</small>
                   </span>
                 </label>}
 
@@ -1303,24 +1313,34 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
                           <div className="field">
                             <label>Loan Type <u>*</u></label>
                             <select value={loan.loanType || 'pl'} onChange={(e) => handleLoanChange(loan.id, 'loanType', e.target.value)}>
-                              <option value="pl">Personal Loan (PL)</option>
-                              <option value="hl">Home Loan (HL)</option>
-                              <option value="other">Any Other Loan</option>
+                              <option value="pl">Personal Loan</option>
+                              <option value="hl">Home Loan</option>
+                              <option value="other">Other Loan (car, bike, gold, education…)</option>
                             </select>
                           </div>
-                          <div className="field">
-                            <label>Current Lender <u>*</u></label>
-                            <select value={loan.lender} onChange={(e) => handleLoanChange(loan.id, 'lender', e.target.value)}>
-                              <option value="">-- Select Bank / NBFC --</option>
-                              {LENDER_OPTIONS.map(opt => (
-                                <option key={opt.value} value={opt.value}>{opt.label}</option>
-                              ))}
-                            </select>
-                          </div>
-                          <div className="field">
-                            <label>Outstanding Amount / POS (₹){mode === 'topup' && isPartnerPL(loan) ? <> <u>*</u></> : null}</label>
-                            <MoneyInput value={loan.outstandingAmount} onChange={(e) => handleLoanChange(loan.id, 'outstandingAmount', e.target.value)} placeholder="e.g. 5,00,000" />
-                          </div>
+                          {(loan.loanType || 'pl') === 'other' ? (
+                            <div className="field">
+                              <label>What is this loan for? <u>*</u></label>
+                              <select value={loan.otherPurpose || ''} onChange={(e) => handleLoanChange(loan.id, 'otherPurpose', e.target.value)}>
+                                <option value="">-- Select --</option>
+                                {OTHER_LOAN_PURPOSES.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+                              </select>
+                            </div>
+                          ) : (
+                            <div className="field">
+                              <label>{(loan.loanType || 'pl') === 'hl' ? 'Home Loan From' : 'Personal Loan From'} <u>*</u></label>
+                              <select value={loan.lender} onChange={(e) => handleLoanChange(loan.id, 'lender', e.target.value)}>
+                                <option value="">-- Select Bank / NBFC --</option>
+                                {groupedOptions(LOAN_LENDER_GROUPS)}
+                              </select>
+                            </div>
+                          )}
+                          {(loan.loanType || 'pl') === 'pl' && (
+                            <div className="field">
+                              <label>Outstanding Amount / POS (₹) <u>*</u></label>
+                              <MoneyInput value={loan.outstandingAmount} onChange={(e) => handleLoanChange(loan.id, 'outstandingAmount', e.target.value)} placeholder="e.g. 5,00,000" />
+                            </div>
+                          )}
                           {loan.loanType === 'hl' && (
                             <div className="field">
                               <label>Home Loan Amount Taken (₹) <u>*</u></label>
@@ -1328,7 +1348,7 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
                             </div>
                           )}
                           <div className="field">
-                            <label>Current Monthly EMI (₹)</label>
+                            <label>Monthly EMI (₹) <u>*</u></label>
                             <MoneyInput value={loan.monthlyEMI} onChange={(e) => handleLoanChange(loan.id, 'monthlyEMI', e.target.value)} placeholder="e.g. 15,000" />
                           </div>
                           {mode !== 'od' && (loan.loanType || 'pl') === 'pl' && (isBT || isPartnerPL(loan)) && (
@@ -1368,7 +1388,7 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
                   <input type="checkbox" name="hasCreditCards" checked={Boolean(formData.hasCreditCards)} onChange={handleInputChange} />
                   <span>
                     <b>I have active credit cards</b>
-                    <small>Add any active credit cards you currently hold and their outstanding balance</small>
+                    <small>For each card: which bank, and how much of its limit you are using today</small>
                   </span>
                 </label>
 
@@ -1380,23 +1400,17 @@ const CustomerLoanForm = ({ onSubmit, loading, onBackToHome, initialData, mode =
                           Credit Card {index + 1}
                           <button className="rm" type="button" aria-label={`Remove credit card ${index + 1}`} onClick={() => handleRemoveCreditCard(card.id)}>×</button>
                         </div>
-                        <div className="g3">
+                        <div className="g2">
                           <div className="field">
-                            <label>Card Issuer / Bank <u>*</u></label>
+                            <label>Card From (Bank) <u>*</u></label>
                             <select value={card.lender} onChange={(e) => handleCreditCardChange(card.id, 'lender', e.target.value)}>
                               <option value="">-- Select Bank / Card Issuer --</option>
-                              {LENDER_OPTIONS.map(opt => (
-                                <option key={opt.value} value={opt.value}>{opt.label}</option>
-                              ))}
+                              {groupedOptions(CARD_ISSUER_GROUPS)}
                             </select>
                           </div>
                           <div className="field">
-                            <label>Credit Limit (₹)</label>
-                            <MoneyInput value={card.creditLimit} onChange={(e) => handleCreditCardChange(card.id, 'creditLimit', e.target.value)} placeholder="e.g. 2,00,000" />
-                          </div>
-                          <div className="field">
-                            <label>Credit Limit Used / Outstanding (₹)</label>
-                            <MoneyInput value={card.creditLimitUsed} onChange={(e) => handleCreditCardChange(card.id, 'creditLimitUsed', e.target.value)} placeholder="e.g. 50,000" />
+                            <label>Limit Used / Outstanding (₹) <u>*</u></label>
+                            <MoneyInput value={card.creditLimitUsed} onChange={(e) => handleCreditCardChange(card.id, 'creditLimitUsed', e.target.value)} placeholder="e.g. 50,000 (0 if nothing)" />
                           </div>
                         </div>
                       </div>

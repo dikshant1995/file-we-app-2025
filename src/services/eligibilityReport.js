@@ -18,6 +18,7 @@
  */
 import { quoteOffer } from './offerQuote.js';
 import { emiFor } from '../banks/shared/policyHelpers.js';
+import { lenderDisplayName, otherLoanLabel } from '../config/lenderLists.js';
 
 // ── formatting ─────────────────────────────────────────────────────────
 const DASH = '—';
@@ -63,11 +64,13 @@ const LENDERS = {
 const lenderName = (v) => {
   if (!has(v)) return '';
   const key = String(v).trim().toLowerCase();
-  return LENDERS[key] || (String(v) === key ? titleCase(String(v)) : String(v));
+  const full = lenderDisplayName(key);
+  return LENDERS[key] || (full !== key ? full : (String(v) === key ? titleCase(String(v)) : String(v)));
 };
 const LOAN_TYPES = { pl: 'Personal Loan', hl: 'Home Loan', other: 'Other Loan' };
 const loanTypeOf = (l) => {
   const t = l?.loanType || (l?.type === 'Home Loan' ? 'hl' : (l?.type === 'Other Loan' ? 'other' : 'pl'));
+  if (t === 'other' && l?.otherPurpose) return otherLoanLabel(l.otherPurpose);
   return LOAN_TYPES[t] || 'Personal Loan';
 };
 const EXPERIENCE = {
@@ -532,7 +535,9 @@ const detailsHtml = (m) => {
         return {
           cells: [
             String(i + 1),
-            `<b>${esc(lenderName(l.lender) || 'Lender not given')}</b><span>${esc(loanTypeOf(l))}${isHl && num(l.hlLoanAmount) > 0 ? ` · taken ${inr(l.hlLoanAmount)}` : ''}</span>`,
+            (l.loanType === 'other' && !has(l.lender))
+              ? `<b>${esc(loanTypeOf(l))}</b>`
+              : `<b>${esc(lenderName(l.lender) || 'Lender not given')}</b><span>${esc(loanTypeOf(l))}${isHl && num(l.hlLoanAmount) > 0 ? ` · taken ${inr(l.hlLoanAmount)}` : ''}</span>`,
             money(l.outstandingAmount), money(l.monthlyEMI ?? l.emi),
             l.emisPaidOk === true ? '6–12 or more' : (l.emisPaidOk === false ? 'Less than 6–12' : DASH),
             esc(flagOf(l)) || DASH
@@ -545,11 +550,11 @@ const detailsHtml = (m) => {
   if (cards.length) {
     const used = (c) => num(c.creditLimitUsed ?? c.outstandingAmount);
     obligations += `${table(
-      [{ h: '#', cls: 'n' }, { h: 'Card', cls: 'bank' }, { h: 'Credit limit', cls: 'v' }, { h: 'Used', cls: 'v' }, { h: 'Counted / month (5%)', cls: 'v' }, { h: 'Note', cls: 'v' }],
+      [{ h: '#', cls: 'n' }, { h: 'Card', cls: 'bank' }, { h: 'Limit used', cls: 'v' }, { h: 'Counted / month (5%)', cls: 'v' }, { h: 'Note', cls: 'v' }],
       cards.map((c, i) => ({
         cells: [
           String(i + 1), `<b>${esc(lenderName(c.lender || c.cardName) || 'Card')}</b>`,
-          money(c.creditLimit), money(c.creditLimitUsed ?? c.outstandingAmount),
+          money(c.creditLimitUsed ?? c.outstandingAmount),
           used(c) > 0 ? inr(used(c) * CARD_PAYMENT_SHARE) : DASH, esc(flagOf(c)) || DASH
         ]
       })),

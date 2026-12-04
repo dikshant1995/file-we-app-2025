@@ -71,7 +71,7 @@
     },
     {
       "type": "process",
-      "text": "Obligations = EMIs (gold = 1% of outstanding, KCC ≤ ₹15L = 0) (code) + 5% of card outstanding (dashboard CC obligation)"
+      "text": "Obligations = EMIs (gold = 1% of outstanding, KCC ≤ ₹15L = 0, only when the outstanding is given; otherwise the EMI) (code) + 5% of card outstanding (dashboard CC obligation)"
     },
     {
       "type": "decision",
