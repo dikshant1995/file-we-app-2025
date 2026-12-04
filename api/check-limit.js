@@ -12,7 +12,7 @@ import { sendText, chatIds, esc, MENU_BUTTON } from './lib/telegram.js';
 
 const MAX_CHECKS = 3;
 const WINDOW_DAYS = 30;
-const UNLIMITED = new Set(['9981647511']); // owner (Vikash Singh), for testing
+const UNLIMITED = new Set(['9981647511', '7014439276']); // owner's numbers (testing; 7014439276 = support number, owner 2026-12-04)
 const PRODUCTS = { pl: 'Personal Loan', bt: 'Balance Transfer', topup: 'Loan Top-Up', od: 'OD Limit' };
 const ALLOWED_HOSTS = /^(?:www\.)?laxmicredit\.com$|^localhost$|^127\.0\.0\.1$/;
 const DAY_MS = 24 * 3600 * 1000;
