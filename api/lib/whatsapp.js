@@ -1,10 +1,11 @@
 // WhatsApp Cloud API (Meta, direct): sends the customer's eligibility summary from +91 95091 88340.
 //
-// Template (WhatsApp Manager → Message templates), Utility, English: Document header (the report PDF) and body
-// {{1}} first name, {{2}} number of banks with an offer. The message always goes WITH the PDF, never without it.
+// Template eligibility_report_pdf_v2 (WhatsApp Manager → Message templates), Utility, English: Document header (the
+// report PDF) and body {{1}} first name, {{2}} product (Personal Loan / Balance Transfer / Loan Top-Up / OD Limit),
+// {{3}} number of banks with an offer. The message always goes WITH the PDF, never without it.
 //
 // Environment (Vercel): WHATSAPP_TOKEN (permanent System User token), WHATSAPP_PHONE_NUMBER_ID (1502759049584046),
-//   WHATSAPP_TEMPLATE_PDF (default eligibility_report_pdf), WHATSAPP_TEMPLATE_LANG (default en).
+//   WHATSAPP_TEMPLATE_LANG (default en).
 //
 // Safety: a message goes only to a number that has a lead saved in the last 30 minutes, at most once per number and
 // product per 24 hours (record in Firestore whatsappSent/<mobile>_<product>), so the endpoint cannot be used to
@@ -14,6 +15,8 @@ import { firestoreReady, leadsByMobile, getDoc, setDoc } from './firestore.js';
 const GRAPH = 'https://graph.facebook.com/v23.0';
 const DAY_MS = 24 * 3600 * 1000;
 const LEAD_FRESH_MS = 30 * 60 * 1000;
+const TEMPLATE = 'eligibility_report_pdf_v2';
+const PRODUCT_NAMES = { pl: 'Personal Loan', bt: 'Balance Transfer', topup: 'Loan Top-Up', od: 'OD Limit' };
 
 export const whatsappReady = () => Boolean(process.env.WHATSAPP_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID);
 
@@ -63,7 +66,7 @@ export async function sendEligibilitySummary({ mobile, product = 'pl', name, eli
     const mediaId = await uploadPdf(pdf, file);
     const components = [
       { type: 'header', parameters: [{ type: 'document', document: { id: mediaId, filename: file } }] },
-      { type: 'body', parameters: [{ type: 'text', text: firstName(name || fresh.name) }, { type: 'text', text: String(count) }] }
+      { type: 'body', parameters: [firstName(name || fresh.name), PRODUCT_NAMES[product] || PRODUCT_NAMES.pl, String(count)].map(text => ({ type: 'text', text })) }
     ];
 
     const res = await fetch(phoneUrl('messages'), {
@@ -74,7 +77,7 @@ export async function sendEligibilitySummary({ mobile, product = 'pl', name, eli
         to: '91' + mobile,
         type: 'template',
         template: {
-          name: process.env.WHATSAPP_TEMPLATE_PDF || 'eligibility_report_pdf',
+          name: TEMPLATE,
           language: { code: process.env.WHATSAPP_TEMPLATE_LANG || 'en' },
           components
         }
