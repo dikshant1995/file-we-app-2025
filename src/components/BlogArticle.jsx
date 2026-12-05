@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import { blogPosts } from '../data/blogData.js';
+import { blogPosts, articleDateLine } from '../data/blogData.js';
 import './Blog.css';
 
 const BlogArticle = () => {
@@ -42,7 +42,7 @@ const BlogArticle = () => {
 
                 <header className="article-header">
                     <div className="article-meta">
-                        <span>{post.date} • By {post.author}</span>
+                        <span>{articleDateLine(post)} • By {post.author}</span>
                     </div>
                     <h1 className="article-title gradient-text-ai">{post.title}</h1>
                 </header>

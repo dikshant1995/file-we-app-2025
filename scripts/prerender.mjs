@@ -6,10 +6,12 @@
  *
  * For each path in PUBLIC_PATHS (src/site/seo.js) it writes dist/<path>/index.html: the built index.html with
  *   - the page's own <title>, meta description, canonical URL, Open Graph / Twitter tags,
- *   - JSON-LD structured data (Organization + WebSite on home, BreadcrumbList on inner pages, FAQPage where the page has FAQs),
+ *   - JSON-LD structured data (Organization + WebSite on home, BreadcrumbList on inner pages, FAQPage where the page has FAQs,
+ *     BlogPosting on blog articles),
  *   - the page's real markup inside #root (same HTML the React app renders), so search engines do not depend on JavaScript.
  * React replaces #root on load, so visitors see the same page as before.
- * It also writes dist/spa.html (plain app shell, the fallback for every other URL; see vercel.json) and dist/sitemap.xml.
+ * It also writes dist/spa.html (plain app shell, the fallback for every other URL; see vercel.json), dist/sitemap.xml
+ * (with each page's last-changed date) and dist/llms.txt (a short plain-text guide to the site for AI assistants).
  *
  * New public page? Add it to PAGE_SEO in src/site/seo.js, its markup below in bodyFor(), and its path to the
  * pre-rendered route in vercel.json. The script stops the build if vercel.json does not route a pre-rendered page.
@@ -20,8 +22,8 @@ import { fileURLToPath } from 'node:url';
 import { HEADER_HTML, FOOTER_HTML, OVERLAYS_HTML, HOME_HTML } from '../src/site/siteHtml.js';
 import { P, svg, LOGO, renderProduct, renderLegal, productCardsHTML, chooserOptsHTML, mnavListHTML, loanSheetListHTML } from '../src/site/siteData.js';
 import { SITE_ROUTES, withHrefs } from '../src/site/siteRoutes.js';
-import { SITE_URL, SITE_NAME, OG_IMAGE, PUBLIC_PATHS, seoForPath, canonicalUrl } from '../src/site/seo.js';
-import { blogPosts } from '../src/data/blogData.js';
+import { SITE_URL, SITE_NAME, OG_IMAGE, PUBLIC_PATHS, PAGE_SEO, seoForPath, canonicalUrl, lastModified } from '../src/site/seo.js';
+import { blogPosts, articleDateLine } from '../src/data/blogData.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(ROOT, 'dist');
@@ -75,7 +77,7 @@ const blogHome = () => `<div class="blog-home-page"><div class="blog-nav-header"
   <div class="blog-grid">${blogPosts.map(post => `<article class="blog-card glass-panel"><div class="blog-card-content"><div class="blog-date">${esc(post.date)}</div><h2 class="blog-title">${esc(post.title)}</h2><p class="blog-summary">${esc(post.summary)}</p><a href="/blog/${post.slug}" class="read-more-btn">Read Full Article <span class="arrow">→</span></a></div></article>`).join('')}</div></div>`;
 
 const blogArticle = (post) => `<div class="blog-article-page"><div class="article-container"><a href="/blog" class="back-to-blog">← Back to Insights</a>
-  <header class="article-header"><div class="article-meta"><span>${esc(post.date)} • By ${esc(post.author)}</span></div><h1 class="article-title gradient-text-ai">${esc(post.title)}</h1></header>
+  <header class="article-header"><div class="article-meta"><span>${esc(articleDateLine(post))} • By ${esc(post.author)}</span></div><h1 class="article-title gradient-text-ai">${esc(post.title)}</h1></header>
   <div class="article-content">${post.content}</div>
   <div class="article-footer glass-panel"><h3>Ready to check your eligibility?</h3><p>Our AI analyzes 15+ banks to find your best matches instantly.</p><a href="/" class="cta-btn">Check Eligibility Now</a></div></div></div>`;
 
@@ -129,6 +131,14 @@ function jsonLd(p, seo, main) {
     '@context': 'https://schema.org', '@type': 'BreadcrumbList',
     itemListElement: [['Home', '/'], ...trail(p, seo)].map(([name, at], i) => ({ '@type': 'ListItem', position: i + 1, name, item: canonicalUrl(at) }))
   });
+  if (seo.post) blocks.push({
+    '@context': 'https://schema.org', '@type': 'BlogPosting',
+    headline: seo.post.title, description: seo.description,
+    datePublished: seo.post.published, dateModified: seo.post.updated || seo.post.published,
+    author: { '@type': 'Organization', name: SITE_NAME, url: SITE_URL + '/' },
+    publisher: { '@type': 'Organization', name: SITE_NAME, logo: { '@type': 'ImageObject', url: SITE_URL + '/laxmi-logo.png' } },
+    image: OG_IMAGE, inLanguage: 'en-IN', mainEntityOfPage: canonicalUrl(p)
+  });
   const faqs = faqsIn(main);
   if (faqs.length) blocks.push({
     '@context': 'https://schema.org', '@type': 'FAQPage',
@@ -155,7 +165,9 @@ function headTags(p, seo, main) {
     <meta name="twitter:card" content="summary" />
     <meta name="twitter:title" content="${esc(seo.title)}" />
     <meta name="twitter:description" content="${esc(seo.description)}" />
-    <meta name="twitter:image" content="${OG_IMAGE}" />
+    <meta name="twitter:image" content="${OG_IMAGE}" />${seo.post ? `
+    <meta property="article:published_time" content="${seo.post.published}" />
+    <meta property="article:modified_time" content="${seo.post.updated || seo.post.published}" />` : ''}
     ${jsonLd(p, seo, main)}`;
 }
 
@@ -167,7 +179,7 @@ function baseTemplate() {
     .replace(/\s*<title>[\s\S]*?<\/title>/, '')
     .replace(/\s*<meta name="description"[^>]*>/, '')
     .replace(/\s*<link rel="canonical"[^>]*>/, '')
-    .replace(/\s*<meta (?:property="og:|name="twitter:)[^>]*>/g, '');
+    .replace(/\s*<meta (?:property="og:|property="article:|name="twitter:)[^>]*>/g, '');
   if (!/<meta name="viewport"[^>]*>/.test(stripped) || !stripped.includes('<div id="root"></div>')) throw new Error('prerender: unexpected index.html layout');
   return stripped;
 }
@@ -207,13 +219,45 @@ for (const p of PUBLIC_PATHS) {
 
 const sitemap = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${PUBLIC_PATHS.map(p => `  <url><loc>${canonicalUrl(p)}</loc></url>`).join('\n')}
+${PUBLIC_PATHS.map(p => `  <url><loc>${canonicalUrl(p)}</loc><lastmod>${lastModified(p)}</lastmod></url>`).join('\n')}
 </urlset>
 `;
 fs.writeFileSync(path.join(DIST, 'sitemap.xml'), sitemap);
+
+// llms.txt: a short guide to the site for AI assistants (https://llmstxt.org). Built from the same page list.
+const link = (p) => `- [${(PAGE_SEO[p].crumb || PAGE_SEO[p].title).replace(/ \| Laxmi Credit$/, '')}](${canonicalUrl(p)}): ${PAGE_SEO[p].description}`;
+const R = SITE_ROUTES;
+const llms = `# ${SITE_NAME}
+
+> ${SITE_NAME} (${SITE_URL.replace('https://', '')}) is a free loan comparison platform in India for salaried borrowers. A borrower fills one short form and sees, for 15+ partner banks and NBFCs, the loan amount, interest rate, EMI and tenure each one can offer, in about 60 seconds. The check is a soft check and does not affect the CIBIL score.
+
+Key facts:
+- ${SITE_NAME} is a loan comparison and facilitation platform. It is not a bank or a lender and does not sanction or disburse loans. Results are indicative; the final decision is the lender's.
+- Products compared: personal loan, balance transfer (of running personal loans and credit card dues), loan top-up, and overdraft (OD) limit.
+- Checking eligibility is free for borrowers and needs no documents.
+- Offer: 50% of the first EMI back as cashback, paid by ${SITE_NAME} (not by the bank) after a loan is disbursed through ${SITE_NAME}. Terms apply.
+- Registered office: ${ORGANIZATION.address.streetAddress}, ${ORGANIZATION.address.addressLocality}, ${ORGANIZATION.address.addressRegion} ${ORGANIZATION.address.postalCode}, India. Phone ${ORGANIZATION.telephone}. Email ${ORGANIZATION.email}.
+
+## Products
+
+${Object.values(R.product).map(link).join('\n')}
+
+## Check eligibility
+
+${Object.values(R.form).map(link).join('\n')}
+
+## Guides
+
+${blogPosts.map(post => `- [${post.title}](${canonicalUrl('/blog/' + post.slug)}): ${post.summary}`).join('\n')}
+
+## Policies
+
+${Object.values(R.legal).map(link).join('\n')}
+`;
+fs.writeFileSync(path.join(DIST, 'llms.txt'), llms);
 
 if (missing.length) {
   console.error('prerender: vercel.json does not route these pre-rendered pages (add them to the pre-rendered route):\n  ' + missing.join('\n  '));
   process.exit(1);
 }
-console.log(`prerender: ${PUBLIC_PATHS.length} pages, spa.html and sitemap.xml written to dist/`);
+console.log(`prerender: ${PUBLIC_PATHS.length} pages, spa.html, sitemap.xml and llms.txt written to dist/`);

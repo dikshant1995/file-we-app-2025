@@ -4,7 +4,9 @@ export const blogPosts = [
         slug: 'how-to-improve-loan-eligibility',
         title: 'How to Dramatically Improve Your Personal Loan Eligibility',
         date: 'February 21, 2026',
-        author: 'LoanAI Expert',
+        published: '2026-02-21', // ISO dates for search engines; change `updated` whenever the article text changes
+        updated: '2026-02-21',
+        author: 'Laxmi Credit Team',
         summary: 'Discover the top 5 secrets that banks use to determine your loan eligibility and how you can hack the system for better rates.',
         content: `
       <h2>Understand Your Debt-to-Income Ratio</h2>
@@ -26,7 +28,9 @@ export const blogPosts = [
         slug: 'balance-transfer-guide-2026',
         title: 'Complete Guide to Personal Loan Balance Transfers in 2026',
         date: 'February 20, 2026',
-        author: 'Financial Analyst',
+        published: '2026-02-20',
+        updated: '2026-02-20',
+        author: 'Laxmi Credit Team',
         summary: 'Is a Balance Transfer right for you? We break down the math behind consolidating loans and getting extra top-up funds.',
         content: `
       <h2>What is a Balance Transfer?</h2>
@@ -41,3 +45,9 @@ export const blogPosts = [
         }
     }
 ];
+
+/** "2026-02-21" → "February 21, 2026" */
+export const longDate = (iso) => new Date(iso + 'T00:00:00Z').toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
+
+/** The date line of an article: published date, plus "Updated …" once the article has been revised. */
+export const articleDateLine = (post) => post.date + (post.updated && post.published && post.updated !== post.published ? ' • Updated ' + longDate(post.updated) : '');

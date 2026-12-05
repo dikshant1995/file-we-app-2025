@@ -91,6 +91,20 @@ export const canonicalUrl = (path) => SITE_URL + (cleanPath(path) === '/' ? '/' 
 /** Every public path (for the sitemap and the pre-render). */
 export const PUBLIC_PATHS = [...Object.keys(PAGE_SEO), ...blogPosts.map(p => '/blog/' + p.slug)];
 
+/**
+ * Date the product, form, legal and home pages last changed (sitemap <lastmod>). Change it when their text changes;
+ * blog articles carry their own `updated` date in src/data/blogData.js.
+ */
+export const SITE_UPDATED = '2026-12-02';
+
+/** ISO date a public path last changed. */
+export function lastModified(path) {
+  const post = seoForPath(path)?.post;
+  if (post) return post.updated || post.published || SITE_UPDATED;
+  if (cleanPath(path) === '/blog') return blogPosts.map(p => p.updated || p.published || '').sort().pop() || SITE_UPDATED;
+  return SITE_UPDATED;
+}
+
 /** Updates the document head for the current route (browser only). */
 export function applySeo(path) {
   const seo = seoForPath(path);
