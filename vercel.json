@@ -68,7 +68,7 @@
       "handle": "filesystem"
     },
     {
-      "src": "^/(products/(?:personal-loan|balance-transfer|loan-top-up|od-limit)|personal-loan|balance-transfer|top-up-loan|od-limit|privacy-policy|terms-and-conditions|cashback-terms|blog|blog/(?:does-checking-loan-eligibility-affect-cibil-score|what-is-foir-personal-loan|personal-loan-on-50000-salary|company-category-personal-loan|why-banks-offer-different-loan-amounts|personal-loan-rejected-reasons|cibil-700-personal-loan|credit-card-dues-to-personal-loan|top-up-loan-vs-new-personal-loan|od-limit-vs-personal-loan|how-to-improve-loan-eligibility|balance-transfer-guide-2026))/?$",
+      "src": "^/(products/(?:personal-loan|balance-transfer|loan-top-up|od-limit)|personal-loan|balance-transfer|top-up-loan|od-limit|about|privacy-policy|terms-and-conditions|cashback-terms|blog|blog/(?:does-checking-loan-eligibility-affect-cibil-score|what-is-foir-personal-loan|personal-loan-on-50000-salary|company-category-personal-loan|why-banks-offer-different-loan-amounts|personal-loan-rejected-reasons|cibil-700-personal-loan|credit-card-dues-to-personal-loan|top-up-loan-vs-new-personal-loan|od-limit-vs-personal-loan|how-to-improve-loan-eligibility|balance-transfer-guide-2026))/?$",
       "dest": "/$1/index.html"
     },
     {

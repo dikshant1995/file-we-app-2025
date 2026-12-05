@@ -38,3 +38,6 @@ html.lx-site body{background:#fff}
 .lx .flinks{display:grid;grid-template-columns:repeat(2,max-content);gap:10px 28px;justify-content:start}
 .lx .flinks li{white-space:nowrap}
 @media (max-width:680px){.lx .fgrid2>div.fopen>.flinks{display:grid;margin-top:14px}}
+
+/* three guide cards in a row on wide screens (home page and product pages) */
+@media (min-width:1000px){.lx .prods.g3{grid-template-columns:repeat(3,minmax(0,1fr))}}

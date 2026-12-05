@@ -73,3 +73,10 @@ export const longDate = (iso) => new Date(iso + 'T00:00:00Z').toLocaleDateString
 
 /** The date line of an article: published date, plus "Updated …" once the article has been revised. */
 export const articleDateLine = (post) => post.date + (post.updated && post.published && post.updated !== post.published ? ' • Updated ' + longDate(post.updated) : '');
+
+/** Three other articles to suggest under an article: the ones that follow it in the list (wrapping round). */
+export const relatedPosts = (post) => {
+    const i = blogPosts.findIndex(p => p.slug === post.slug);
+    if (i < 0) return blogPosts.slice(0, 3);
+    return [1, 2, 3].map(n => blogPosts[(i + n) % blogPosts.length]).filter(p => p.slug !== post.slug);
+};

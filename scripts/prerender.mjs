@@ -20,10 +20,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HEADER_HTML, FOOTER_HTML, OVERLAYS_HTML, HOME_HTML } from '../src/site/siteHtml.js';
-import { P, svg, LOGO, logoAlt, renderProduct, renderLegal, productCardsHTML, chooserOptsHTML, mnavListHTML, loanSheetListHTML } from '../src/site/siteData.js';
+import { P, svg, LOGO, logoAlt, renderProduct, renderLegal, productCardsHTML, guideCardsHTML, chooserOptsHTML, mnavListHTML, loanSheetListHTML } from '../src/site/siteData.js';
 import { SITE_ROUTES, withHrefs } from '../src/site/siteRoutes.js';
 import { SITE_URL, SITE_NAME, OG_IMAGE, PUBLIC_PATHS, PAGE_SEO, INDEXNOW_KEY, seoForPath, canonicalUrl, lastModified } from '../src/site/seo.js';
-import { blogPosts, articleDateLine } from '../src/data/blogData.js';
+import { blogPosts, articleDateLine, relatedPosts } from '../src/data/blogData.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(ROOT, 'dist');
@@ -79,11 +79,12 @@ const blogHome = () => `<div class="blog-home-page"><div class="blog-nav-header"
 const blogArticle = (post) => `<div class="blog-article-page"><div class="article-container"><a href="/blog" class="back-to-blog">← Back to Insights</a>
   <header class="article-header"><div class="article-meta"><span>${esc(articleDateLine(post))} • By ${esc(post.author)}</span></div><h1 class="article-title gradient-text-ai">${esc(post.title)}</h1></header>
   <div class="article-content">${post.content}</div>
+  <div class="article-related"><h3>More guides</h3><ul>${relatedPosts(post).map(r => `<li><a href="/blog/${r.slug}">${esc(r.title)}</a></li>`).join('')}</ul></div>
   <div class="article-footer glass-panel"><h3>Ready to check your eligibility?</h3><p>Our AI analyzes 15+ banks to find your best matches instantly.</p><a href="/" class="cta-btn">Check Eligibility Now</a></div></div></div>`;
 
 /** { page (data-page), productKey, main } for a path. */
 function bodyFor(p, seo) {
-  if (p === '/') return { page: 'home', main: `<main id="home" class="screen on">${fill(HOME_HTML, 'prodCards', productCardsHTML())}</main>` };
+  if (p === '/') return { page: 'home', main: `<main id="home" class="screen on">${fill(fill(HOME_HTML, 'prodCards', productCardsHTML()), 'guideCards', guideCardsHTML('home'))}</main>` };
   let k = keyOf('product', p);
   if (k) return { page: 'product', productKey: k, main: `<main id="product" class="screen on">${renderProduct(k)}</main>` };
   k = keyOf('legal', p);

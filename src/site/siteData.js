@@ -1,3 +1,4 @@
+import { blogPosts } from '../data/blogData.js';
 // Content of the customer site (products, worked examples, legal text) and the small HTML template helpers,
 // taken from the approved design sample. Figures in the examples come from the eligibility engine for one
 // sample profile (TCS, salary 60,000, CIBIL 760).
@@ -93,7 +94,7 @@ const P = {
       ['Your EMI room (FOIR)','Banks allow a set share of your income to go to EMIs. Your current EMIs and card dues are subtracted.','EMI room = income × FOIR − current EMIs'],
       ['Loan from your EMI room','We convert that EMI room into a loan at the bank’s rate and longest tenure.','Loan = EMI room ÷ EMI per ₹1 lakh'],
       ['Bank limits','The result is capped by the bank’s salary multiplier and its maximum loan.','Offer = lowest of loan, salary × multiplier, bank max']],
-    faqs: [['How much personal loan can I get?','It depends on your salary, employer category, existing EMIs and each bank’s rules. Partner banks lend up to ₹1 crore.'],['Will checking reduce my CIBIL score?','No. We do not pull your credit report — you enter your score and we match your details with each bank’s policy. A bank makes an enquiry only when you apply with it.'],['Can I move an existing loan here?','Fresh loans only on this page. To move a costly loan or card dues, use Balance Transfer.']]
+    faqs: [['How much personal loan can I get?','It depends on your salary, employer category, existing EMIs and each bank’s rules. Partner banks lend up to ₹1 crore.'],['Will checking reduce my CIBIL score?','No. We do not pull your credit report — you enter your score and we match your details with each bank’s policy. A bank makes an enquiry only when you apply with it.'],['Can I move an existing loan here?','Fresh loans only on this page. To move a costly loan or card dues, use Balance Transfer.'],['What is the minimum salary needed?','Most partner banks need a net monthly salary of ₹25,000 or more. A few start from ₹15,000.'],['Do I have to upload documents to check?','No. Nothing is uploaded on this website. After you choose a bank, our loan expert tells you what that bank needs.'],['Is there any fee?','No. Checking and comparing is free for borrowers. Any processing fee is charged by the lending bank under its own terms.'],['What happens after I see my offers?','You select the bank or banks you like and submit. A Laxmi Credit loan expert then calls you and takes your application to the bank.']]
   },
   bt: {
     name: 'Balance Transfer', icon: 'swap', ic: 'o', short: 'Move costly loans & card dues', tag: 'Lower EMI',
@@ -108,7 +109,7 @@ const P = {
       ['Each bank’s BT rules','Banks want some EMIs paid first, and some cap BT at a multiple of salary (e.g. 5× or 6×). We check each one.','e.g. Cholamandalam ≤ 5× salary, Aditya Birla ≤ 6×'],
       ['More EMI room','The EMIs of loans being closed are removed from your obligations, so your EMI room grows.','EMI room = income × FOIR − EMIs you keep'],
       ['New EMI & savings','The new loan clears your outstanding (plus any extra). We compare your old outgo with the new EMI.','Saving = old EMIs − new EMI']],
-    faqs: [['Which loans can I transfer?','Running personal loans and credit card dues. Home and car loans are not moved here.'],['Do I need to have paid some EMIs?','Most banks want a few EMIs paid on the loan being moved. We check each bank’s rule for you.'],['Can I get extra money with BT?','Yes — many banks lend more than the outstanding. The extra is paid to you.']]
+    faqs: [['Which loans can I transfer?','Running personal loans and credit card dues. Home and car loans are not moved here.'],['Do I need to have paid some EMIs?','Most banks want a few EMIs paid on the loan being moved. We check each bank’s rule for you.'],['Can I get extra money with BT?','Yes — many banks lend more than the outstanding. The extra is paid to you.'],['How much can I save?','It depends on your outstanding amount, the months left and the gap between your current rate and the new one. The check shows your new EMI and monthly saving for each bank.'],['Can I transfer credit card dues?','Yes, with the banks that accept them. Some partner banks take over only loans; your result shows which ones accept card dues.'],['Are there any charges?','The new bank may charge a processing fee and your current lender may charge a foreclosure fee. Both are set by the lenders. Checking on Laxmi Credit is free.'],['Will the check affect my CIBIL score?','No. We do not pull your credit report. A bank makes an enquiry only when you apply with it.']]
   },
   topup: {
     name: 'Loan Top-Up', icon: 'plus', ic: 'n', short: 'Extra money on a running loan', tag: 'No fresh start',
@@ -123,7 +124,7 @@ const P = {
       ['Today’s eligibility at that bank','We calculate how much that bank would lend you today, using your current salary and category. The running loan’s EMI is not counted against you, because it gets closed.','Capacity = bank’s loan for your profile'],
       ['Top-up amount','Your outstanding is adjusted out of that capacity.','Top-up = capacity − outstanding'],
       ['Top-up EMI','We show the EMI on the top-up at the bank’s rate and tenure.','EMI on top-up amount']],
-    faqs: [['Which bank gives the top-up?','The bank where your loan is running. If you have loans at more than one bank, we check each of them.'],['How long should my loan have run?','Usually at least 6–12 EMIs. Tell us how long it has been running and we check the bank’s rule.'],['What if my outstanding is too high?','If the outstanding is equal to or more than what the bank can lend today, a top-up isn’t possible yet — we’ll tell you clearly.']]
+    faqs: [['Which bank gives the top-up?','The bank where your loan is running. If you have loans at more than one bank, we check each of them.'],['How long should my loan have run?','Usually at least 6–12 EMIs. Tell us how long it has been running and we check the bank’s rule.'],['What if my outstanding is too high?','If the outstanding is equal to or more than what the bank can lend today, a top-up isn’t possible yet — we’ll tell you clearly.'],['Will my EMI change?','Yes. Your outstanding and the top-up continue as one loan on a fresh tenure, with a new EMI. The check shows the EMI on the top-up.'],['Is a top-up better than a new loan?','A top-up keeps things with your current bank and a single EMI. A new loan lets you compare rates across banks. It is worth checking both.'],['Can I move my loan to another bank and take extra money?','Yes. That is a balance transfer with extra funds. Use the Balance Transfer check to see which banks offer it.'],['Will the check affect my CIBIL score?','No. We do not pull your credit report. A bank makes an enquiry only when you apply with it.']]
   },
   od: {
     name: 'OD Limit', icon: 'od', ic: 'g', short: 'Credit line — pay only for use', tag: 'Interest on use',
@@ -138,10 +139,23 @@ const P = {
       ['Limit sizing','Your limit is sized with the same bank policy as a loan: income, company category, FOIR and the bank’s caps.','Limit = bank’s eligible amount'],
       ['Interest on what you use','Interest is charged only on the amount you draw.','Monthly interest = used × rate ÷ 12'],
       ['Optional: close loans','If you clear running loans from the limit, that amount is used from the limit and those EMIs stop.','Available = limit − loans cleared']],
-    faqs: [['How is OD different from a loan?','A loan gives you the full amount with a fixed EMI. An OD gives you a limit; you draw what you need and pay interest only on that.'],['Is there a charge on the unused limit?','There is no interest on the unused part. Any processing fee is as per the bank’s own terms.'],['Which banks offer OD?','Tata Capital, Aditya Birla Finance, Kotak Mahindra Bank, Cholamandalam and IDFC FIRST Bank.']]
+    faqs: [['How is OD different from a loan?','A loan gives you the full amount with a fixed EMI. An OD gives you a limit; you draw what you need and pay interest only on that.'],['Is there a charge on the unused limit?','There is no interest on the unused part. Any processing fee is as per the bank’s own terms.'],['Which banks offer OD?','Tata Capital, Aditya Birla Finance, Kotak Mahindra Bank, Cholamandalam and IDFC FIRST Bank.'],['How is the interest calculated?','Only on the amount you have drawn, for the time you have it. As a rough guide, monthly interest is the amount used × rate ÷ 12.'],['Can I repay and use the limit again?','Yes. When you repay, that part of the limit is available to draw again.'],['Does the 50% first-EMI cashback apply to OD?','An OD has no fixed first EMI, so cashback on OD is as confirmed by our loan expert at the time of application.'],['Will the check affect my CIBIL score?','No. We do not pull your credit report. A bank makes an enquiry only when you apply with it.']]
   }
 };
 const ORDER = ['pl', 'bt', 'topup', 'od'];
+
+/* guides (blog articles) suggested on each product page and on the home page */
+const GUIDES = {
+  home: ['does-checking-loan-eligibility-affect-cibil-score', 'personal-loan-on-50000-salary', 'why-banks-offer-different-loan-amounts'],
+  pl: ['what-is-foir-personal-loan', 'personal-loan-on-50000-salary', 'does-checking-loan-eligibility-affect-cibil-score'],
+  bt: ['balance-transfer-guide-2026', 'credit-card-dues-to-personal-loan', 'top-up-loan-vs-new-personal-loan'],
+  topup: ['top-up-loan-vs-new-personal-loan', 'balance-transfer-guide-2026', 'how-to-improve-loan-eligibility'],
+  od: ['od-limit-vs-personal-loan', 'does-checking-loan-eligibility-affect-cibil-score', 'what-is-foir-personal-loan']
+};
+const escHtml = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+/** Cards linking to the guides of a page ('home' or a product key). */
+const guideCardsHTML = (k) => (GUIDES[k] || []).map(slug => blogPosts.find(p => p.slug === slug)).filter(Boolean)
+  .map(p => `<a class="prod" href="/blog/${p.slug}"><h4 style="margin-top:0">${escHtml(p.title)}</h4><p>${escHtml(p.summary)}</p><span class="go">Read the guide ${svg('arrow', 16)}</span></a>`).join('');
 
 /* worked examples (engine figures) */
 function exampleHTML(k){
@@ -252,10 +266,23 @@ function renderProduct(k){
       <div class="faq">${p.faqs.map((f, i) => `<details${i ? '' : ' open'}><summary>${f[0]}</summary><p>${f[1]}</p></details>`).join('')}</div>
     </div>
   </div></section>
+  <section><div class="wrap">
+    <div class="head"><span class="kicker">Guides</span><h2 class="h2">Worth reading <span class="hl">before you apply</span></h2></div>
+    <div class="prods g3">${guideCardsHTML(k)}</div>
+    <p style="margin-top:18px"><a href="/blog" style="color:var(--blue);font-weight:700">All guides →</a></p>
+  </div></section>
   <div class="wrap" style="margin-top:96px"><div class="final"><h2>${p.cta.replace('Check my', 'Check your')} in <span>60 seconds</span></h2><p>Free. Soft check only. No impact on your CIBIL score.</p><a class="btn btn-o" href="#" data-go="form:${k}">${p.cta} →</a></div></div>`;
 }
 
 const LEGAL = {
+  about: { title: 'About Laxmi Credit', updated: '5 December 2026', intro: 'Laxmi Credit is a loan comparison platform for salaried borrowers in India. This page explains who we are, what we do and how we earn.', sec: [
+    ['What we do', ['You fill one short form with your salary, employer and running EMIs. We compare those details with the lending policy of each of our 15+ partner banks and NBFCs and show you, for every one of them, the loan amount, interest rate, EMI and tenure you are likely to get.', 'You can check four things: a personal loan, a balance transfer of running loans and credit card dues, a top-up on a running loan, and an overdraft (OD) limit.', 'When you choose a bank, a Laxmi Credit loan expert calls you and takes your application to that bank, up to disbursal.']],
+    ['What we are not', ['Laxmi Credit is not a bank, an NBFC or a lender. We do not sanction or disburse loans.', 'The figures we show are indicative. The final loan amount, rate, EMI, tenure and approval are decided only by the bank after you apply.']],
+    ['How we earn', ['Checking and comparing on Laxmi Credit is free for borrowers. We do not charge you any fee.', 'We are paid by the partner bank when a loan is disbursed through us. The 50% first-EMI cashback we give customers comes from our own funds, not from the bank.']],
+    ['How the eligibility check works', ['You enter your own details, including your CIBIL score if you know it. We do not pull your credit report, so no enquiry is recorded with the credit bureau and your score is not affected.', 'A bank makes an enquiry only when you choose to apply with it.']],
+    ['Your information', ['We use your details to work out your eligibility and to contact you about the offers you checked. We share them only with the banks you select and with service providers who work for us. We do not sell your information. The Privacy Policy on this website has the full details.']],
+    ['Partner banks and NBFCs', ['ICICI Bank, HDFC Bank, Axis Bank, Kotak Mahindra Bank, IDFC FIRST Bank, IndusInd Bank, Bandhan Bank, AU Small Finance Bank, Tata Capital, Poonawalla Fincorp, Axis Finance, Cholamandalam, L&amp;T Finance, SMFG India Credit, Piramal Finance, InCred Finance and Aditya Birla Finance.']],
+    ['Company details and contact', ['Registered office: Laxmi Credit, P N 22, Pal Link Road, Shyam Nagar, Jodhpur, Rajasthan – 342008.', 'GSTIN: 08KROPK5350Q1ZQ.', 'Phone: +91 70144 39276, +91 95091 88340. Email: support@laxmicredit.com.', 'Working hours: Monday to Saturday, 9:30 AM to 7:00 PM IST.']] ] },
   privacy: { title: 'Privacy Policy', intro: 'This policy explains what information Laxmi Credit collects when you check your loan eligibility, how we use it and who we share it with.', sec: [
     ['Who we are', ['Laxmi Credit is a loan comparison and facilitation platform for salaried borrowers. We are not a bank or a lender. Registered office: P N 22, Pal Link Road, Shyam Nagar, Jodhpur, Rajasthan – 342008. GSTIN: 08KROPK5350Q1ZQ.']],
     ['Information we collect', ['The details you enter in our eligibility form: your name and mobile number; state and city; monthly salary, incentives and the loan amount you need; age, CIBIL score as told by you, marital status and house type; employment type, total work experience and company name; and your running loans and credit cards (lender, outstanding amount, EMI).', 'We do not pull your credit report and we do not ask you to upload any document on this website.']],
@@ -283,7 +310,7 @@ const LEGAL = {
 };
 function renderLegal(k){
   const d = LEGAL[k] || LEGAL.privacy;
-  return `<div class="lghead"><div class="wrap"><div class="crumbs"><a href="#" data-go="home">Home</a> / ${d.title}</div><h1>${d.title}</h1><p>${d.intro}</p><span class="lgdate">Last updated: 27 November 2026</span></div></div>
+  return `<div class="lghead"><div class="wrap"><div class="crumbs"><a href="#" data-go="home">Home</a> / ${d.title}</div><h1>${d.title}</h1><p>${d.intro}</p><span class="lgdate">Last updated: ${d.updated || '27 November 2026'}</span></div></div>
   <div class="wrap lgwrap">
     <nav class="lgnav">${Object.keys(LEGAL).map(x => `<a href="#" data-go="legal:${x}" class="${x === k ? 'on' : ''}">${LEGAL[x].title}</a>`).join('')}</nav>
     <article class="lgbody">${d.sec.map((x, i) => `<section><h3><i>${i + 1}</i>${x[0]}</h3>${x[1].length > 1 ? '<ul>' + x[1].map(t => `<li>${t}</li>`).join('') + '</ul>' : `<p>${x[1][0]}</p>`}</section>`).join('')}</article>
@@ -296,4 +323,4 @@ const chooserOptsHTML = () => ORDER.map(k => `<button class="opt" data-go="form:
 const mnavListHTML = () => ORDER.map(k => `<a href="#" data-go="product:${k}"><span class="ic ${P[k].ic}" style="width:38px;height:38px;border-radius:12px">${svg(P[k].icon, 18)}</span><span>${P[k].name}<small>${P[k].short}</small></span></a>`).join('');
 const loanSheetListHTML = () => ORDER.map(k => `<a href="#" data-go="product:${k}"><span class="ic ${P[k].ic}" style="width:42px;height:42px;border-radius:13px">${svg(P[k].icon, 19)}</span><span><b>${P[k].name}</b><small>${P[k].short}</small></span>${svg('arrow', 16)}</a>`).join('');
 
-export { inr, lakh, emi, yrs, ICON, svg, paintIcons, paintLogos, P, ORDER, LEGAL, renderProduct, renderLegal, LOGO, logoAlt, productCardsHTML, chooserOptsHTML, mnavListHTML, loanSheetListHTML };
+export { inr, lakh, emi, yrs, ICON, svg, paintIcons, paintLogos, P, ORDER, LEGAL, renderProduct, renderLegal, LOGO, logoAlt, guideCardsHTML, productCardsHTML, chooserOptsHTML, mnavListHTML, loanSheetListHTML };

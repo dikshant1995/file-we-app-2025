@@ -239,6 +239,40 @@
 
 .article-content em {
     color: #64748B;
+    font-weight: 400;
+    font-size: 0.95rem;
+}
+
+.article-related {
+    margin-top: 44px;
+    padding-top: 28px;
+    border-top: 1px solid #E2E8F0;
+}
+
+.article-related h3 {
+    font-size: 1.25rem;
+    color: #0F172A;
+    margin-bottom: 12px;
+}
+
+.article-related ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.article-related li {
+    margin-bottom: 10px;
+}
+
+.article-related a {
+    color: #2563EB;
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.article-related a:hover {
+    text-decoration: underline;
 }
 
 .article-footer {

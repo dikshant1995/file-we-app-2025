@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { HOME_HTML } from './siteHtml.js';
-import { emi, inr, renderProduct, renderLegal, paintIcons, paintLogos, productCardsHTML } from './siteData.js';
+import { emi, inr, renderProduct, renderLegal, paintIcons, paintLogos, productCardsHTML, guideCardsHTML } from './siteData.js';
 import { withHrefs } from './siteRoutes.js';
 
 // Page titles and descriptions live in seo.js (applied on every route change by CustomerFacingApp).
@@ -57,6 +57,7 @@ export function HomePage() {
   useEffect(() => {
     const el = main.current;
     el.querySelector('#prodCards').innerHTML = withHrefs(productCardsHTML());
+    el.querySelector('#guideCards').innerHTML = guideCardsHTML('home');
     paintIcons(el); paintLogos(el);
     return bindEmiCalculator(el);
   }, []);

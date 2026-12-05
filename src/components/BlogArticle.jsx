@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import { blogPosts, articleDateLine } from '../data/blogData.js';
+import { blogPosts, articleDateLine, relatedPosts } from '../data/blogData.js';
 import './Blog.css';
 
 const BlogArticle = () => {
@@ -51,6 +51,13 @@ const BlogArticle = () => {
                     className="article-content"
                     dangerouslySetInnerHTML={{ __html: post.content }}
                 />
+
+                <div className="article-related">
+                    <h3>More guides</h3>
+                    <ul>
+                        {relatedPosts(post).map(r => <li key={r.slug}><Link to={`/blog/${r.slug}`}>{r.title}</Link></li>)}
+                    </ul>
+                </div>
 
                 <div className="article-footer glass-panel">
                     <h3>Ready to check your eligibility?</h3>

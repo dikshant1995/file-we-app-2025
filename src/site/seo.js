@@ -51,6 +51,10 @@ export const PAGE_SEO = {
     title: T('OD Limit Check'), crumb: 'OD Limit Check', h1: 'OD limit check',
     description: 'Check your soft eligibility for an overdraft (OD) limit with our partner banks in 60 seconds. Interest only on what you use. Free check, zero CIBIL impact.'
   },
+  [R.legal.about]: {
+    title: T('About us'), crumb: 'About us',
+    description: 'Laxmi Credit is a free loan comparison platform for salaried borrowers. Who we are, how the eligibility check works, how we earn, and our registered office.'
+  },
   [R.legal.privacy]: {
     title: T('Privacy Policy'), crumb: 'Privacy Policy',
     description: 'What information Laxmi Credit collects when you check your loan eligibility, how we use it and who we share it with.'

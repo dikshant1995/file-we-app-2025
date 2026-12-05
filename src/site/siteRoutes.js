@@ -5,7 +5,7 @@
 export const SITE_ROUTES = {
   product: { pl: '/products/personal-loan', bt: '/products/balance-transfer', topup: '/products/loan-top-up', od: '/products/od-limit' },
   form: { pl: '/personal-loan', bt: '/balance-transfer', topup: '/top-up-loan', od: '/od-limit' },
-  legal: { privacy: '/privacy-policy', terms: '/terms-and-conditions', cashback: '/cashback-terms' }
+  legal: { about: '/about', privacy: '/privacy-policy', terms: '/terms-and-conditions', cashback: '/cashback-terms' }
 };
 
 /** URL for a data-go target ("home", "product:pl", ...). "choose" opens the product chooser; without JS it goes to the eligibility form. */

@@ -269,6 +269,12 @@ export const HOME_HTML = `  <section class="hero"><div class="wrap">
     </div>
   </div></section>
 
+  <section id="guides" class="bg2"><div class="wrap">
+    <div class="head"><span class="kicker">Guides</span><h2 class="h2">Understand your loan <span class="hl">before you apply</span></h2><p class="lede">Short, plain-language guides on eligibility, CIBIL and choosing the right product.</p></div>
+    <div class="prods g3" id="guideCards"></div>
+    <p style="margin-top:18px"><a href="/blog" style="color:var(--blue);font-weight:700">All guides →</a></p>
+  </div></section>
+
   <section id="faq"><div class="wrap">
     <div class="xfaq">
       <div class="xfaqL">
@@ -315,7 +321,7 @@ export const FOOTER_HTML = `<div class="banks xstripEnd" aria-label="Partner ban
         <h5>Help us improve</h5>
         <p class="fp">Your feedback directly shapes our portal features and helps us deliver smoother, faster loan experiences.</p>
         <button class="btn btn-o btn-sm" type="button" id="fbOpen">Give us feedback</button>
-        <ul class="flinks"><li><a href="#" data-go="product:pl">Personal loan</a></li><li><a href="#" data-go="product:bt">Balance transfer</a></li><li><a href="#" data-go="product:topup">Loan top-up</a></li><li><a href="#" data-go="product:od">OD limit</a></li><li><a href="#" data-go="blog">Blog &amp; guides</a></li></ul>
+        <ul class="flinks"><li><a href="#" data-go="product:pl">Personal loan</a></li><li><a href="#" data-go="product:bt">Balance transfer</a></li><li><a href="#" data-go="product:topup">Loan top-up</a></li><li><a href="#" data-go="product:od">OD limit</a></li><li><a href="#" data-go="blog">Blog &amp; guides</a></li><li><a href="#" data-go="legal:about">About us</a></li></ul>
       </div>
     </div>
     <div class="flegal">
