@@ -68,7 +68,7 @@
       "handle": "filesystem"
     },
     {
-      "src": "^/(products/(?:personal-loan|balance-transfer|loan-top-up|od-limit)|personal-loan|balance-transfer|top-up-loan|od-limit|privacy-policy|terms-and-conditions|cashback-terms|blog|blog/(?:how-to-improve-loan-eligibility|balance-transfer-guide-2026))/?$",
+      "src": "^/(products/(?:personal-loan|balance-transfer|loan-top-up|od-limit)|personal-loan|balance-transfer|top-up-loan|od-limit|privacy-policy|terms-and-conditions|cashback-terms|blog|blog/(?:does-checking-loan-eligibility-affect-cibil-score|how-to-improve-loan-eligibility|balance-transfer-guide-2026))/?$",
       "dest": "/$1/index.html"
     },
     {

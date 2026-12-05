@@ -219,6 +219,28 @@
     color: #0F172A;
 }
 
+.article-content details {
+    border: 1px solid #E2E8F0;
+    border-radius: 14px;
+    padding: 16px 20px;
+    margin-bottom: 12px;
+    background: #fff;
+}
+
+.article-content summary {
+    cursor: pointer;
+    font-weight: 700;
+    color: #0F172A;
+}
+
+.article-content details p {
+    margin: 12px 0 0;
+}
+
+.article-content em {
+    color: #64748B;
+}
+
 .article-footer {
     margin-top: 48px;
     padding: 36px;
