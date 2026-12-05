@@ -55,7 +55,7 @@ export default function SiteShell({ page, children }) {
     const [group, key] = String(target).split(':');
     if (group === 'choose') { openChooser(); return; }
     closeOverlays();
-    const path = group === 'home' ? '/' : SITE_ROUTES[group]?.[key];
+    const path = group === 'home' ? '/' : group === 'blog' ? '/blog' : SITE_ROUTES[group]?.[key];
     if (!path) return;
     navigate(path);
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' });

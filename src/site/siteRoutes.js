@@ -12,6 +12,7 @@ export const SITE_ROUTES = {
 export function pathForTarget(target) {
   const [group, key] = String(target).split(':');
   if (group === 'home') return '/';
+  if (group === 'blog') return '/blog';
   if (group === 'choose') return SITE_ROUTES.form.pl;
   return SITE_ROUTES[group]?.[key] || null;
 }
