@@ -60,7 +60,7 @@ export const blogPosts = [
     `,
         seo: {
             title: 'Does Checking Loan Eligibility Lower Your CIBIL Score?',
-            description: 'Applying to a bank is a hard enquiry and can lower your CIBIL score. Checking eligibility on Laxmi Credit sends no enquiry. Hard vs soft enquiry, explained simply.'
+            description: 'Applying to a bank is a hard enquiry and can lower your CIBIL score. Checking eligibility on Laxmi Credit sends no enquiry. Hard vs soft enquiry, explained.'
         }
     },
     ...eligibilityPosts,

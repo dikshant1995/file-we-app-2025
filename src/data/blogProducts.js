@@ -215,7 +215,7 @@ export const productPosts = [
       ${NOTE}
     `,
         seo: {
-            title: 'OD Limit vs Personal Loan: Difference and Which to Choose',
+            title: 'OD Limit vs Personal Loan: Which Should You Choose?',
             description: 'A personal loan charges interest on the full amount. An OD limit charges only on what you use. Compare the two with a worked example and pick the right one.'
         }
     }

@@ -56,7 +56,7 @@ export const guidePosts = [
       ${NOTE}
     `,
         seo: {
-            title: 'How to Improve Personal Loan Eligibility: 8 Practical Steps',
+            title: 'How to Improve Personal Loan Eligibility: 8 Steps',
             description: 'Close a small loan, pay down your card, choose a longer tenure, show all income and pick the right lender. Eight ways to raise your personal loan eligibility.'
         }
     },

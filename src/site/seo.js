@@ -24,7 +24,7 @@ export const PAGE_SEO = {
     description: 'See how much each of 15+ banks & NBFCs will lend you — amount, rate, EMI and tenure — before you apply. Up to ₹1 crore, rates from 9.95%, no CIBIL impact.'
   },
   [R.product.bt]: {
-    title: 'Balance Transfer — move loans & card dues to a lower rate | Laxmi Credit', crumb: 'Balance Transfer',
+    title: 'Balance Transfer — move loans & cards to a lower rate | Laxmi Credit', crumb: 'Balance Transfer',
     description: 'Transfer running personal loans and credit card dues to a bank that charges less. See your new EMI and monthly saving bank by bank, with no CIBIL impact.'
   },
   [R.product.topup]: {
@@ -33,7 +33,7 @@ export const PAGE_SEO = {
   },
   [R.product.od]: {
     title: 'OD Limit — a credit line that charges only when used | Laxmi Credit', crumb: 'OD Limit',
-    description: 'Check your soft eligibility for an overdraft limit with our OD partner banks. Pay interest only on the amount you use, from 9.95% p.a. No CIBIL impact while you check.'
+    description: 'Check your eligibility for an overdraft limit with our OD partner banks. Pay interest only on the amount you use, from 9.95% p.a. No CIBIL impact.'
   },
   [R.form.pl]: {
     title: T('Personal Loan Eligibility Check'), crumb: 'Check Eligibility', h1: 'Personal loan eligibility',

@@ -55,7 +55,7 @@ export const eligibilityPosts = [
       ${NOTE}
     `,
         seo: {
-            title: 'What Is FOIR in a Personal Loan? Meaning and Calculation',
+            title: 'What Is FOIR in a Personal Loan? Meaning and Formula',
             description: 'FOIR is the share of your income that goes into EMIs. See how banks use it to decide your personal loan amount, with a worked example, and how to improve it.'
         }
     },
@@ -160,7 +160,7 @@ export const eligibilityPosts = [
       ${NOTE}
     `,
         seo: {
-            title: 'Company Category for Personal Loan: How It Affects Your Offer',
+            title: 'Company Category for Personal Loan: What It Changes',
             description: 'Banks sort employers into categories such as Super A, A, B and C. Learn how your company category changes your personal loan amount, rate and tenure.'
         }
     },
@@ -208,7 +208,7 @@ export const eligibilityPosts = [
       ${NOTE}
     `,
         seo: {
-            title: 'Why Do Different Banks Offer Different Personal Loan Amounts?',
+            title: 'Why Banks Offer Different Personal Loan Amounts',
             description: 'Each bank uses its own limits on EMIs, salary multiples, employers and tenure. See why the same person can get offers lakhs apart, and how to compare safely.'
         }
     },
