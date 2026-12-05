@@ -37,8 +37,11 @@ const ICON = {
   brief: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M3 13h18"/>'
 };
 const LOGO = {AX: '/logos/AX.png', CH: '/logos/CH.png', IC: '/logos/IC.png', PF: '/logos/PF.png', KO: '/logos/KO.png', AB: '/logos/AB.png', AF: '/logos/AF.png', ID: '/logos/ID.png', IN: '/logos/IN.png', BA: '/logos/BA.png', PI: '/logos/PI.png', TC: '/logos/TC.png', HD: '/logos/HD.png', IB: '/logos/IB.png', LT: '/logos/LT.png', AU: '/logos/AU.png', SM: '/logos/SM.png'};
+const BANK_NAME = {AX: 'Axis Bank', CH: 'Cholamandalam', IC: 'ICICI Bank', PF: 'Poonawalla Fincorp', KO: 'Kotak Mahindra Bank', AB: 'Aditya Birla Finance', AF: 'Axis Finance', ID: 'IDFC FIRST Bank', IN: 'InCred Finance', BA: 'Bandhan Bank', PI: 'Piramal Finance', TC: 'Tata Capital', HD: 'HDFC Bank', IB: 'IndusInd Bank', LT: 'L&amp;T Finance', AU: 'AU Small Finance Bank', SM: 'SMFG India Credit'};
+/** alt text of a bank logo image */
+const logoAlt = (k) => (BANK_NAME[k] ? BANK_NAME[k] + ' logo' : '');
 /* swap bank initials for the bank's logo wherever a .mono tile holds a known bank code */
-function paintLogos(root){ if (!root) return; (root).querySelectorAll('.mono').forEach(el => { const k = el.textContent.trim(); if (LOGO[k] && !el.classList.contains('lg')) { el.classList.add('lg'); el.innerHTML = `<img src="${LOGO[k]}" alt="">`; } else if (!LOGO[k] && el.classList.contains('lg') && !el.querySelector('img')) el.classList.remove('lg'); }); }
+function paintLogos(root){ if (!root) return; (root).querySelectorAll('.mono').forEach(el => { const k = el.textContent.trim(); if (LOGO[k] && !el.classList.contains('lg')) { el.classList.add('lg'); el.innerHTML = `<img src="${LOGO[k]}" alt="${logoAlt(k)}">`; } else if (!LOGO[k] && el.classList.contains('lg') && !el.querySelector('img')) el.classList.remove('lg'); }); }
 const svg = (n, s) => `<svg class="i" viewBox="0 0 24 24"${s ? ` style="width:${s}px;height:${s}px"` : ''}>${ICON[n]}</svg>`;
 const paintIcons = root => root.querySelectorAll('[data-icon]').forEach(el => { if (!el.innerHTML.trim()) el.innerHTML = svg(el.dataset.icon); });
 
@@ -293,4 +296,4 @@ const chooserOptsHTML = () => ORDER.map(k => `<button class="opt" data-go="form:
 const mnavListHTML = () => ORDER.map(k => `<a href="#" data-go="product:${k}"><span class="ic ${P[k].ic}" style="width:38px;height:38px;border-radius:12px">${svg(P[k].icon, 18)}</span><span>${P[k].name}<small>${P[k].short}</small></span></a>`).join('');
 const loanSheetListHTML = () => ORDER.map(k => `<a href="#" data-go="product:${k}"><span class="ic ${P[k].ic}" style="width:42px;height:42px;border-radius:13px">${svg(P[k].icon, 19)}</span><span><b>${P[k].name}</b><small>${P[k].short}</small></span>${svg('arrow', 16)}</a>`).join('');
 
-export { inr, lakh, emi, yrs, ICON, svg, paintIcons, paintLogos, P, ORDER, LEGAL, renderProduct, renderLegal, LOGO, productCardsHTML, chooserOptsHTML, mnavListHTML, loanSheetListHTML };
+export { inr, lakh, emi, yrs, ICON, svg, paintIcons, paintLogos, P, ORDER, LEGAL, renderProduct, renderLegal, LOGO, logoAlt, productCardsHTML, chooserOptsHTML, mnavListHTML, loanSheetListHTML };

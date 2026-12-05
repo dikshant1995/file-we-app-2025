@@ -16,7 +16,7 @@ const T = (t) => t + ' | Laxmi Credit';
 /** path → { title, description, crumb (breadcrumb name), h1 (form pages only: heading of the pre-rendered intro) } */
 export const PAGE_SEO = {
   '/': {
-    title: 'Laxmi Credit — Compare personal loan offers from 15+ banks in 60 seconds',
+    title: 'Laxmi Credit — Compare personal loan offers from 15+ banks',
     description: 'Compare personal loan, balance transfer, top-up and OD limit offers from 15+ banks & NBFCs. Loans up to ₹1 crore, rates from 9.95% p.a., zero CIBIL impact.'
   },
   [R.product.pl]: {
@@ -95,7 +95,10 @@ export const PUBLIC_PATHS = [...Object.keys(PAGE_SEO), ...blogPosts.map(p => '/b
  * Date the product, form, legal and home pages last changed (sitemap <lastmod>). Change it when their text changes;
  * blog articles carry their own `updated` date in src/data/blogData.js.
  */
-export const SITE_UPDATED = '2026-12-02';
+export const SITE_UPDATED = '2026-12-05';
+
+/** IndexNow key (public by design): the same text is served at /<key>.txt so Bing can confirm the site sent the ping. */
+export const INDEXNOW_KEY = '74a8e82cc3a17bc46d378022877eceaa';
 
 /** ISO date a public path last changed. */
 export function lastModified(path) {

@@ -20,9 +20,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HEADER_HTML, FOOTER_HTML, OVERLAYS_HTML, HOME_HTML } from '../src/site/siteHtml.js';
-import { P, svg, LOGO, renderProduct, renderLegal, productCardsHTML, chooserOptsHTML, mnavListHTML, loanSheetListHTML } from '../src/site/siteData.js';
+import { P, svg, LOGO, logoAlt, renderProduct, renderLegal, productCardsHTML, chooserOptsHTML, mnavListHTML, loanSheetListHTML } from '../src/site/siteData.js';
 import { SITE_ROUTES, withHrefs } from '../src/site/siteRoutes.js';
-import { SITE_URL, SITE_NAME, OG_IMAGE, PUBLIC_PATHS, PAGE_SEO, seoForPath, canonicalUrl, lastModified } from '../src/site/seo.js';
+import { SITE_URL, SITE_NAME, OG_IMAGE, PUBLIC_PATHS, PAGE_SEO, INDEXNOW_KEY, seoForPath, canonicalUrl, lastModified } from '../src/site/seo.js';
 import { blogPosts, articleDateLine } from '../src/data/blogData.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -38,7 +38,7 @@ const keyOf = (group, p) => Object.keys(SITE_ROUTES[group]).find(k => SITE_ROUTE
 const paint = (html) => html
   .replace(/<(\w+)([^>]*\bdata-icon="(\w+)"[^>]*)>\s*<\/\1>/g, (m, tag, attrs, icon) => `<${tag}${attrs}>${svg(icon)}</${tag}>`)
   .replace(/<(\w+) class="([^"]*\bmono\b[^"]*)"([^>]*)>\s*([A-Z]{2})\s*<\/\1>/g, (m, tag, cls, rest, k) =>
-    LOGO[k] ? `<${tag} class="${cls} lg"${rest}><img src="${LOGO[k]}" alt=""></${tag}>` : m);
+    LOGO[k] ? `<${tag} class="${cls} lg"${rest}><img src="${LOGO[k]}" alt="${logoAlt(k)}"></${tag}>` : m);
 
 const fill = (html, id, inner) => html.replace(new RegExp(`(id="${id}"[^>]*>)(</\\w+>)`), `$1${inner}$2`);
 
@@ -262,4 +262,24 @@ if (missing.length) {
   console.error('prerender: vercel.json does not route these pre-rendered pages (add them to the pre-rendered route):\n  ' + missing.join('\n  '));
   process.exit(1);
 }
+// IndexNow: on a production build, tell Bing (and the other IndexNow engines) which pages changed in the last two days,
+// going by each page's last-changed date. Never fails the build.
+if (process.env.VERCEL_ENV === 'production' || process.env.INDEXNOW_DRY_RUN) {
+  const since = new Date(Date.now() - 2 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+  const urlList = PUBLIC_PATHS.filter(p => lastModified(p) >= since).map(canonicalUrl);
+  const host = SITE_URL.replace('https://', '');
+  if (!fs.existsSync(path.join(DIST, INDEXNOW_KEY + '.txt'))) console.warn('indexnow: key file missing from dist/, ping skipped');
+  else if (!urlList.length) console.log('indexnow: no page changed in the last two days');
+  else if (process.env.INDEXNOW_DRY_RUN) console.log('indexnow (dry run): would send ' + urlList.length + ' URLs\n  ' + urlList.join('\n  '));
+  else {
+    try {
+      const res = await fetch('https://api.indexnow.org/indexnow', {
+        method: 'POST', headers: { 'Content-Type': 'application/json; charset=utf-8' }, signal: AbortSignal.timeout(10000),
+        body: JSON.stringify({ host, key: INDEXNOW_KEY, keyLocation: `${SITE_URL}/${INDEXNOW_KEY}.txt`, urlList })
+      });
+      console.log(`indexnow: sent ${urlList.length} URLs, HTTP ${res.status}`);
+    } catch (err) { console.warn('indexnow: ping failed (' + (err?.message || err) + ')'); }
+  }
+}
+
 console.log(`prerender: ${PUBLIC_PATHS.length} pages, spa.html, sitemap.xml and llms.txt written to dist/`);
