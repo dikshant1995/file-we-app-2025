@@ -105,6 +105,8 @@ const ORGANIZATION = {
   logo: { '@type': 'ImageObject', url: SITE_URL + '/laxmi-logo.png', width: 512, height: 512 },
   email: 'support@laxmicredit.com',
   telephone: '+91-70144-39276',
+  // the brand's own profiles elsewhere, so search engines treat them as the same organisation
+  sameAs: ['https://www.facebook.com/profile.php?id=61596997776966', 'https://www.instagram.com/laxmicreditofficial/'],
   address: { '@type': 'PostalAddress', streetAddress: 'P N 22, Pal Link Road, Shyam Nagar', addressLocality: 'Jodhpur', addressRegion: 'Rajasthan', postalCode: '342008', addressCountry: 'IN' },
   contactPoint: [{ '@type': 'ContactPoint', telephone: '+91-70144-39276', email: 'support@laxmicredit.com', contactType: 'customer service', areaServed: 'IN', availableLanguage: ['English', 'Hindi'] }]
 };
